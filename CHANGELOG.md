@@ -1,3 +1,7 @@
+## [17.2] - 2026-11-29
+- Improved: Use modern folder pickup dialog
+- Improved: Bugs in Apps downloader tool
+
 ## [17.1] - 2026-11-24
 - Improved: Various bug fixes and reliability improvements
 - Removed: Completely removed the ability to disable Defender and Security on all Windows versions
