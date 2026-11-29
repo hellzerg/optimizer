@@ -137,6 +137,19 @@ namespace Optimizer {
             return Enumerable.Range(0, 4).SelectMany(AppTiles);
         }
 
+        void SetAppsSelectionEnabled(bool enabled)
+        {
+            if (_appsGroups == null) return;
+
+            foreach (AppCard card in AllAppTiles()) card.Enabled = enabled;
+            if (_appsClear != null) _appsClear.Enabled = enabled;
+
+            if (_appsCatToggles != null)
+            {
+                foreach (LinkLabel toggle in _appsCatToggles) toggle.Enabled = enabled;
+            }
+        }
+
         bool AppMatches(AppCard card)
         {
             string q = _appsSearch == null ? string.Empty : _appsSearch.Text.Trim();
@@ -410,7 +423,12 @@ namespace Optimizer {
 
             int wl = linkWarnings.Visible ? linkWarnings.GetPreferredSize(Size.Empty).Width : 0;
             int lh = Draw.SI(20);
-            Place(txtDownloadStatus, pad, y, Math.Max(0, statusW - (wl > 0 ? wl + Draw.SI(12) : 0)), lh);
+            int statusTextWidth = Math.Max(0, statusW - (wl > 0 ? wl + Draw.SI(12) : 0));
+            Rectangle statusBounds = new Rectangle(pad, y, statusTextWidth, lh);
+            // This standard Label can retain its designer width after reparenting when placed
+            // through the custom layout helper. Assign its bounds directly so AutoEllipsis
+            // does not collapse the status to a few characters (for example, "Fi...").
+            txtDownloadStatus.Bounds = statusBounds;
             if (wl > 0)
             {
                 Size ws = linkWarnings.GetPreferredSize(Size.Empty);

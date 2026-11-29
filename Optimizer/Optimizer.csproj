@@ -118,6 +118,7 @@
     <Compile Include="DebugHelper.cs" />
     <Compile Include="FileHandleHelper.cs" />
     <Compile Include="FontHelper.cs" />
+    <Compile Include="FolderPicker.cs" />
     <Compile Include="Forms\AboutForm.cs">
       <SubType>Form</SubType>
     </Compile>

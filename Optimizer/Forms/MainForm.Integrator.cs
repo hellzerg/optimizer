@@ -614,10 +614,8 @@ namespace Optimizer {
             _intVarAddCard.Controls.Add(_intVarBrowse);
             _intVarBrowse.Click += (s, e) =>
             {
-                using (FolderBrowserDialog dialog = new FolderBrowserDialog())
-                {
-                    if (dialog.ShowDialog(this) == DialogResult.OK) txtSysVar.Text = dialog.SelectedPath;
-                }
+                string selectedFolder = FolderPicker.ShowDialog(this, "Select folder", txtSysVar.Text);
+                if (selectedFolder != null) txtSysVar.Text = selectedFolder;
             };
             Reparent(button3, _intVarAddCard);
             button3.Kind = ButtonKind.Primary;

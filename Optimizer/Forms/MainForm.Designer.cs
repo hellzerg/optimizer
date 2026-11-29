@@ -470,7 +470,6 @@ namespace Optimizer
             this.imagesHw = new System.Windows.Forms.ImageList(this.components);
             this.defineCommandDialog = new System.Windows.Forms.OpenFileDialog();
             this.defineProgramDialog = new System.Windows.Forms.OpenFileDialog();
-            this.defineFolderDialog = new System.Windows.Forms.FolderBrowserDialog();
             this.defineFileDialog = new System.Windows.Forms.OpenFileDialog();
             this.DefineProgramIconDialog = new System.Windows.Forms.OpenFileDialog();
             this.DefineFolderIconDialog = new System.Windows.Forms.OpenFileDialog();
@@ -7032,9 +7031,6 @@ namespace Optimizer
             this.defineProgramDialog.Title = "Optimizer";
             this.defineProgramDialog.FileOk += new System.ComponentModel.CancelEventHandler(this.DefineProgramDialog_FileOk);
             // 
-            // defineFolderDialog
-            // 
-            this.defineFolderDialog.Description = "Optimizer";
             // 
             // defineFileDialog
             // 
@@ -7513,7 +7509,6 @@ namespace Optimizer
         private System.Windows.Forms.TextBox txtItemName;
         private Optimizer.FluentButton btnAddItem;
         internal System.Windows.Forms.OpenFileDialog defineProgramDialog;
-        internal System.Windows.Forms.FolderBrowserDialog defineFolderDialog;
         internal System.Windows.Forms.OpenFileDialog defineFileDialog;
         internal System.Windows.Forms.OpenFileDialog DefineProgramIconDialog;
         internal System.Windows.Forms.OpenFileDialog DefineFolderIconDialog;

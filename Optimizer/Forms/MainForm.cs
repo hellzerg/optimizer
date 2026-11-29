@@ -2303,7 +2303,8 @@ namespace Optimizer {
             }
             catch (Exception ex)
             {
-                btnDownloadApps.Enabled = false;
+                _appsFeedAvailable = false;
+                UpdateAppsOperationButtons();
                 txtFeedError.Visible = true;
                 LayoutAppsTab();
 
@@ -2424,7 +2425,8 @@ namespace Optimizer {
                 foreach (Control group in feedGroups) group.ResumeLayout();
             }
 
-            btnDownloadApps.Enabled = true;
+            _appsFeedAvailable = true;
+            UpdateAppsOperationButtons();
             txtFeedError.Visible = false;
             OnAppsFeedPopulated();
         }
@@ -3840,10 +3842,11 @@ namespace Optimizer {
                     defineProgramDialog.ShowDialog();
                     break;
                 case DesktopItemType.Folder:
-                    defineFolderDialog.ShowDialog();
-                    txtItem.Text = defineFolderDialog.SelectedPath;
-                    int i = defineFolderDialog.SelectedPath.LastIndexOf("\\");
-                    txtItemName.Text = defineFolderDialog.SelectedPath.Remove(0, i + 1);
+                    string selectedFolder = FolderPicker.ShowDialog(this, "Select folder", txtItem.Text);
+                    if (selectedFolder == null) break;
+                    txtItem.Text = selectedFolder;
+                    int i = selectedFolder.LastIndexOf("\\");
+                    txtItemName.Text = selectedFolder.Substring(i + 1);
                     break;
                 case DesktopItemType.File:
                     defineFileDialog.ShowDialog();
@@ -4526,20 +4529,33 @@ namespace Optimizer {
             txtIP.Focus();
         }
 
+        bool _appsDownloading;
+        string downloadLog = string.Empty;
+
         private void RenderAppDownloaderBusy()
         {
-            btnDownloadApps.Enabled = false;
+            UpdateAppsOperationButtons();
             changeDownDirB.Enabled = false;
             txtDownloadFolder.ReadOnly = true;
+            c64.Enabled = false;
+            c32.Enabled = false;
+            cAutoInstall.Enabled = false;
+            SetAppsSelectionEnabled(false);
 
             linkWarnings.Visible = false;
         }
 
         private void RenderAppDownloaderFree()
         {
-            btnDownloadApps.Enabled = true;
+            _appsDownloading = false;
+            UpdateAppsOperationButtons();
             changeDownDirB.Enabled = true;
             txtDownloadFolder.ReadOnly = false;
+            c64.Enabled = true;
+            c32.Enabled = true;
+            cAutoInstall.Enabled = true;
+            SetAppsSelectionEnabled(true);
+            progressDownloader.IsIndeterminate = false;
             UpdateGoToDownloadsButtonState();
 
             linkWarnings.Visible = !string.IsNullOrEmpty(downloadLog);
@@ -4547,75 +4563,93 @@ namespace Optimizer {
             txtDownloadStatus.Text = OptionsHelper.TranslationList["downloadsFinished"];
         }
 
-        string appNameTemp = string.Empty;
-        int maxCount = 0;
-        int count = 0;
-        string downloadLog = string.Empty;
-
         private async void btnDownloadApps_Click(object sender, EventArgs e)
         {
+            if (_appsLoading || _appsDownloading) return;
+
             if (string.IsNullOrWhiteSpace(txtDownloadFolder.Text) || !Directory.Exists(txtDownloadFolder.Text))
             {
                 FluentMessageBox.Show(OptionsHelper.TranslationList["downloadDirInvalid"].ToString(), "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            RenderAppDownloaderBusy();
-            maxCount = 0;
-            count = 0;
+            // Capture the complete batch before the first await. The running operation never
+            // consults the mutable feed controls or options again.
+            string downloadFolder;
+            try
+            {
+                downloadFolder = Path.GetFullPath(txtDownloadFolder.Text);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("MainForm.btnDownloadApps_Click", ex.Message, ex.StackTrace);
+                FluentMessageBox.Show(OptionsHelper.TranslationList["downloadDirInvalid"].ToString(), "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            bool prefer64Bit = c64.Checked;
+            bool autoInstall = cAutoInstall.Checked;
+            List<AppInfo> selectedApps = new List<AppInfo>();
+            foreach (AppInfo app in AppsFromFeed)
+            {
+                if (string.IsNullOrEmpty(app.Tag)) continue;
+
+                Control[] matches = appsTab.Controls.Find(app.Tag, true);
+                MoonCheck appCheck = matches.Length > 0 ? matches[0] as MoonCheck : null;
+                if (appCheck != null && appCheck.Checked)
+                {
+                    selectedApps.Add(new AppInfo
+                    {
+                        Title = app.Title,
+                        Link64 = app.Link64,
+                        Link = app.Link,
+                        Tag = app.Tag
+                    });
+                }
+            }
+
+            _appsDownloading = true;
             downloadLog = string.Empty;
 
             try
             {
+                RenderAppDownloaderBusy();
                 List<string> downloadedInstallers = new List<string>();
 
-                foreach (Control c in Utilities.GetSelfAndChildrenRecursive(appsTab))
+                for (int i = 0; i < selectedApps.Count; i++)
                 {
-                    if (c.Name == "cAutoInstall") continue;
-                    if (c is MoonCheck && ((MoonCheck)c).Checked) maxCount++;
-                }
-
-                foreach (AppInfo x in AppsFromFeed)
-                {
-                    if (string.IsNullOrEmpty(x.Tag)) continue;
-                    Control[] matches = appsTab.Controls.Find(x.Tag, true);
-                    if (matches.Length == 0) continue;
-
-                    MoonCheck currentCheck = matches[0] as MoonCheck;
-                    if (currentCheck == null || !currentCheck.Checked) continue;
-
-                    appNameTemp = x.Title;
+                    AppInfo app = selectedApps[i];
                     string downloadedFile = null;
+                    int appNumber = i + 1;
 
-                    if (c64.Checked)
+                    if (prefer64Bit)
                     {
-                        count++;
-                        if (string.IsNullOrEmpty(x.Link64))
+                        if (string.IsNullOrEmpty(app.Link64))
                         {
-                            downloadLog += "• " + x.Title + ":" + Environment.NewLine + OptionsHelper.TranslationList["no64Download"] + Environment.NewLine + Environment.NewLine;
-                            downloadedFile = await DownloadApp(x, false);
+                            downloadLog += "• " + app.Title + ":" + Environment.NewLine + OptionsHelper.TranslationList["no64Download"] + Environment.NewLine + Environment.NewLine;
+                            downloadedFile = await DownloadApp(app, false, downloadFolder, appNumber, selectedApps.Count);
                         }
                         else
                         {
-                            downloadedFile = await DownloadApp(x, true);
+                            downloadedFile = await DownloadApp(app, true, downloadFolder, appNumber, selectedApps.Count);
                         }
+                    }
+                    else if (!string.IsNullOrEmpty(app.Link))
+                    {
+                        downloadedFile = await DownloadApp(app, false, downloadFolder, appNumber, selectedApps.Count);
                     }
                     else
                     {
-                        count++;
-                        if (!string.IsNullOrEmpty(x.Link))
-                            downloadedFile = await DownloadApp(x, false);
-                        else
-                            downloadLog += "• " + x.Title + ":" + Environment.NewLine + OptionsHelper.TranslationList["no32Download"] + Environment.NewLine + Environment.NewLine;
+                        downloadLog += "• " + app.Title + ":" + Environment.NewLine + OptionsHelper.TranslationList["no32Download"] + Environment.NewLine + Environment.NewLine;
                     }
 
                     if (!string.IsNullOrEmpty(downloadedFile) && !downloadedInstallers.Contains(downloadedFile, StringComparer.OrdinalIgnoreCase))
                         downloadedInstallers.Add(downloadedFile);
                 }
 
-                if (cAutoInstall.Checked)
+                if (autoInstall)
                 {
-                    count = 0;
+                    int installCount = 0;
                     foreach (string installer in downloadedInstallers)
                     {
                         string extension = Path.GetExtension(installer);
@@ -4626,7 +4660,7 @@ namespace Optimizer {
                         {
                             using (Process process = new Process())
                             {
-                                count++;
+                                installCount++;
                                 process.StartInfo.FileName = installer;
                                 process.StartInfo.UseShellExecute = true;
                                 process.StartInfo.WorkingDirectory = Path.GetDirectoryName(installer);
@@ -4634,7 +4668,7 @@ namespace Optimizer {
                                 if (Path.GetFileNameWithoutExtension(installer).IndexOf("sumatra", StringComparison.OrdinalIgnoreCase) >= 0)
                                     process.StartInfo.Arguments = " -install";
 
-                                txtDownloadStatus.Text = string.Format("{0}/{1} - {2} {3} ...", count, downloadedInstallers.Count, OptionsHelper.TranslationList["installing"], Path.GetFileNameWithoutExtension(installer));
+                                txtDownloadStatus.Text = string.Format("{0}/{1} - {2} {3} ...", installCount, downloadedInstallers.Count, OptionsHelper.TranslationList["installing"], Path.GetFileNameWithoutExtension(installer));
                                 await process.RunAsync();
                             }
                         }
@@ -4662,7 +4696,7 @@ namespace Optimizer {
             }
         }
 
-        private async Task<string> DownloadApp(AppInfo app, bool pref64)
+        private async Task<string> DownloadApp(AppInfo app, bool pref64, string downloadFolder, int appNumber, int appCount)
         {
             string temporaryFile = null;
             try
@@ -4678,7 +4712,7 @@ namespace Optimizer {
                 string safeTitle = Utilities.SanitizeFileFolderName(app.Title).Trim();
                 if (string.IsNullOrWhiteSpace(safeTitle)) throw new InvalidOperationException("The application name cannot be used as a file name.");
 
-                string folder = Path.GetFullPath(txtDownloadFolder.Text);
+                string folder = Path.GetFullPath(downloadFolder);
                 string architecture = pref64 ? "-x64" : "-x86";
                 string destinationFile = Path.GetFullPath(Path.Combine(folder, safeTitle + architecture + extension));
                 string folderPrefix = folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
@@ -4686,12 +4720,15 @@ namespace Optimizer {
                     throw new InvalidOperationException("The installer path is outside the download directory.");
 
                 temporaryFile = Path.Combine(folder, "." + Guid.NewGuid().ToString("N") + ".download");
+                progressDownloader.Value = 0;
+                progressDownloader.IsIndeterminate = true;
+                txtDownloadStatus.Text = string.Format("({0}/{1}) - {2} ...", appNumber, appCount, app.Title);
+
                 using (WebClient downloader = new WebClient())
                 {
                     downloader.Headers.Add("User-Agent: Other");
                     downloader.Encoding = Encoding.UTF8;
-                    downloader.DownloadProgressChanged += Downloader_DownloadProgressChanged;
-                    downloader.DownloadFileCompleted += Downloader_DownloadFileCompleted;
+                    downloader.DownloadProgressChanged += (sender, e) => Downloader_DownloadProgressChanged(app.Title, appNumber, appCount, e);
                     await downloader.DownloadFileTaskAsync(downloadUri, temporaryFile);
                 }
 
@@ -4719,51 +4756,48 @@ namespace Optimizer {
             }
         }
 
-        private void Downloader_DownloadFileCompleted(object sender, AsyncCompletedEventArgs e)
+        private void Downloader_DownloadProgressChanged(string appName, int appNumber, int appCount, DownloadProgressChangedEventArgs e)
         {
-            this.BeginInvoke((MethodInvoker)delegate
+            if (IsDisposed || Disposing) return;
+
+            MethodInvoker update = delegate
             {
-                //txtDownloadStatus.Text = "Finished";
-            });
-        }
+                if (IsDisposed || Disposing) return;
 
-        int tempProgress;
-        private void Downloader_DownloadProgressChanged(object sender, DownloadProgressChangedEventArgs e)
-        {
-            this.BeginInvoke((MethodInvoker)delegate
+                if (e.TotalBytesToReceive <= 0)
+                {
+                    progressDownloader.IsIndeterminate = true;
+                    txtDownloadStatus.Text = string.Format("({0}/{1}) - {2} - {3} received", appNumber, appCount, appName, ByteSize.FromBytes(e.BytesReceived).ToString("MB"));
+                    return;
+                }
+
+                double percentage = e.BytesReceived / (double)e.TotalBytesToReceive * 100.0;
+                int progress = (int)Math.Truncate(Math.Max(0.0, Math.Min(100.0, percentage)));
+
+                progressDownloader.IsIndeterminate = false;
+                progressDownloader.Value = progress;
+                txtDownloadStatus.Text = string.Format("({0}/{1}) - {2} - {3} / {4}", appNumber, appCount, appName, ByteSize.FromBytes(e.BytesReceived).ToString("MB"), ByteSize.FromBytes(e.TotalBytesToReceive).ToString("MB"));
+            };
+
+            if (InvokeRequired)
             {
-                double bytesIn = double.Parse(e.BytesReceived.ToString());
-                double totalBytes = double.Parse(e.TotalBytesToReceive.ToString());
-                double percentage = bytesIn / totalBytes * 100;
+                try { BeginInvoke(update); }
+                catch (InvalidOperationException) { }
+                return;
+            }
 
-                tempProgress = int.Parse(Math.Truncate(percentage).ToString());
-
-                // if Content-Length header is missing, just show an animation
-                if (Math.Abs(tempProgress) > 100)
-                {
-                    txtDownloadStatus.Text = string.Format("({1}/{2}) - {0} ...", appNameTemp, count, maxCount);
-                    progressDownloader.Style = ProgressBarStyle.Marquee;
-                }
-                // if not, show actual progress
-                else
-                {
-                    txtDownloadStatus.Text = string.Format("({1}/{2}) - {0} - {3} / {4}", appNameTemp, count, maxCount, ByteSize.FromBytes(e.BytesReceived).ToString("MB"), ByteSize.FromBytes(e.TotalBytesToReceive).ToString("MB"));
-                    progressDownloader.Style = ProgressBarStyle.Continuous;
-                    progressDownloader.Value = tempProgress;
-                }
-            });
+            update();
         }
 
         private void button5_Click(object sender, EventArgs e)
         {
-            FolderBrowserDialog d = new FolderBrowserDialog();
-            if (d.ShowDialog() == DialogResult.OK)
-            {
-                txtDownloadFolder.Text = d.SelectedPath;
-                OptionsHelper.CurrentOptions.AppsFolder = d.SelectedPath;
-                UpdateGoToDownloadsButtonState();
-                OptionsHelper.SaveSettings();
-            }
+            string selectedFolder = FolderPicker.ShowDialog(this, "Select download folder", txtDownloadFolder.Text);
+            if (selectedFolder == null) return;
+
+            txtDownloadFolder.Text = selectedFolder;
+            OptionsHelper.CurrentOptions.AppsFolder = selectedFolder;
+            UpdateGoToDownloadsButtonState();
+            OptionsHelper.SaveSettings();
         }
 
         private void button6_Click(object sender, EventArgs e)

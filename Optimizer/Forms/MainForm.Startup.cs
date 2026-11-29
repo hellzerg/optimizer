@@ -148,13 +148,14 @@ namespace Optimizer {
         }
 
         bool _appsLoading;
+        bool _appsFeedAvailable;
         FluentLabel _appsLoadingText;
         BusyBar _appsBusy;
 
         /// <summary>Downloads the online feed in the background, falling back to the embedded copy.</summary>
         void GetFeedAsync()
         {
-            if (_appsLoading) return;
+            if (_appsLoading || _appsDownloading) return;
             CaptureUi();
             SetAppsLoading(true);
 
@@ -212,11 +213,17 @@ namespace Optimizer {
             PopulateEmbeddedFeed();
         }
 
+        void UpdateAppsOperationButtons()
+        {
+            bool busy = _appsLoading || _appsDownloading;
+            btnGetFeed.Enabled = !busy;
+            btnDownloadApps.Enabled = !busy && _appsFeedAvailable;
+        }
+
         void SetAppsLoading(bool loading)
         {
             _appsLoading = loading;
-            btnGetFeed.Enabled = !loading;
-            if (loading) btnDownloadApps.Enabled = false;
+            UpdateAppsOperationButtons();
 
             if (_appsHost == null) return;
             if (_appsLoadingText == null)

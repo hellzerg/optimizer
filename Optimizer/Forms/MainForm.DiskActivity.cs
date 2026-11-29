@@ -308,12 +308,8 @@ namespace Optimizer {
 
         void BrowseWatchFolder()
         {
-            using (FolderBrowserDialog dlg = new FolderBrowserDialog { ShowNewFolderButton = false })
-            {
-                string cur = _daPath.Text.Trim().Trim('"');
-                if (cur.Length > 0 && Directory.Exists(cur)) dlg.SelectedPath = cur;
-                if (dlg.ShowDialog(this) == DialogResult.OK) _daPath.Text = dlg.SelectedPath;
-            }
+            string selectedFolder = FolderPicker.ShowDialog(this, "Select folder to monitor", _daPath.Text);
+            if (selectedFolder != null) _daPath.Text = selectedFolder;
         }
 
         void ShowDriveMenu()
