@@ -1,3 +1,7 @@
+## [17.3] - 2026-12-12
+- Improved: UI polishing and fixing performance issues
+- Fixed: Issue #643 has been addressed
+
 ## [17.2] - 2026-11-29
 - Improved: Use modern folder pickup dialog
 - Improved: Bugs in Apps downloader tool
