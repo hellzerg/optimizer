@@ -112,7 +112,33 @@ namespace Optimizer {
 
         private string NewDownloadLink(string latestVersion)
         {
+            return string.Format("https://github.com/hellzerg/optimizer/releases/download/{0}/Optimizer.exe", latestVersion);
+        }
+
+        private string LegacyDownloadLink(string latestVersion)
+        {
             return string.Format("https://github.com/hellzerg/optimizer/releases/download/{0}/Optimizer-{0}.exe", latestVersion);
+        }
+
+        private void DownloadUpdate(WebClient client, string latestVersion, string destinationPath)
+        {
+            try
+            {
+                client.DownloadFile(NewDownloadLink(latestVersion), destinationPath);
+            }
+            catch (WebException ex)
+            {
+                using (HttpWebResponse response = ex.Response as HttpWebResponse)
+                {
+                    if (response == null || response.StatusCode != HttpStatusCode.NotFound)
+                        throw;
+                }
+
+                if (File.Exists(destinationPath))
+                    File.Delete(destinationPath);
+
+                client.DownloadFile(LegacyDownloadLink(latestVersion), destinationPath);
+            }
         }
 
         private void CheckForUpdate(bool silentCheck = false)
@@ -171,7 +197,7 @@ namespace Optimizer {
                             string tempFile = Path.Combine(appFolder, "Optimizer_tmp" + appExtension);
 
                             // DOWNLOAD NEW VERSION
-                            client.DownloadFile(NewDownloadLink(latestVersion), tempFile);
+                            DownloadUpdate(client, latestVersion, tempFile);
 
                             // DELETE PREVIOUS BACK-UP
                             if (File.Exists(archiveFile))
@@ -987,7 +1013,7 @@ namespace Optimizer {
 
             // theming
             OptionsHelper.ApplyTheme(this);
-            LogoArt.Apply(pictureBox1);
+            ApplyHeaderLogo();
             // the theme was just applied; only re-theme if the picker normalized the stored color
             colorPicker1.ColorChanged -= colorPicker1_ColorChanged;
             colorPicker1.Color = OptionsHelper.CurrentOptions.Theme;
@@ -2618,7 +2644,38 @@ namespace Optimizer {
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            ApplyHeaderLogo();
             RevealAfterFirstPaint();
+        }
+
+        protected override void OnDpiChanged(DpiChangedEventArgs e)
+        {
+            base.OnDpiChanged(e);
+            ApplyHeaderLogo();
+        }
+
+        private void ApplyHeaderLogo()
+        {
+            if (pictureBox1 == null || pictureBox1.IsDisposed || tpanel == null || tpanel.IsDisposed) return;
+
+            int headerHeight = tpanel.ClientSize.Height;
+            if (headerHeight <= 0) return;
+
+            // Keep the logo proportional to the header after WinForms has applied DPI scaling.
+            int size = Math.Max(1, (int)Math.Round(headerHeight * (44d / 66d)));
+            int inset = Math.Max(0, (int)Math.Round(headerHeight * (10d / 66d)));
+            size = Math.Min(size, Math.Max(1, headerHeight - (inset * 2)));
+
+            // AutoSize uses the source bitmap's native 128px dimensions; Zoom fits it into
+            // the DPI-scaled header bounds without clipping or changing its aspect ratio.
+            pictureBox1.AutoSize = false;
+            pictureBox1.SizeMode = PictureBoxSizeMode.Zoom;
+            LogoArt.Apply(pictureBox1);
+            pictureBox1.Bounds = new Rectangle(
+                inset,
+                Math.Max(0, (headerHeight - size) / 2),
+                size,
+                size);
         }
 
         void RevealAfterFirstPaint()
@@ -2719,7 +2776,7 @@ namespace Optimizer {
         private void RefreshTheme()
         {
             OptionsHelper.ApplyTheme(this);
-            LogoArt.Apply(pictureBox1);
+            ApplyHeaderLogo();
             ThemeManager.ApplyMenu(launcherMenu);
             ThemeManager.ApplyMenu(indiciumMenu);
             ApplySystemColors();

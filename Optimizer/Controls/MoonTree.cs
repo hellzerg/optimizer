@@ -62,7 +62,11 @@ namespace Optimizer {
             else if (e.Node.Tag != null && e.Node.Tag.ToString() == _primaryItemTag) color = p.AccentText;
             else color = p.TextPrimary;
 
-            TextRenderer.DrawText(g, e.Node.Text, this.Font, e.Node.Bounds, color, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            Rectangle textBounds = e.Node.Bounds;
+            textBounds.Width += Draw.SI(3);
+
+            TextRenderer.DrawText(g, e.Node.Text, this.Font, textBounds, color,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
 
             if (this.ImageList != null && this.ImageList.Images.Count > 0 && e.Node.SelectedImageIndex > -1)
             {

@@ -51,10 +51,6 @@ namespace Optimizer {
             synapse.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             _intPivot = new PivotStrip { Tabs = synapse };
             integratorTab.Controls.Add(_intPivot);
-            foreach (TabPage page in synapse.TabPages)
-            {
-                page.TextChanged += (s, e) => { _intPivot.Relayout(); LayoutIntegratorTab(); };
-            }
             integratorTab.Layout += (s, e) => LayoutIntegratorTab();
 
             InitIntegratorInfo();

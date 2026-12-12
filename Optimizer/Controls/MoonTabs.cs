@@ -48,7 +48,7 @@ namespace Optimizer {
         private Bitmap bitDrag = default(Bitmap);
 
         private bool bDrag, bMouseDown, bShiftKey;
-        private Point ptPreviousLocation, ptMaxDrag;
+        private Point ptPreviousLocation, ptMaxDrag, ptDragHeaderOrigin;
         private int DraggedIndex = -1;
 
         protected override CreateParams CreateParams
@@ -102,101 +102,208 @@ namespace Optimizer {
             this.SizeMode = TabSizeMode.Fixed;
         }
 
-        private void SetDragState() => bDrag = (CanDrag && bMouseDown && bShiftKey);
+        private void SetDragState()
+        {
+            bool shouldDrag = CanDrag && bMouseDown && bShiftKey && !HideHeaders && SelectedIndex >= 0;
+            if (bDrag == shouldDrag) return;
+
+            if (shouldDrag)
+            {
+                if (!CaptureDragBitmap()) return;
+                bDrag = true;
+            }
+            else
+            {
+                bDrag = false;
+                DraggedIndex = -1;
+                if (bitDrag != null)
+                {
+                    bitDrag.Dispose();
+                    bitDrag = null;
+                }
+            }
+
+            Invalidate();
+        }
+
+        private bool CaptureDragBitmap()
+        {
+            if (TabCount == 0 || Width <= 0 || Height <= 0 || SelectedIndex < 0) return false;
+
+            Rectangle tabBounds = GetTabRect(SelectedIndex);
+            if (tabBounds.Width <= 0 || tabBounds.Height <= 0) return false;
+
+            ptPreviousLocation = tabBounds.Location;
+            ptDragHeaderOrigin = tabBounds.Location;
+
+            int maxRight = 0;
+            int maxBottom = 0;
+            for (int i = 0; i < TabCount; i++)
+            {
+                Rectangle bounds = GetTabRect(i);
+                maxRight = Math.Max(maxRight, bounds.Right);
+                maxBottom = Math.Max(maxBottom, bounds.Bottom);
+            }
+
+            // Capture only when a Shift+left drag actually begins. Ordinary clicks
+            // no longer allocate a full-control bitmap.
+            Rectangle captureBounds = tabBounds;
+            captureBounds.Width = Math.Min(captureBounds.Width + 1, Width - captureBounds.X);
+            captureBounds.Height = Math.Min(captureBounds.Height + 1, Height - captureBounds.Y);
+            if (captureBounds.Width <= 0 || captureBounds.Height <= 0) return false;
+
+            // These are maximum image origins, not the outer edge of the strip.
+            ptMaxDrag = new Point(
+                Math.Max(0, maxRight - captureBounds.Width),
+                Math.Max(0, maxBottom - captureBounds.Height));
+
+            using (Bitmap snapshot = new Bitmap(Width, Height))
+            {
+                DrawToBitmap(snapshot, ClientRectangle);
+                Bitmap dragImage = snapshot.Clone(captureBounds, snapshot.PixelFormat);
+                if (bitDrag != null) bitDrag.Dispose();
+                bitDrag = dragImage;
+            }
+
+            return true;
+        }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
-            bMouseDown = true;
-            SetDragState();
-            if (SelectedIndex == -1 || !CanDrag || HideHeaders) return;
-            Rectangle rectDrag = GetTabRect(SelectedIndex);
-            ptPreviousLocation = new Point(rectDrag.X, rectDrag.Y);
-            rectDrag.Width += 1; rectDrag.Height += 1;
-
-            // the drag ghost is only ever drawn while dragging, so capture it only when dragging is possible
-            using (Bitmap src = new Bitmap(Width, Height))
+            if (e.Button == MouseButtons.Left)
             {
-                DrawToBitmap(src, ClientRectangle);
-                if (bitDrag != null) bitDrag.Dispose();
-                using (Graphics g = Graphics.FromImage(bitDrag = new Bitmap(rectDrag.Width, rectDrag.Height)))
+                bMouseDown = false;
+                bShiftKey = (ModifierKeys & Keys.Shift) == Keys.Shift;
+
+                if (CanDrag && !HideHeaders)
                 {
-                    g.DrawImage(src, new Rectangle(0, 0, bitDrag.Width, bitDrag.Height), rectDrag, GraphicsUnit.Pixel);
+                    for (int i = 0; i < TabCount; i++)
+                    {
+                        if (GetTabRect(i).Contains(e.Location))
+                        {
+                            bMouseDown = true;
+                            break;
+                        }
+                    }
                 }
             }
+
+            base.OnMouseDown(e);
+
+            if (e.Button == MouseButtons.Left)
+                SetDragState();
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
             int hover = -1;
-            for (int i = 0; i < TabCount; i++)
+            if (!HideHeaders)
             {
-                if (GetTabRect(i).Contains(e.Location)) { hover = i; break; }
+                for (int i = 0; i < TabCount; i++)
+                {
+                    if (GetTabRect(i).Contains(e.Location)) { hover = i; break; }
+                }
             }
-            if (hover != _hoverIndex) { _hoverIndex = hover; Invalidate(); }
+
+            bool needsRepaint = hover != _hoverIndex;
+            _hoverIndex = hover;
 
             if (bDrag)
             {
+                Point previousLocation = ptPreviousLocation;
+                int previousDropIndex = DraggedIndex;
+
                 if (Alignment == TabAlignment.Top || Alignment == TabAlignment.Bottom)
                 {
-                    ptPreviousLocation = new Point(((e.X < 0) ? 0 : (e.X > ptMaxDrag.X) ? ptMaxDrag.X : e.X), (Alignment == TabAlignment.Top ? BorderSize : ptMaxDrag.Y));
+                    int x = Math.Max(0, Math.Min(e.X, ptMaxDrag.X));
+                    ptPreviousLocation = new Point(x, ptDragHeaderOrigin.Y);
+                }
+                else
+                {
+                    int y = Math.Max(0, Math.Min(e.Y, ptMaxDrag.Y));
+                    ptPreviousLocation = new Point(ptDragHeaderOrigin.X, y);
                 }
 
-                if (Alignment == TabAlignment.Right || Alignment == TabAlignment.Left)
-                {
-                    ptPreviousLocation = new Point(ptMaxDrag.X, ((e.Y < 0) ? 0 : (e.Y > ptMaxDrag.Y) ? ptMaxDrag.Y : e.Y));
-                }
+                DraggedIndex = -1;
                 for (int i = 0; i < TabCount; i++)
                 {
-                    if (GetTabRect(i).Contains(PointToClient(Cursor.Position))) { DraggedIndex = i; break; }
+                    if (GetTabRect(i).Contains(e.Location))
+                    {
+                        DraggedIndex = i;
+                        break;
+                    }
                 }
 
-                Invalidate();
+                needsRepaint |= ptPreviousLocation != previousLocation || DraggedIndex != previousDropIndex;
             }
+
+            if (needsRepaint) Invalidate();
+            base.OnMouseMove(e);
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
-            void SwapTabPages(TabPage inDestTab)
+            if (e.Button == MouseButtons.Left)
             {
-                int SourceIndex = TabPages.IndexOf(SelectedTab);
-                int DestinationIndex = TabPages.IndexOf(inDestTab);
+                bool wasDragging = bDrag;
+                int dropIndex = DraggedIndex;
+                bMouseDown = false;
+                SetDragState();
 
-                TabPages[DestinationIndex] = SelectedTab;
-                TabPages[SourceIndex] = inDestTab;
+                if (wasDragging && dropIndex >= 0 && dropIndex < TabCount && dropIndex != SelectedIndex)
+                {
+                    int sourceIndex = TabPages.IndexOf(SelectedTab);
+                    if (sourceIndex >= 0)
+                    {
+                        TabPage destination = TabPages[dropIndex];
+                        TabPages[dropIndex] = SelectedTab;
+                        TabPages[sourceIndex] = destination;
 
-                if (SelectedIndex == SourceIndex) { SelectedIndex = DestinationIndex; }
-                else if (SelectedIndex == DestinationIndex) { SelectedIndex = SourceIndex; }
-            }
+                        if (SelectedIndex == sourceIndex) SelectedIndex = dropIndex;
+                        else if (SelectedIndex == dropIndex) SelectedIndex = sourceIndex;
+                    }
+                }
 
-            bDrag = bMouseDown = false;
-
-            if (DraggedIndex > -1)
-            {
-                SwapTabPages(TabPages[DraggedIndex]);
                 DraggedIndex = -1;
+                Invalidate();
             }
 
-            SetDragState();
-            Invalidate();
-            if (bitDrag != null)
-            {
-                bitDrag.Dispose();
-                bitDrag = null;
-            }
+            base.OnMouseUp(e);
         }
 
-        protected override void OnKeyDown(KeyEventArgs ke) { bShiftKey = ke.Shift; SetDragState(); }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            bShiftKey = e.Shift;
+            SetDragState();
+            base.OnKeyDown(e);
+        }
 
-        protected override void OnKeyUp(KeyEventArgs e) { bDrag = bShiftKey = false; SetDragState(); }
+        protected override void OnKeyUp(KeyEventArgs e)
+        {
+            bShiftKey = e.Shift;
+            SetDragState();
+            base.OnKeyUp(e);
+        }
 
         protected override void OnMouseLeave(EventArgs e)
         {
-            if (_hoverIndex != -1)
-            {
-                _hoverIndex = -1;
-                Invalidate();
-            }
+            bool needsRepaint = _hoverIndex != -1 || (bDrag && DraggedIndex != -1);
+            _hoverIndex = -1;
+            if (bDrag) DraggedIndex = -1;
+            if (needsRepaint) Invalidate();
             base.OnMouseLeave(e);
+        }
+
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            base.OnMouseCaptureChanged(e);
+
+            if (!Capture && bMouseDown)
+            {
+                bMouseDown = false;
+                bShiftKey = false;
+                SetDragState();
+            }
         }
 
         protected override void WndProc(ref Message m)
@@ -239,8 +346,6 @@ namespace Optimizer {
                 if (Alignment == TabAlignment.Top) g.DrawLine(line, 0, display.Top - 1, Width, display.Top - 1);
                 else if (Alignment == TabAlignment.Bottom) g.DrawLine(line, 0, display.Bottom, Width, display.Bottom);
             }
-
-            ptMaxDrag = new Point(0, 0);
 
             for (int i = 0; i < TabCount; i++)
             {
@@ -309,17 +414,11 @@ namespace Optimizer {
                     g.SmoothingMode = SmoothingMode.None;
                 }
 
-                if (bMouseDown)
-                {
-                    if (Alignment == TabAlignment.Top || Alignment == TabAlignment.Bottom) { if (i > 0) { ptMaxDrag.X += GetTabRect(i).Width; } }
-                    if (Alignment == TabAlignment.Top) { ptMaxDrag.Y = BorderSize; }
-                    if (Alignment == TabAlignment.Bottom) { ptMaxDrag.Y = head.Y; }
-
-                    if (vertical) { ptMaxDrag.X = head.X; if (i > 0) { ptMaxDrag.Y += head.Height; } }
-                }
-
-                if (bDrag && (bitDrag != null)) { g.DrawImage(bitDrag, new Point(ptPreviousLocation.X, ptPreviousLocation.Y)); }
             }
+
+            // Draw the drag image once per paint, not once for every tab header.
+            if (bDrag && bitDrag != null)
+                g.DrawImage(bitDrag, ptPreviousLocation);
         }
     }
     public static class MoonTabHelper {

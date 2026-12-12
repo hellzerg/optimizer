@@ -11,14 +11,10 @@ namespace Optimizer {
         public event EventHandler ToggleClicked;
 
         bool _hover;
-        readonly Timer _hoverTimer;
 
         public ToggleCard()
         {
             InitializeComponent();
-            _hoverTimer = new Timer { Interval = 50 };
-            _hoverTimer.Tick += HoverTimer_Tick;
-            Disposed += ToggleCard_Disposed;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             this.DoubleBuffered = true;
 
@@ -100,16 +96,9 @@ namespace Optimizer {
 
         void SetHover(bool hover)
         {
-            if (_hover == hover)
-            {
-                if (hover && !_hoverTimer.Enabled) _hoverTimer.Start();
-                else if (!hover && _hoverTimer.Enabled) _hoverTimer.Stop();
-                return;
-            }
+            if (_hover == hover) return;
 
             _hover = hover;
-            if (hover) _hoverTimer.Start();
-            else _hoverTimer.Stop();
             ApplyTheme(ThemeManager.Current);
         }
 
@@ -130,25 +119,13 @@ namespace Optimizer {
 
         void RefreshHoverFromCursor()
         {
-            if (IsDisposed || Disposing || !IsHandleCreated)
+            if (IsDisposed || Disposing || !IsHandleCreated || !Visible)
             {
                 SetHover(false);
                 return;
             }
 
             SetHover(RectangleToScreen(ClientRectangle).Contains(Cursor.Position));
-        }
-
-        private void HoverTimer_Tick(object sender, EventArgs e)
-        {
-            RefreshHoverFromCursor();
-        }
-
-        private void ToggleCard_Disposed(object sender, EventArgs e)
-        {
-            _hoverTimer.Stop();
-            _hoverTimer.Tick -= HoverTimer_Tick;
-            _hoverTimer.Dispose();
         }
 
         protected override void OnMouseEnter(EventArgs e)
@@ -167,6 +144,18 @@ namespace Optimizer {
         {
             RefreshHoverFromCursor();
             base.OnMouseLeave(e);
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            RefreshHoverFromCursor();
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            RefreshHoverFromCursor();
         }
 
         private void Toggle_CheckedChanged(object sender, EventArgs e)

@@ -3,7 +3,11 @@ using Newtonsoft.Json.Linq;
 using System;
 using System.Drawing;
 using System.IO;
+using System.Linq;
+using System.Text;
 using System.Windows.Forms;
+using System.Xml;
+using System.Xml.Linq;
 
 namespace Optimizer {
     internal static class OptionsHelper {
@@ -45,6 +49,117 @@ namespace Optimizer {
             BackAccentColor = p.ControlFill;
             TextColor = p.OnAccent;
         }
+        internal static bool IsPerMonitorV2DpiEnabled()
+        {
+            string configPath = AppDomain.CurrentDomain.SetupInformation.ConfigurationFile;
+            if (string.IsNullOrWhiteSpace(configPath) || !File.Exists(configPath)) return false;
+
+            XDocument config = XDocument.Load(configPath);
+            XElement section = config.Root == null
+                ? null
+                : config.Root.Element("System.Windows.Forms.ApplicationConfigurationSection");
+
+            return section != null && section.Elements("add").Any(item =>
+                IsDpiAwarenessSetting(item) &&
+                string.Equals((string)item.Attribute("value"), "PerMonitorV2", StringComparison.OrdinalIgnoreCase));
+        }
+
+        internal static void SetPerMonitorV2DpiEnabled(bool enabled)
+        {
+            string configPath = AppDomain.CurrentDomain.SetupInformation.ConfigurationFile;
+            if (string.IsNullOrWhiteSpace(configPath))
+                throw new InvalidOperationException("The application configuration file path is unavailable.");
+
+            bool configExists = File.Exists(configPath);
+            if (!enabled && !configExists) return;
+
+            XDocument config = configExists
+                ? XDocument.Load(configPath)
+                : new XDocument(
+                    new XDeclaration("1.0", "utf-8", null),
+                    new XElement("configuration"));
+
+            XElement configuration = config.Element("configuration");
+            if (configuration == null)
+                throw new InvalidDataException("The application configuration file has no configuration root element.");
+
+            XElement section = configuration.Element("System.Windows.Forms.ApplicationConfigurationSection");
+            bool changed = false;
+
+            if (enabled)
+            {
+                if (section == null)
+                {
+                    section = new XElement("System.Windows.Forms.ApplicationConfigurationSection");
+                    configuration.AddFirst(section);
+                    changed = true;
+                }
+
+                XElement[] existingSettings = section.Elements("add").Where(IsDpiAwarenessSetting).ToArray();
+                foreach (XElement setting in existingSettings)
+                    setting.Remove();
+
+                section.Add(new XElement("add",
+                    new XAttribute("key", "DpiAwareness"),
+                    new XAttribute("value", "PerMonitorV2")));
+                changed = true;
+            }
+            else if (section != null)
+            {
+                XElement[] existingSettings = section.Elements("add").Where(IsDpiAwarenessSetting).ToArray();
+                foreach (XElement setting in existingSettings)
+                    setting.Remove();
+
+                changed = existingSettings.Length > 0;
+                if (!section.HasElements && !section.Nodes().Any())
+                {
+                    section.Remove();
+                    changed = true;
+                }
+            }
+
+            if (changed)
+                SaveApplicationConfig(configPath, config);
+        }
+
+        static bool IsDpiAwarenessSetting(XElement element)
+        {
+            return string.Equals((string)element.Attribute("key"), "DpiAwareness", StringComparison.OrdinalIgnoreCase);
+        }
+
+        static void SaveApplicationConfig(string configPath, XDocument config)
+        {
+            string directory = Path.GetDirectoryName(configPath);
+            if (string.IsNullOrWhiteSpace(directory))
+                throw new InvalidOperationException("The application configuration directory is unavailable.");
+
+            string temporaryFile = Path.Combine(directory, Path.GetFileName(configPath) + "." + Guid.NewGuid().ToString("N") + ".tmp");
+
+            try
+            {
+                XmlWriterSettings settings = new XmlWriterSettings
+                {
+                    Encoding = new UTF8Encoding(false),
+                    Indent = true,
+                    IndentChars = "    "
+                };
+
+                using (XmlWriter writer = XmlWriter.Create(temporaryFile, settings))
+                {
+                    config.Save(writer);
+                }
+
+                if (File.Exists(configPath))
+                    File.Replace(temporaryFile, configPath, null);
+                else
+                    File.Move(temporaryFile, configPath);
+            }
+            finally
+            {
+                if (File.Exists(temporaryFile)) File.Delete(temporaryFile);
+            }
+        }
+
         internal static void LegacyCheck()
         {
             if (File.Exists(SettingsFile))
@@ -58,7 +173,7 @@ namespace Optimizer {
 
         internal static void SaveSettings()
         {
-            string jsonMemory = JsonConvert.SerializeObject(CurrentOptions, Formatting.Indented);
+            string jsonMemory = JsonConvert.SerializeObject(CurrentOptions, Newtonsoft.Json.Formatting.Indented);
 
             if (File.Exists(SettingsFile))
             {

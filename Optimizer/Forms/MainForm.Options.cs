@@ -24,14 +24,25 @@ namespace Optimizer {
         CardPanel _optAccentCard, _optLangCard, _optUpdateCard, _optTroubleCard, _optAboutCard;
         FluentLabel _optAccentTitle, _optAccentHint, _optLangTitle, _optLangHint, _optAppName, _optVersion;
         AccentSwatches _optSwatches;
-        bool _optLayingOut;
+        ToggleCard _dpiAwarenessToggle;
+        bool _optLayingOut, _updatingDpiAwarenessToggle;
 
         void InitOptionsUi()
         {
             optionsTab.AutoScroll = true;
             optionsTab.SuspendLayout();
 
-            ToggleCard[] general = { quickAccessToggle, autoStartToggle, autoUpdateToggle };
+            _dpiAwarenessToggle = new ToggleCard
+            {
+                Name = "dpiAwarenessToggle",
+                Tag = "themeable",
+                LabelText = "High-DPI compatibility",
+                ToggleChecked = OptionsHelper.IsPerMonitorV2DpiEnabled()
+            };
+            _dpiAwarenessToggle.Label.Tag = "Adds or removes the PerMonitorV2 setting in Optimizer.exe.config. Restart Optimizer to apply the change.";
+            _dpiAwarenessToggle.ToggleClicked += DpiAwarenessToggle_ToggleClicked;
+
+            ToggleCard[] general = { quickAccessToggle, autoStartToggle, autoUpdateToggle, _dpiAwarenessToggle };
             foreach (ToggleCard t in general) Reparent(t, optionsTab);
             Reparent(themeModeToggle, optionsTab);
 
@@ -95,6 +106,42 @@ namespace Optimizer {
 
             optionsTab.ResumeLayout(false);
             optionsTab.Layout += (s, e) => LayoutOptionsTab();
+        }
+
+        void DpiAwarenessToggle_ToggleClicked(object sender, EventArgs e)
+        {
+            if (_updatingDpiAwarenessToggle) return;
+
+            bool enabled = _dpiAwarenessToggle.ToggleChecked;
+            try
+            {
+                OptionsHelper.SetPerMonitorV2DpiEnabled(enabled);
+            }
+            catch (Exception ex)
+            {
+                _updatingDpiAwarenessToggle = true;
+                _dpiAwarenessToggle.ToggleChecked = !enabled;
+                _updatingDpiAwarenessToggle = false;
+
+                Logger.LogError("MainForm.DpiAwarenessToggle_ToggleClicked", ex.Message, ex.StackTrace);
+                FluentMessageBox.Show("Optimizer could not update its application configuration file.\n\n" + ex.Message,
+                    "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            string state = enabled ? "enabled" : "disabled";
+            if (FluentMessageBox.Show("High-DPI compatibility has been " + state + ".\n\nRestart Optimizer now to apply the change?",
+                "Optimizer", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            {
+                _trayMenu = false;
+                if (Program.MUTEX != null)
+                {
+                    Program.MUTEX.ReleaseMutex();
+                    Program.MUTEX.Dispose();
+                    Program.MUTEX = null;
+                }
+                Application.Restart();
+            }
         }
 
         OptionsSection NewOptionsSection(params Control[] blocks)

@@ -93,12 +93,12 @@ namespace Optimizer {
     internal sealed class BusyBar : Control, IThemeable {
         readonly Timer _timer = new Timer { Interval = 16 };
         float _phase;
-        bool _running;
+        bool _running, _timerDisposed;
 
         public BusyBar()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            _timer.Tick += (s, e) => { _phase = (_phase + 0.012f) % 1.6f; Invalidate(); };
+            _timer.Tick += Timer_Tick;
         }
 
         [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -110,9 +110,41 @@ namespace Optimizer {
                 if (_running == value) return;
                 _running = value;
                 _phase = 0;
-                _timer.Enabled = value;
+                UpdateTimer();
                 Invalidate();
             }
+        }
+
+        void Timer_Tick(object sender, EventArgs e)
+        {
+            _phase = (_phase + 0.012f) % 1.6f;
+            Invalidate();
+        }
+
+        void UpdateTimer()
+        {
+            if (_timerDisposed) return;
+
+            bool shouldRun = _running && Visible && IsHandleCreated && !IsDisposed && !Disposing;
+            if (_timer.Enabled != shouldRun) _timer.Enabled = shouldRun;
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            UpdateTimer();
+        }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            _timer.Stop();
+            base.OnHandleDestroyed(e);
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            UpdateTimer();
         }
 
         public void ApplyTheme(Palette palette)
@@ -122,7 +154,13 @@ namespace Optimizer {
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) _timer.Dispose();
+            if (disposing && !_timerDisposed)
+            {
+                _timerDisposed = true;
+                _timer.Stop();
+                _timer.Tick -= Timer_Tick;
+                _timer.Dispose();
+            }
             base.Dispose(disposing);
         }
 
@@ -205,6 +243,7 @@ namespace Optimizer {
     internal sealed class PivotStrip : Control, IThemeable {
         TabControl _tabs;
         readonly List<Rectangle> _items = new List<Rectangle>();
+        readonly List<TabPage> _subscribedPages = new List<TabPage>();
         int _hover = -1;
 
         public PivotStrip()
@@ -219,10 +258,57 @@ namespace Optimizer {
             get { return _tabs; }
             set
             {
+                if (ReferenceEquals(_tabs, value)) return;
+
+                if (_tabs != null)
+                {
+                    _tabs.SelectedIndexChanged -= Tabs_Changed;
+                    _tabs.ControlAdded -= Tabs_ControlChanged;
+                    _tabs.ControlRemoved -= Tabs_ControlChanged;
+                }
+
+                DetachPageHandlers();
                 _tabs = value;
-                if (_tabs != null) _tabs.SelectedIndexChanged += (s, e) => Invalidate();
+
+                if (_tabs != null)
+                {
+                    _tabs.SelectedIndexChanged += Tabs_Changed;
+                    _tabs.ControlAdded += Tabs_ControlChanged;
+                    _tabs.ControlRemoved += Tabs_ControlChanged;
+                    RefreshPageHandlers();
+                }
+
                 Relayout();
             }
+        }
+
+        void Tabs_Changed(object sender, EventArgs e) { Invalidate(); }
+
+        void Tabs_ControlChanged(object sender, ControlEventArgs e)
+        {
+            RefreshPageHandlers();
+            Relayout();
+        }
+
+        void Page_TextChanged(object sender, EventArgs e) { Relayout(); }
+
+        void RefreshPageHandlers()
+        {
+            DetachPageHandlers();
+            if (_tabs == null) return;
+
+            foreach (TabPage page in _tabs.TabPages)
+            {
+                page.TextChanged += Page_TextChanged;
+                _subscribedPages.Add(page);
+            }
+        }
+
+        void DetachPageHandlers()
+        {
+            foreach (TabPage page in _subscribedPages)
+                page.TextChanged -= Page_TextChanged;
+            _subscribedPages.Clear();
         }
 
         int ItemHeight { get { return Draw.SI(34); } }
@@ -249,7 +335,8 @@ namespace Optimizer {
 
         public void Relayout()
         {
-            Measure(Width);
+            if (Parent != null) Parent.PerformLayout();
+            else Measure(Width);
             Invalidate();
         }
 
@@ -257,6 +344,30 @@ namespace Optimizer {
         {
             base.OnResize(e);
             Measure(Width);
+        }
+
+        protected override void OnFontChanged(EventArgs e)
+        {
+            base.OnFontChanged(e);
+            Relayout();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (_tabs != null)
+                {
+                    _tabs.SelectedIndexChanged -= Tabs_Changed;
+                    _tabs.ControlAdded -= Tabs_ControlChanged;
+                    _tabs.ControlRemoved -= Tabs_ControlChanged;
+                    _tabs = null;
+                }
+
+                DetachPageHandlers();
+            }
+
+            base.Dispose(disposing);
         }
 
         public void ApplyTheme(Palette palette)

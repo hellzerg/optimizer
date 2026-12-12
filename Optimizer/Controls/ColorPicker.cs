@@ -146,9 +146,15 @@ namespace Optimizer.Controls {
                 color.H = hue;
 
                 this.LockUpdates = true;
-                this.Color = color.ToRgbColor();
-                this.HslColor = color;
-                this.LockUpdates = false;
+                try
+                {
+                    this.Color = color.ToRgbColor();
+                    this.HslColor = color;
+                }
+                finally
+                {
+                    this.LockUpdates = false;
+                }
 
                 e.Handled = true;
             }
@@ -194,6 +200,13 @@ namespace Optimizer.Controls {
             base.OnMouseUp(e);
 
             _dragStartedWithinWheel = false;
+        }
+
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            base.OnMouseCaptureChanged(e);
+
+            if (!Capture) _dragStartedWithinWheel = false;
         }
 
         protected override void OnPaddingChanged(EventArgs e)
@@ -323,6 +336,11 @@ namespace Optimizer.Controls {
             get { return _selectionSize; }
             set
             {
+                if (value < 0)
+                {
+                    throw new ArgumentOutOfRangeException("value", value, "Value must be non-negative");
+                }
+
                 if (this.SelectionSize != value)
                 {
                     _selectionSize = value;
@@ -399,18 +417,18 @@ namespace Optimizer.Controls {
             points = new List<PointF>();
             colors = new List<Color>();
 
-            if (this.ClientSize.Width > 16 && this.ClientSize.Height > 16)
+            float contentWidth = Math.Max(0, this.ClientSize.Width - this.Padding.Horizontal);
+            float contentHeight = Math.Max(0, this.ClientSize.Height - this.Padding.Vertical);
+            _centerPoint = new PointF(
+                this.Padding.Left + contentWidth / 2.0F,
+                this.Padding.Top + contentHeight / 2.0F);
+            _radius = 0;
+
+            if (contentWidth > 16 && contentHeight > 16)
             {
-                int w;
-                int h;
+                _radius = Math.Max(0, this.GetRadius());
 
-                w = this.ClientSize.Width;
-                h = this.ClientSize.Height;
-
-                _centerPoint = new PointF(w / 2.0F, h / 2.0F);
-                _radius = this.GetRadius(_centerPoint);
-
-                for (double angle = 0; angle < 360; angle += this.ColorStep)
+                for (double angle = 0; _radius > 0 && angle < 360; angle += this.ColorStep)
                 {
                     double angleR;
                     PointF location;
@@ -497,27 +515,25 @@ namespace Optimizer.Controls {
 
         private PointF GetColorLocation(double angleR, double radius)
         {
-            double x;
-            double y;
-
-            x = this.Padding.Left + _centerPoint.X + Math.Cos(angleR) * radius;
-            y = this.Padding.Top + _centerPoint.Y - Math.Sin(angleR) * radius;
+            double x = _centerPoint.X + Math.Cos(angleR) * radius;
+            double y = _centerPoint.Y - Math.Sin(angleR) * radius;
 
             return new PointF((float)x, (float)y);
         }
 
-        private float GetRadius(PointF centerPoint)
+        private float GetRadius()
         {
-            return Math.Min(centerPoint.X, centerPoint.Y) - (Math.Max(this.Padding.Horizontal, this.Padding.Vertical) + (this.SelectionSize / 2));
+            float availableWidth = Math.Max(0, this.ClientSize.Width - this.Padding.Horizontal);
+            float availableHeight = Math.Max(0, this.ClientSize.Height - this.Padding.Vertical);
+            return Math.Min(availableWidth, availableHeight) / 2.0F - (this.SelectionSize / 2.0F);
         }
 
         private bool IsPointInWheel(Point point)
         {
-            PointF normalized;
+            float dx = point.X - _centerPoint.X;
+            float dy = point.Y - _centerPoint.Y;
 
-            normalized = new PointF(point.X - _centerPoint.X, point.Y - _centerPoint.Y);
-
-            return (normalized.X * normalized.X + normalized.Y * normalized.Y) <= (_radius * _radius);
+            return _radius > 0 && (dx * dx + dy * dy) <= (_radius * _radius);
         }
 
         private void OnColorChanged(EventArgs e)
@@ -530,7 +546,7 @@ namespace Optimizer.Controls {
             }
 
             this.UpdateSelectionGlyph();
-            this.Refresh();
+            this.Invalidate();
 
             handler = this.ColorChanged;
 
@@ -648,36 +664,38 @@ namespace Optimizer.Controls {
 
         private void SetColor(Point point)
         {
-            double dx;
-            double dy;
+            if (_radius <= 0) return;
+
+            double dx = point.X - _centerPoint.X;
+            double dy = _centerPoint.Y - point.Y;
+            double distance = Math.Sqrt(dx * dx + dy * dy);
             double angle;
-            double distance;
-            double saturation;
 
-            dx = Math.Abs(point.X - _centerPoint.X - this.Padding.Left);
-            dy = Math.Abs(point.Y - _centerPoint.Y - this.Padding.Top);
-            angle = Math.Atan(dy / dx) / Math.PI * 180;
-            distance = Math.Pow((Math.Pow(dx, 2) + (Math.Pow(dy, 2))), 0.5);
-            saturation = distance / _radius;
-
-            if (distance < 6)
+            if (dx == 0 && dy == 0)
             {
-                saturation = 0;
+                // The exact centre has no angular direction. Preserve the current hue.
+                angle = HslColor.H;
+                if (double.IsNaN(angle) || double.IsInfinity(angle)) angle = 0;
+            }
+            else
+            {
+                angle = Math.Atan2(dy, dx) * (180 / Math.PI);
+                if (angle < 0) angle += 360;
+                if (angle >= 360) angle -= 360;
             }
 
-            if (point.X < _centerPoint.X)
-            {
-                angle = 180 - angle;
-            }
-            if (point.Y > _centerPoint.Y)
-            {
-                angle = 360 - angle;
-            }
+            double saturation = Math.Min(1, distance / _radius);
 
-            this.LockUpdates = true;
-            this.HslColor = new HslColor(angle, saturation, 0.5);
-            this.Color = this.HslColor.ToRgbColor();
-            this.LockUpdates = false;
+            LockUpdates = true;
+            try
+            {
+                HslColor = new HslColor(angle, saturation, 0.5);
+                Color = HslColor.ToRgbColor();
+            }
+            finally
+            {
+                LockUpdates = false;
+            }
         }
 
         #endregion

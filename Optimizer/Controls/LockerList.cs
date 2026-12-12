@@ -227,11 +227,11 @@ namespace Optimizer {
             int scroll = AutoScrollPosition.Y;
             g.SetClip(new Rectangle(0, headH, w, Math.Max(0, ClientSize.Height - headH)));
             int iconS = Draw.SI(20), box = Draw.SI(18);
-            for (int i = 0; i < _rows.Count; i++)
+            int firstVisibleRow = Math.Max(0, -scroll / rowH);
+            for (int i = firstVisibleRow; i < _rows.Count; i++)
             {
                 Rectangle rr = new Rectangle(0, headH + i * rowH + scroll, w, rowH);
-                if (rr.Bottom < headH) continue;
-                if (rr.Top > ClientSize.Height) break;
+                if (rr.Top > e.ClipRectangle.Bottom) break;
                 LockerRow row = _rows[i];
 
                 g.SmoothingMode = SmoothingMode.AntiAlias;
