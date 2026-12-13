@@ -173,7 +173,7 @@ namespace Optimizer {
                 }
                 catch (Exception ex)
                 {
-                    Logger.LogError("MainForm.GetFeed", ex.Message, ex.StackTrace);
+                    Logger.LogError("MainForm.GetFeed", ex.ToString(), string.Empty);
                     return null;
                 }
             }).ContinueWith(t =>
@@ -207,7 +207,7 @@ namespace Optimizer {
                 }
                 catch (Exception ex)
                 {
-                    Logger.LogError("MainForm.GetFeed", ex.Message, ex.StackTrace);
+                    Logger.LogError("MainForm.GetFeed", ex.ToString(), string.Empty);
                 }
             }
             PopulateEmbeddedFeed();
@@ -273,8 +273,7 @@ namespace Optimizer {
                     if (t.IsFaulted)
                     {
                         Exception ex = t.Exception.GetBaseException();
-                        Logger.LogError("MainForm.CheckForUpdate", ex.Message, ex.StackTrace);
-                        FluentMessageBox.Show(ex.Message, "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        Logger.LogError("MainForm.CheckForUpdate", ex.ToString(), string.Empty);
                         return;
                     }
                     string latestVersion = t.Result;
