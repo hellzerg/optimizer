@@ -1,3 +1,6 @@
+## [17.4] - 2026-12-13
+- Fixed: TLS incompatibility now is skipped (Issue #644)
+
 ## [17.3] - 2026-12-12
 - Improved: UI polishing and fixing performance issues
 - Fixed: Issue #643 has been addressed
