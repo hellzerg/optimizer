@@ -40,7 +40,7 @@ jobs:
           }
 
           $source = Join-Path $env:GITHUB_WORKSPACE 'bin\Release\Optimizer.exe'
-          $destination = Join-Path $env:GITHUB_WORKSPACE "Optimizer-$($env:RELEASE_TAG).exe"
+          $destination = Join-Path $env:GITHUB_WORKSPACE "Optimizer.exe"
 
           if (-not (Test-Path -LiteralPath $source)) {
             throw "Build output not found: $source"
