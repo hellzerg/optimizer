@@ -273,7 +273,11 @@ namespace Optimizer {
                     if (t.IsFaulted)
                     {
                         Exception ex = t.Exception.GetBaseException();
-                        Logger.LogError("MainForm.CheckForUpdate", ex.ToString(), string.Empty);
+                        WebException webException = ex as WebException;
+                        string message = webException == null
+                            ? ex.ToString()
+                            : GetWebExceptionMessage("Could not check for updates", webException, _latestVersionLink);
+                        Logger.LogError("MainForm.CheckForUpdate", message, ex.StackTrace);
                         return;
                     }
                     string latestVersion = t.Result;

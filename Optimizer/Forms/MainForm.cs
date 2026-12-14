@@ -166,25 +166,63 @@ namespace Optimizer {
             }
         }
 
-        private static string GetWebExceptionMessage(string operation, WebException exception)
+        private static string GetWebExceptionMessage(string operation, WebException exception, string requestUrl = null)
         {
             WebResponse response = exception.Response;
             HttpWebResponse httpResponse = response as HttpWebResponse;
-            if (httpResponse == null)
-            {
-                if (response != null) response.Close();
-                return operation + ". " + exception.Message;
-            }
 
             try
             {
+                if (string.IsNullOrWhiteSpace(requestUrl) && response != null && response.ResponseUri != null)
+                {
+                    requestUrl = response.ResponseUri.GetLeftPart(UriPartial.Path);
+                }
+
+                string target = string.IsNullOrWhiteSpace(requestUrl) ? string.Empty : " URL: " + requestUrl + ".";
+                if (httpResponse != null)
+                {
+                    return string.Format(CultureInfo.InvariantCulture,
+                        "{0}. The server returned HTTP {1} ({2}). Network status: {3}.{4}",
+                        operation, (int)httpResponse.StatusCode, httpResponse.StatusCode, exception.Status, target);
+                }
+
+                string hint;
+                switch (exception.Status)
+                {
+                    case WebExceptionStatus.SecureChannelFailure:
+                        hint = " The TLS handshake could not be completed. Check Windows date/time, Windows updates, system TLS settings, and HTTPS inspection by any proxy or firewall. Certificate validation remains enabled.";
+                        break;
+                    case WebExceptionStatus.TrustFailure:
+                        hint = " TLS certificate validation failed. Check Windows date/time and the trusted root certificate store. Certificate validation has not been bypassed.";
+                        break;
+                    case WebExceptionStatus.NameResolutionFailure:
+                    case WebExceptionStatus.ProxyNameResolutionFailure:
+                        hint = " Check DNS resolution and the configured proxy.";
+                        break;
+                    case WebExceptionStatus.ConnectFailure:
+                        hint = " The connection could not be established. Check network access, proxy settings, and firewall rules.";
+                        break;
+                    case WebExceptionStatus.Timeout:
+                        hint = " The request timed out. Check network connectivity and proxy availability.";
+                        break;
+                    default:
+                        hint = string.Empty;
+                        break;
+                }
+
+                string details = exception.Message;
+                if (exception.InnerException != null)
+                {
+                    details += " Details: " + exception.InnerException.GetBaseException().Message;
+                }
+
                 return string.Format(CultureInfo.InvariantCulture,
-                    "{0}. The server returned HTTP {1} ({2}).",
-                    operation, (int)httpResponse.StatusCode, httpResponse.StatusCode);
+                    "{0}. {1} (network status: {2}).{3}{4}",
+                    operation, details, exception.Status, hint, target);
             }
             finally
             {
-                httpResponse.Close();
+                if (response != null) response.Close();
             }
         }
 
@@ -227,9 +265,18 @@ namespace Optimizer {
 
         private void DownloadUpdateAsset(string latestVersion, string executableName, string destination)
         {
-            using (WebClient downloader = new UpdateWebClient())
+            string downloadUrl = NewDownloadLink(latestVersion, executableName);
+            try
             {
-                downloader.DownloadFile(NewDownloadLink(latestVersion, executableName), destination);
+                using (WebClient downloader = new UpdateWebClient())
+                {
+                    downloader.DownloadFile(downloadUrl, destination);
+                }
+            }
+            catch (WebException ex)
+            {
+                ex.Data["RequestUrl"] = downloadUrl;
+                throw;
             }
 
             ValidateDownloadedExecutable(destination);
@@ -289,7 +336,7 @@ namespace Optimizer {
             }
             catch (WebException ex)
             {
-                string message = GetWebExceptionMessage("Could not check for updates", ex);
+                string message = GetWebExceptionMessage("Could not check for updates", ex, _latestVersionLink);
                 Logger.LogError("MainForm.CheckForUpdate", message, ex.StackTrace);
                 if (!silentCheck)
                 {
@@ -394,8 +441,13 @@ namespace Optimizer {
                     catch (Exception ex)
                     {
                         if (!string.IsNullOrEmpty(tempFile)) TryDeleteFile(tempFile);
-                        Logger.LogError("MainForm.CheckForUpdate", ex.ToString(), string.Empty);
-                        FluentMessageBox.Show(ex.Message);
+                        WebException webException = ex as WebException;
+                        string message = webException == null
+                            ? ex.Message
+                            : GetWebExceptionMessage("Could not download the update", webException,
+                                webException.Data["RequestUrl"] as string);
+                        Logger.LogError("MainForm.CheckForUpdate", ex.ToString() + Environment.NewLine + message, string.Empty);
+                        FluentMessageBox.Show(message);
                     }
                 }
             }
@@ -5531,7 +5583,7 @@ namespace Optimizer {
             }
             catch (WebException ex)
             {
-                string message = GetWebExceptionMessage("Could not retrieve the changelog", ex);
+                string message = GetWebExceptionMessage("Could not retrieve the changelog", ex, _changelogRawLink);
                 Logger.LogError("MainForm.ParseChangelog", message, ex.StackTrace);
                 return string.Empty;
             }
