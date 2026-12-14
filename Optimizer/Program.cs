@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -12,17 +13,17 @@ namespace Optimizer {
         /// Version properties. Do NOT leave them empty
         /// </summary>
         internal readonly static float Major = 17;
-        internal readonly static float Minor = 4;
+        internal readonly static float Minor = 5;
         internal readonly static bool EXPERIMENTAL_BUILD = false;
 
         internal static string GetCurrentVersionTostring()
         {
-            return $"{Major.ToString()}.{Minor.ToString()}";
+            return string.Format(CultureInfo.InvariantCulture, "{0}.{1}", Major, Minor);
         }
 
         internal static float GetCurrentVersionToFloat()
         {
-            return float.Parse(GetCurrentVersionTostring());
+            return float.Parse(GetCurrentVersionTostring(), CultureInfo.InvariantCulture);
         }
 
         internal static bool SILENT_MODE = false;

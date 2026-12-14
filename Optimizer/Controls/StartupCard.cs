@@ -94,12 +94,31 @@ namespace Optimizer {
             }
         }
 
-        /// <summary>Program icon; the card does not own it (icons are cached and shared).</summary>
+        /// <summary>Sets a caller-owned icon copy; ownership transfers to this card.</summary>
         internal void SetIcon(Image icon, bool missing)
         {
+            if (ReferenceEquals(_icon, icon))
+            {
+                _missing = missing;
+                Invalidate();
+                return;
+            }
+
+            Image previous = _icon;
             _icon = icon;
             _missing = missing;
+            if (previous != null) previous.Dispose();
             Invalidate();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _icon != null)
+            {
+                _icon.Dispose();
+                _icon = null;
+            }
+            base.Dispose(disposing);
         }
 
         internal static string BadgeText(StartupItem item)
@@ -633,12 +652,13 @@ namespace Optimizer {
     }
 
     /// <summary>
-    /// Resolves the program behind a startup command line and extracts its icon. Runs off the UI thread;
-    /// results are handed back to the UI thread and cached there.
+    /// Resolves startup command lines and extracts icons off the UI thread. The shared cache is synchronized;
+    /// consumers receive caller-owned copies so cached images are never painted across threads.
     /// </summary>
     internal static class StartupIcons {
-        // UI-thread only
+        static readonly object _cacheLock = new object();
         static readonly Dictionary<string, Image> _cache = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
+        static bool _cacheDisposed;
 
         internal sealed class Result {
             internal string Path;
@@ -648,20 +668,88 @@ namespace Optimizer {
 
         internal static bool TryGetCached(string path, out Image icon)
         {
-            return _cache.TryGetValue(path ?? string.Empty, out icon);
+            lock (_cacheLock)
+            {
+                if (_cacheDisposed)
+                {
+                    icon = null;
+                    return false;
+                }
+                return _cache.TryGetValue(path ?? string.Empty, out icon);
+            }
         }
 
         /// <summary>Stores a freshly extracted icon; returns the instance to use (an existing one wins).</summary>
         internal static Image Store(string path, Image icon)
         {
-            Image existing;
-            if (_cache.TryGetValue(path, out existing))
+            lock (_cacheLock)
             {
-                if (icon != null && !ReferenceEquals(icon, existing)) icon.Dispose();
-                return existing;
+                if (_cacheDisposed)
+                {
+                    if (icon != null) icon.Dispose();
+                    return null;
+                }
+
+                Image existing;
+                string key = path ?? string.Empty;
+                if (_cache.TryGetValue(key, out existing))
+                {
+                    if (icon != null && !ReferenceEquals(icon, existing)) icon.Dispose();
+                    return existing;
+                }
+                _cache[key] = icon;
+                return icon;
             }
-            _cache[path] = icon;
-            return icon;
+        }
+
+        /// <summary>Returns a caller-owned icon copy while reusing the shared extraction cache.</summary>
+        internal static Bitmap LoadCopy(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+
+            string key = path;
+            lock (_cacheLock)
+            {
+                if (_cacheDisposed) return null;
+
+                Image cached;
+                if (_cache.TryGetValue(key, out cached))
+                    return cached == null ? null : new Bitmap(cached);
+            }
+
+            Result result = Load(path);
+            lock (_cacheLock)
+            {
+                if (_cacheDisposed)
+                {
+                    if (result.Icon != null) result.Icon.Dispose();
+                    return null;
+                }
+
+                Image cached;
+                if (_cache.TryGetValue(key, out cached))
+                {
+                    if (result.Icon != null && !ReferenceEquals(result.Icon, cached)) result.Icon.Dispose();
+                    return cached == null ? null : new Bitmap(cached);
+                }
+
+                _cache[key] = result.Icon;
+                return result.Icon == null ? null : new Bitmap(result.Icon);
+            }
+        }
+
+        internal static void DisposeCache()
+        {
+            lock (_cacheLock)
+            {
+                if (_cacheDisposed) return;
+                _cacheDisposed = true;
+                foreach (Image icon in _cache.Values)
+                {
+                    if (icon != null) icon.Dispose();
+                }
+                _cache.Clear();
+            }
         }
 
         /// <summary>Best-effort executable path for an entry; null when nothing usable is found.</summary>

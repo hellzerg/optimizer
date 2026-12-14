@@ -100,7 +100,10 @@ namespace Optimizer {
         {
             try
             {
-                return Registry.ClassesRoot.OpenSubKey(@"DesktopBackground\Shell\" + name, false) != null;
+                using (RegistryKey key = Registry.ClassesRoot.OpenSubKey(@"DesktopBackground\Shell\" + name, false))
+                {
+                    return key != null;
+                }
             }
             catch (Exception ex)
             {
@@ -113,7 +116,10 @@ namespace Optimizer {
         {
             try
             {
-                return Registry.ClassesRoot.OpenSubKey(@"*\shell\runas", false).GetValue("").ToString() == "Take Ownership";
+                using (RegistryKey key = Registry.ClassesRoot.OpenSubKey(@"*\shell\runas", false))
+                {
+                    return key != null && key.GetValue("").ToString() == "Take Ownership";
+                }
             }
             catch (Exception ex)
             {
@@ -126,7 +132,10 @@ namespace Optimizer {
         {
             try
             {
-                return Registry.ClassesRoot.OpenSubKey(@"Directory\shell\OpenWithCMD", false) != null;
+                using (RegistryKey key = Registry.ClassesRoot.OpenSubKey(@"Directory\shell\OpenWithCMD", false))
+                {
+                    return key != null;
+                }
             }
             catch (Exception ex)
             {
@@ -155,20 +164,20 @@ namespace Optimizer {
 
         internal static string ExtractIconFromExecutable(string itemName, string fileName)
         {
-            string iconPath = string.Empty;
+            if (!File.Exists(fileName)) return string.Empty;
 
-            if (File.Exists(fileName))
+            using (Icon icon = Icon.ExtractAssociatedIcon(fileName))
             {
-                Icon ico = Icon.ExtractAssociatedIcon(fileName);
+                if (icon == null) return string.Empty;
 
-                Clipboard.SetImage(ico.ToBitmap());
-                Clipboard.GetImage().Save(CoreHelper.ExtractedIconsFolder + itemName + ".ico", ImageFormat.Bmp);
-                Clipboard.Clear();
+                string iconPath = Path.Combine(CoreHelper.ExtractedIconsFolder, itemName + ".ico");
+                using (Bitmap bitmap = icon.ToBitmap())
+                {
+                    bitmap.Save(iconPath, ImageFormat.Bmp);
+                }
 
-                iconPath = CoreHelper.ExtractedIconsFolder + itemName + ".ico";
+                return iconPath;
             }
-
-            return iconPath;
         }
 
         internal static string DownloadFavicon(string link, string name)
@@ -180,9 +189,18 @@ namespace Optimizer {
                 Uri url = new Uri(link);
                 if (url.HostNameType == UriHostNameType.Dns)
                 {
-                    Image.FromStream(((HttpWebResponse)WebRequest.Create("http://" + url.Host + "/favicon.ico").GetResponse()).GetResponseStream()).Save(CoreHelper.FavIconsFolder + name + ".ico", ImageFormat.Bmp);
+                    HttpWebRequest request = (HttpWebRequest)WebRequest.Create("http://" + url.Host + "/favicon.ico");
+                    request.Timeout = 10000;
+                    request.ReadWriteTimeout = 10000;
 
-                    favicon = CoreHelper.FavIconsFolder + name + ".ico";
+                    using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                    using (Stream stream = response.GetResponseStream())
+                    using (Image image = Image.FromStream(stream))
+                    {
+                        string iconPath = Path.Combine(CoreHelper.FavIconsFolder, name + ".ico");
+                        image.Save(iconPath, ImageFormat.Bmp);
+                        favicon = iconPath;
+                    }
                 }
             }
             catch (Exception ex)

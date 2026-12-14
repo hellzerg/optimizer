@@ -163,24 +163,49 @@ namespace Optimizer {
             SetFileHandlesStatus(string.Empty, LabelTone.Secondary);
             UpdateFileHandlesState();
 
-            Task.Factory.StartNew(() => ReadFileLockers(path)).ContinueWith(t =>
+            Task.Run(() => ReadFileLockers(path)).ContinueWith(t =>
             {
-                List<LockerRow> rows = t.IsFaulted ? null : t.Result;
-                UI(() =>
+                if (t.IsFaulted && t.Exception != null)
                 {
-                    _fhBusy = false;
-                    if (rows == null)
+                    Exception ex = t.Exception.GetBaseException();
+                    Logger.LogError("MainForm.FindFileLockers", ex.Message, ex.StackTrace);
+                }
+
+                List<LockerRow> rows = t.Status == TaskStatus.RanToCompletion ? t.Result : null;
+                if (IsDisposed || Disposing || !IsHandleCreated)
+                {
+                    DisposeFileHandleRows(rows);
+                    return;
+                }
+
+                try
+                {
+                    BeginInvoke(new Action(() =>
                     {
-                        _fhList.SetRows(null);
-                        SetFileHandlesStatus(T("fhError", "The file couldn't be inspected."), LabelTone.Danger);
-                    }
-                    else
-                    {
-                        _fhList.SetRows(rows);
-                    }
-                    UpdateFileHandlesState();
-                });
-            });
+                        if (IsDisposed || Disposing || _fhList.IsDisposed)
+                        {
+                            DisposeFileHandleRows(rows);
+                            return;
+                        }
+
+                        _fhBusy = false;
+                        if (rows == null)
+                        {
+                            _fhList.SetRows(null);
+                            SetFileHandlesStatus(T("fhError", "The file couldn't be inspected."), LabelTone.Danger);
+                        }
+                        else
+                        {
+                            _fhList.SetRows(rows);
+                        }
+                        UpdateFileHandlesState();
+                    }));
+                }
+                catch (InvalidOperationException)
+                {
+                    DisposeFileHandleRows(rows);
+                }
+            }, TaskScheduler.Default);
         }
 
         static List<LockerRow> ReadFileLockers(string path)
@@ -189,26 +214,48 @@ namespace Optimizer {
             if (lockers == null) return null;
 
             List<LockerRow> rows = new List<LockerRow>(lockers.Count);
-            foreach (Process pr in lockers)
+            try
             {
-                using (pr)
+                foreach (Process pr in lockers)
                 {
-                    LockerRow row = new LockerRow { Pid = pr.Id };
-                    try { row.Name = pr.ProcessName; } catch (InvalidOperationException) { continue; }
-                    row.Path = ProcessImagePath(pr.Id);
-                    if (!string.IsNullOrEmpty(row.Path))
+                    using (pr)
                     {
-                        try
+                        LockerRow row = new LockerRow { Pid = pr.Id };
+                        try { row.Name = pr.ProcessName; } catch (InvalidOperationException) { continue; }
+                        row.Path = ProcessImagePath(pr.Id);
+                        if (!string.IsNullOrEmpty(row.Path))
                         {
-                            using (Icon icon = Icon.ExtractAssociatedIcon(row.Path)) row.Icon = icon == null ? null : icon.ToBitmap();
+                            try
+                            {
+                                row.Icon = StartupIcons.LoadCopy(row.Path);
+                            }
+                            catch (Exception ex) when (ex is ArgumentException || ex is IOException || ex is UnauthorizedAccessException || ex is ExternalException)
+                            {
+                            }
                         }
-                        catch (Exception ex) when (ex is ArgumentException || ex is IOException || ex is UnauthorizedAccessException) { }
+                        rows.Add(row);
                     }
-                    rows.Add(row);
                 }
+
+                rows.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+                return rows;
             }
-            rows.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
-            return rows;
+            catch
+            {
+                DisposeFileHandleRows(rows);
+                throw;
+            }
+        }
+
+        static void DisposeFileHandleRows(IEnumerable<LockerRow> rows)
+        {
+            if (rows == null) return;
+            foreach (LockerRow row in rows)
+            {
+                if (row.Icon == null) continue;
+                row.Icon.Dispose();
+                row.Icon = null;
+            }
         }
 
         void KillFileLockers()

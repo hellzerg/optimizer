@@ -1,14 +1,29 @@
 ﻿using Microsoft.Win32;
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Drawing.Text;
 using System.Linq;
 
 namespace Optimizer {
     internal static class FontHelper {
-        internal static IEnumerable<string> GetAvailableFonts()
+        internal static string[] GetAvailableFonts()
         {
-            return new InstalledFontCollection().Families.Select(x => x.Name);
+            using (InstalledFontCollection fonts = new InstalledFontCollection())
+            {
+                FontFamily[] families = fonts.Families;
+                try
+                {
+                    return families.Select(x => x.Name).ToArray();
+                }
+                finally
+                {
+                    foreach (FontFamily family in families)
+                    {
+                        if (family != null) family.Dispose();
+                    }
+                }
+            }
         }
 
         internal static void ChangeGlobalFont(string fontName)

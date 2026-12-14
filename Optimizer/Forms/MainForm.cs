@@ -27,6 +27,8 @@ namespace Optimizer {
         List<string> _desktopItems = new List<string>();
         List<UwpApp> _modernApps = new List<UwpApp>();
         int _modernAppsLoad;
+        int _startupItemsLoad;
+        int _availableFontsLoad;
 
         bool _trayMenu = false;
 
@@ -84,7 +86,7 @@ namespace Optimizer {
         bool _skipSystemRestore = false;
 
         string[] _currentDNS;
-        string[] _availableFonts;
+        string[] _availableFonts = new string[0];
         List<string> _systemVariables = new List<string>();
 
         ColorOverrider _colorOverrider;
@@ -95,6 +97,7 @@ namespace Optimizer {
         bool _cleanSelectAll = true;
 
         UpdateForm _updateForm;
+        ToolTip _updateToolTip;
 
         bool _disableIndicium;
         bool _disableAppsTool;
@@ -110,114 +113,306 @@ namespace Optimizer {
             return Program.DPI_PREFERENCE / 2;
         }
 
-        private string NewDownloadLink(string latestVersion)
+        private string NewDownloadLink(string latestVersion, string executableName)
         {
-            return string.Format("https://github.com/hellzerg/optimizer/releases/download/{0}/Optimizer-{0}.exe", latestVersion);
+            return string.Format(CultureInfo.InvariantCulture,
+                "https://github.com/hellzerg/optimizer/releases/download/{0}/{1}",
+                Uri.EscapeDataString(latestVersion), Uri.EscapeDataString(executableName));
+        }
+
+        private static Version NormalizeReleaseVersion(Version version)
+        {
+            return new Version(version.Major, version.Minor,
+                Math.Max(0, version.Build), Math.Max(0, version.Revision));
+        }
+
+        private static bool TryParseReleaseVersion(string value, out Version version)
+        {
+            Version parsed;
+            if (!Version.TryParse((value ?? string.Empty).Trim(), out parsed))
+            {
+                version = null;
+                return false;
+            }
+
+            version = NormalizeReleaseVersion(parsed);
+            return true;
+        }
+
+        private static Version GetCurrentReleaseVersion()
+        {
+            Version version;
+            if (!TryParseReleaseVersion(Program.GetCurrentVersionTostring(), out version))
+            {
+                throw new InvalidOperationException("Optimizer's current version is invalid.");
+            }
+
+            return version;
+        }
+
+        private static bool IsHttpNotFound(WebException exception)
+        {
+            WebResponse response = exception.Response;
+            if (response == null) return false;
+
+            try
+            {
+                HttpWebResponse httpResponse = response as HttpWebResponse;
+                return httpResponse != null && httpResponse.StatusCode == HttpStatusCode.NotFound;
+            }
+            finally
+            {
+                response.Close();
+            }
+        }
+
+        private static string GetWebExceptionMessage(string operation, WebException exception)
+        {
+            WebResponse response = exception.Response;
+            HttpWebResponse httpResponse = response as HttpWebResponse;
+            if (httpResponse == null)
+            {
+                if (response != null) response.Close();
+                return operation + ". " + exception.Message;
+            }
+
+            try
+            {
+                return string.Format(CultureInfo.InvariantCulture,
+                    "{0}. The server returned HTTP {1} ({2}).",
+                    operation, (int)httpResponse.StatusCode, httpResponse.StatusCode);
+            }
+            finally
+            {
+                httpResponse.Close();
+            }
+        }
+
+        private static void TryDeleteFile(string path)
+        {
+            try
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+            catch { }
+        }
+
+        private static void ValidateDownloadedExecutable(string path)
+        {
+            using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                byte[] dosHeader = new byte[64];
+                if (stream.Read(dosHeader, 0, dosHeader.Length) != dosHeader.Length ||
+                    dosHeader[0] != 0x4D || dosHeader[1] != 0x5A)
+                {
+                    throw new InvalidDataException("The downloaded update is not a valid Windows executable.");
+                }
+
+                int peHeaderOffset = BitConverter.ToInt32(dosHeader, 0x3C);
+                if (peHeaderOffset < dosHeader.Length || peHeaderOffset > stream.Length - 4)
+                {
+                    throw new InvalidDataException("The downloaded update has an invalid PE header.");
+                }
+
+                stream.Position = peHeaderOffset;
+                byte[] peSignature = new byte[4];
+                if (stream.Read(peSignature, 0, peSignature.Length) != peSignature.Length ||
+                    peSignature[0] != 0x50 || peSignature[1] != 0x45 ||
+                    peSignature[2] != 0 || peSignature[3] != 0)
+                {
+                    throw new InvalidDataException("The downloaded update has an invalid PE signature.");
+                }
+            }
+        }
+
+        private void DownloadUpdateAsset(string latestVersion, string executableName, string destination)
+        {
+            using (WebClient downloader = new UpdateWebClient())
+            {
+                downloader.DownloadFile(NewDownloadLink(latestVersion, executableName), destination);
+            }
+
+            ValidateDownloadedExecutable(destination);
+        }
+
+        private void DownloadUpdateExecutable(string latestVersion, string destination)
+        {
+            string preferredName = "Optimizer.exe";
+            string fallbackName = "Optimizer-" + latestVersion + ".exe";
+
+            try
+            {
+                try
+                {
+                    DownloadUpdateAsset(latestVersion, preferredName, destination);
+                    return;
+                }
+                catch (WebException ex)
+                {
+                    if (!IsHttpNotFound(ex)) throw;
+                    TryDeleteFile(destination);
+                }
+
+                try
+                {
+                    DownloadUpdateAsset(latestVersion, fallbackName, destination);
+                }
+                catch (WebException ex)
+                {
+                    bool notFound = IsHttpNotFound(ex);
+                    TryDeleteFile(destination);
+                    if (notFound)
+                    {
+                        throw new FileNotFoundException(
+                            string.Format(CultureInfo.InvariantCulture,
+                                "The {0} release contains neither Optimizer.exe nor {1}.", latestVersion, fallbackName), ex);
+                    }
+                    throw;
+                }
+            }
+            catch
+            {
+                TryDeleteFile(destination);
+                throw;
+            }
         }
 
         private void CheckForUpdate(bool silentCheck = false)
         {
-            WebClient client = new WebClient
-            {
-                Encoding = Encoding.UTF8
-            };
-
-            string latestVersion = string.Empty;
+            string latestVersion;
             try
             {
-                latestVersion = client.DownloadString(_latestVersionLink).Trim();
+                using (WebClient client = new UpdateWebClient { Encoding = Encoding.UTF8 })
+                {
+                    latestVersion = client.DownloadString(_latestVersionLink).Trim();
+                }
+            }
+            catch (WebException ex)
+            {
+                string message = GetWebExceptionMessage("Could not check for updates", ex);
+                Logger.LogError("MainForm.CheckForUpdate", message, ex.StackTrace);
+                if (!silentCheck)
+                {
+                    FluentMessageBox.Show(message, "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                return;
             }
             catch (Exception ex)
             {
                 Logger.LogError("MainForm.CheckForUpdate", ex.Message, ex.StackTrace);
-                FluentMessageBox.Show(ex.Message, "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (!silentCheck)
+                {
+                    FluentMessageBox.Show(ex.Message, "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
                 return;
             }
 
-            if (!string.IsNullOrEmpty(latestVersion))
+            if (string.IsNullOrWhiteSpace(latestVersion)) return;
+
+            Version latestVersionValue;
+            if (!TryParseReleaseVersion(latestVersion, out latestVersionValue))
             {
-                bool conversionSuccess = float.TryParse(latestVersion, out float latestVersionFloat);
-                if (!conversionSuccess)
+                const string message = "The update service returned an invalid version number.";
+                Logger.LogError("MainForm.CheckForUpdate", message + " Value: " + latestVersion, string.Empty);
+                if (!silentCheck)
                 {
+                    FluentMessageBox.Show(message, "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                return;
+            }
+
+            int versionComparison = latestVersionValue.CompareTo(GetCurrentReleaseVersion());
+            if (versionComparison > 0)
+            {
+                if (silentCheck)
+                {
+                    SetUpdateAvailableIndicatorVisible(true);
                     return;
                 }
 
-                if (latestVersionFloat > Program.GetCurrentVersionToFloat())
+                _updateForm = new UpdateForm(_newVersionMessage, true, ParseChangelog(), latestVersion);
+                if (_updateForm.ShowDialog() == DialogResult.Yes)
                 {
-                    if (silentCheck)
+                    string tempFile = null;
+                    try
                     {
-                        picUpdate.Visible = true;
-                        return;
-                    }
+                        Assembly currentAssembly = Assembly.GetEntryAssembly() ?? Assembly.GetCallingAssembly();
+                        if (currentAssembly == null || string.IsNullOrWhiteSpace(currentAssembly.Location))
+                        {
+                            throw new InvalidOperationException("Could not determine the current Optimizer executable path.");
+                        }
 
-                    _updateForm = new UpdateForm(_newVersionMessage, true, ParseChangelog(), latestVersion);
-                    if (_updateForm.ShowDialog() == DialogResult.Yes)
-                    {
+                        string appFile = currentAssembly.Location;
+                        string appFolder = Path.GetDirectoryName(appFile);
+                        string appExtension = Path.GetExtension(appFile);
+                        string archiveFile = Path.Combine(appFolder, "Optimizer_old" + appExtension);
+                        tempFile = Path.Combine(appFolder, "Optimizer_tmp" + appExtension);
+
+                        // Download before moving the running executable. Prefer the stable name,
+                        // and only use the legacy versioned name when the preferred asset is 404.
+                        DownloadUpdateExecutable(latestVersion, tempFile);
+
+                        bool originalMoved = false;
                         try
                         {
-                            Assembly currentAssembly = Assembly.GetEntryAssembly();
-
-                            if (currentAssembly == null)
-                            {
-                                currentAssembly = Assembly.GetCallingAssembly();
-                            }
-
-                            string appFolder = Path.GetDirectoryName(currentAssembly.Location);
-                            string appName = Path.GetFileNameWithoutExtension(currentAssembly.Location);
-                            string appExtension = Path.GetExtension(currentAssembly.Location);
-
-                            string archiveFile = Path.Combine(appFolder, "Optimizer_old" + appExtension);
-                            string appFile = Path.Combine(appFolder, appName + appExtension);
-                            string tempFile = Path.Combine(appFolder, "Optimizer_tmp" + appExtension);
-
-                            // DOWNLOAD NEW VERSION
-                            client.DownloadFile(NewDownloadLink(latestVersion), tempFile);
-
-                            // DELETE PREVIOUS BACK-UP
-                            if (File.Exists(archiveFile))
-                            {
-                                File.Delete(archiveFile);
-                            }
-
-                            // MAKE BACK-UP
+                            if (File.Exists(archiveFile)) File.Delete(archiveFile);
                             File.Move(appFile, archiveFile);
-
-                            // PATCH
+                            originalMoved = true;
                             File.Move(tempFile, appFile);
-
-                            // BYPASS SINGLE-INSTANCE MECHANISM
-                            _trayMenu = false;
-                            if (Program.MUTEX != null)
+                        }
+                        catch (Exception updateException)
+                        {
+                            if (originalMoved && !File.Exists(appFile) && File.Exists(archiveFile))
                             {
-                                Program.MUTEX.ReleaseMutex();
-                                Program.MUTEX.Dispose();
-                                Program.MUTEX = null;
+                                try
+                                {
+                                    File.Move(archiveFile, appFile);
+                                }
+                                catch (Exception restoreException)
+                                {
+                                    throw new IOException(
+                                        "The update failed and the original executable could not be restored. " +
+                                        "The backup remains at: " + archiveFile,
+                                        new AggregateException(updateException, restoreException));
+                                }
                             }
 
-                            Application.Restart();
+                            throw;
                         }
-                        catch (Exception ex)
+
+                        // BYPASS SINGLE-INSTANCE MECHANISM
+                        _trayMenu = false;
+                        if (Program.MUTEX != null)
                         {
-                            Logger.LogError("MainForm.CheckForUpdate", ex.Message, ex.StackTrace);
-                            FluentMessageBox.Show(ex.Message);
+                            Program.MUTEX.ReleaseMutex();
+                            Program.MUTEX.Dispose();
+                            Program.MUTEX = null;
                         }
+
+                        Application.Restart();
+                    }
+                    catch (Exception ex)
+                    {
+                        if (!string.IsNullOrEmpty(tempFile)) TryDeleteFile(tempFile);
+                        Logger.LogError("MainForm.CheckForUpdate", ex.ToString(), string.Empty);
+                        FluentMessageBox.Show(ex.Message);
                     }
                 }
-                else if (latestVersionFloat == Program.GetCurrentVersionToFloat())
+            }
+            else if (versionComparison == 0)
+            {
+                if (!silentCheck)
                 {
-                    if (!silentCheck)
-                    {
-                        _updateForm = new UpdateForm(_noNewVersionMessage, false, string.Empty, latestVersion);
-                        _updateForm.ShowDialog();
-                    }
+                    _updateForm = new UpdateForm(_noNewVersionMessage, false, string.Empty, latestVersion);
+                    _updateForm.ShowDialog();
                 }
-                else
+            }
+            else
+            {
+                if (!silentCheck)
                 {
-                    if (!silentCheck)
-                    {
-                        _updateForm = new UpdateForm(_betaVersionMessage, false, string.Empty, latestVersion);
-                        _updateForm.ShowDialog();
-                    }
+                    _updateForm = new UpdateForm(_betaVersionMessage, false, string.Empty, latestVersion);
+                    _updateForm.ShowDialog();
                 }
             }
         }
@@ -793,7 +988,16 @@ namespace Optimizer {
                 chatSw.Label.Tag = OptionsHelper.TranslationList["chatTip"].ToString();
                 stickersSw.Label.Tag = OptionsHelper.TranslationList["stickersTip"].ToString();
                 classicContextSw.Label.Tag = OptionsHelper.TranslationList["classicContextTip"].ToString();
-                picUpdate.Tag = OptionsHelper.TranslationList["linkUpdate"].ToString() + "!";
+                string updateAvailableText = OptionsHelper.TranslationList["linkUpdate"].ToString();
+                lblUpdateAvailable.Text = updateAvailableText;
+                lblUpdateAvailable.LinkArea = new LinkArea(0, updateAvailableText.Length);
+                lblUpdateAvailable.AccessibleName = updateAvailableText;
+                lblUpdateAvailable.AccessibleDescription = updateAvailableText;
+                lblUpdateAvailable.Tag = updateAvailableText;
+                picUpdate.Tag = updateAvailableText + "!";
+                picUpdate.AccessibleName = updateAvailableText;
+                picUpdate.AccessibleDescription = updateAvailableText;
+                _updateToolTip.SetToolTip(picUpdate, updateAvailableText + "!");
                 picLab.Tag = OptionsHelper.TranslationList["lblLab"].ToString();
                 picRestartNeeded.Tag = OptionsHelper.TranslationList["restartAndApply"].ToString();
                 ffTelemetrySw.Label.Tag = OptionsHelper.TranslationList["ffTelemetryTip"].ToString();
@@ -936,6 +1140,12 @@ namespace Optimizer {
         public MainForm(bool? disableIndicium = null, bool? disableHostsEditor = null, bool? disableCommonApps = null, bool? disableUWPApps = null, bool? disableStartups = null, bool? disableCleaner = null, bool? disableIntegrator = null, bool? disablePinger = null)
         {
             InitializeComponent();
+            _updateToolTip = new ToolTip(components)
+            {
+                InitialDelay = 400,
+                ReshowDelay = 100,
+                AutoPopDelay = 10000
+            };
             InitModernTabs();
 
             CultureInfo.DefaultThreadCurrentCulture = new CultureInfo("en-US");
@@ -1110,10 +1320,10 @@ namespace Optimizer {
 
             specsTree.ImageList = imagesHw;
 
-            // STARTUP ITEMS
+            // STARTUP ITEMS are loaded after the first form frame so registry/folder scans do not delay launch.
             if (!_disableStartupTool)
             {
-                GetStartupItems();
+                panelStartup.EmptyText = "Loading startup items…";
             }
             else
             {
@@ -1138,7 +1348,6 @@ namespace Optimizer {
                 LoadReadyMenusState();
                 GetDesktopItems();
                 GetCustomCommands();
-                LoadAvailableFonts();
                 LoadSystemVariables();
             }
             else
@@ -1245,14 +1454,48 @@ namespace Optimizer {
             UpdateIntegratorCounts();
         }
 
-        private void LoadAvailableFonts()
+        private async void LoadAvailableFontsAsync()
         {
-            listFonts.Items.Clear();
-            _availableFonts = FontHelper.GetAvailableFonts().ToArray();
-            listFonts.Items.AddRange(_availableFonts);
+            int load = ++_availableFontsLoad;
+            string[] fonts;
+            try
+            {
+                fonts = await Task.Run(() => FontHelper.GetAvailableFonts());
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("MainForm.LoadAvailableFontsAsync", ex.Message, ex.StackTrace);
+                fonts = new string[0];
+            }
+
+            if (load != _availableFontsLoad || IsDisposed || Disposing) return;
+
+            _availableFonts = fonts;
+
             string currentFont = FontHelper.GetCurrentGlobalFont();
             lblCurrentFont.Text = !string.IsNullOrEmpty(currentFont) ? currentFont : "-";
             lblFontsNumber.Text = _availableFonts.Length.ToString();
+            PopulateAvailableFonts();
+        }
+
+        private void PopulateAvailableFonts()
+        {
+            string query = txtSearchFonts.Text.Trim();
+            string[] visibleFonts = string.IsNullOrEmpty(query)
+                ? _availableFonts
+                : _availableFonts.Where(x => x.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0).ToArray();
+
+            listFonts.BeginUpdate();
+            try
+            {
+                listFonts.Items.Clear();
+                listFonts.Items.AddRange(visibleFonts);
+            }
+            finally
+            {
+                listFonts.EndUpdate();
+            }
+
             UpdateIntegratorCounts();
         }
 
@@ -2341,6 +2584,18 @@ namespace Optimizer {
             }
         }
 
+        sealed class UpdateWebClient : WebClient {
+            protected override WebRequest GetWebRequest(Uri address)
+            {
+                WebRequest request = base.GetWebRequest(address);
+                request.Timeout = 30000;
+
+                HttpWebRequest httpRequest = request as HttpWebRequest;
+                if (httpRequest != null) httpRequest.ReadWriteTimeout = 60000;
+                return request;
+            }
+        }
+
         private void ClearFeedGroup(Control group)
         {
             Control[] oldControls = group.Controls.Cast<Control>().ToArray();
@@ -2584,6 +2839,9 @@ namespace Optimizer {
                 this.Hide();
             }
 
+            if (!_disableStartupTool) LoadStartupItemsAsync();
+            if (!_disableIntegrator) LoadAvailableFontsAsync();
+
             //DebugHelper.FindDifferenceInTwoJsons();
         }
 
@@ -2778,8 +3036,32 @@ namespace Optimizer {
 
         private void GetStartupItems()
         {
+            _startupItemsLoad++;
             _startUpItems = StartupHelper.GetStartupItems();
+            panelStartup.EmptyText = "No startup items found";
             PopulateStartupCards();
+        }
+
+        private async void LoadStartupItemsAsync()
+        {
+            int load = ++_startupItemsLoad;
+            try
+            {
+                List<StartupItem> items = await Task.Run(() => StartupHelper.GetStartupItems());
+                if (load != _startupItemsLoad || IsDisposed || Disposing) return;
+
+                _startUpItems = items;
+                panelStartup.EmptyText = "No startup items found";
+                PopulateStartupCards();
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("MainForm.LoadStartupItemsAsync", ex.Message, ex.StackTrace);
+                if (load != _startupItemsLoad || IsDisposed || Disposing) return;
+
+                panelStartup.EmptyText = "Unable to load startup items";
+                panelStartup.Invalidate();
+            }
         }
 
         #region Startup tab UI
@@ -2899,26 +3181,16 @@ namespace Optimizer {
             LoadStartupIcons();
         }
 
+        private sealed class StartupIconBatch
+        {
+            internal readonly Dictionary<StartupCard, string> Paths = new Dictionary<StartupCard, string>();
+            internal readonly List<StartupIcons.Result> Results = new List<StartupIcons.Result>();
+        }
+
         private void LoadStartupIcons()
         {
             int load = ++_startupIconLoad;
-            Dictionary<StartupCard, string> pending = new Dictionary<StartupCard, string>();
-
-            foreach (StartupCard card in _startupCards)
-            {
-                string path = StartupIcons.ResolvePath(card.Item);
-                Image icon;
-                if (path != null && StartupIcons.TryGetCached(path, out icon))
-                {
-                    card.SetIcon(icon, _startupMissing.Contains(path));
-                }
-                else if (path != null)
-                {
-                    pending[card] = path;
-                }
-            }
-
-            if (pending.Count == 0) return;
+            if (_startupCards.Count == 0) return;
 
             if (SynchronizationContext.Current == null)
             {
@@ -2933,27 +3205,67 @@ namespace Optimizer {
                 return;
             }
 
-            string[] paths = pending.Values.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            Task.Run(() => paths.Select(StartupIcons.Load).ToList()).ContinueWith(t =>
+            StartupCard[] cards = _startupCards.ToArray();
+            Task.Run(() =>
             {
-                if (t.IsFaulted || IsDisposed) return;
+                StartupIconBatch batch = new StartupIconBatch();
+                HashSet<string> requested = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                Dictionary<string, string> resolvedPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-                Dictionary<string, Image> icons = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
-                foreach (StartupIcons.Result r in t.Result)
+                // Resolving command lines can involve PATH probing and file-system access; keep it off the UI thread.
+                foreach (StartupCard card in cards)
                 {
-                    icons[r.Path] = StartupIcons.Store(r.Path, r.Icon);
-                    if (r.Missing) _startupMissing.Add(r.Path);
-                    else _startupMissing.Remove(r.Path);
+                    string source = card.Item.FileLocation;
+                    FolderStartupItem folder = card.Item as FolderStartupItem;
+                    if (string.IsNullOrWhiteSpace(source) && folder != null) source = folder.Shortcut;
+
+                    string path = null;
+                    if (!string.IsNullOrWhiteSpace(source) && !resolvedPaths.TryGetValue(source, out path))
+                    {
+                        path = StartupIcons.ResolvePath(card.Item);
+                        resolvedPaths.Add(source, path);
+                    }
+
+                    batch.Paths.Add(card, path);
+                    if (path == null || !requested.Add(path)) continue;
+
+                    Image cached;
+                    if (!StartupIcons.TryGetCached(path, out cached))
+                    {
+                        StartupIcons.Result result = StartupIcons.Load(path);
+                        StartupIcons.Store(result.Path, result.Icon);
+                        result.Icon = null; // ownership was transferred to the shared cache
+                        batch.Results.Add(result);
+                    }
+                }
+
+                return batch;
+            }).ContinueWith(t =>
+            {
+                if (t.Status != TaskStatus.RanToCompletion)
+                {
+                    if (t.Exception != null) Logger.LogError("MainForm.LoadStartupIcons", t.Exception.GetBaseException().Message, t.Exception.GetBaseException().StackTrace);
+                    return;
+                }
+
+                StartupIconBatch batch = t.Result;
+                if (IsDisposed || Disposing) return;
+
+                foreach (StartupIcons.Result result in batch.Results)
+                {
+                    if (result.Missing) _startupMissing.Add(result.Path);
+                    else _startupMissing.Remove(result.Path);
                 }
 
                 if (load != _startupIconLoad) return;
-                foreach (KeyValuePair<StartupCard, string> kv in pending)
+                foreach (KeyValuePair<StartupCard, string> entry in batch.Paths)
                 {
-                    Image icon;
-                    if (!kv.Key.IsDisposed && icons.TryGetValue(kv.Value, out icon))
-                    {
-                        kv.Key.SetIcon(icon, _startupMissing.Contains(kv.Value));
-                    }
+                    if (entry.Value == null || entry.Key.IsDisposed) continue;
+
+                    Image icon = null;
+                    try { icon = StartupIcons.LoadCopy(entry.Value); }
+                    catch (Exception ex) { Logger.LogError("MainForm.LoadStartupIcons", ex.Message, ex.StackTrace); }
+                    entry.Key.SetIcon(icon, _startupMissing.Contains(entry.Value));
                 }
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
@@ -5080,7 +5392,18 @@ namespace Optimizer {
             //}
         }
 
+        private void SetUpdateAvailableIndicatorVisible(bool visible)
+        {
+            picUpdate.Visible = visible;
+            lblUpdateAvailable.Visible = visible;
+        }
+
         private void picUpdate_Click(object sender, EventArgs e)
+        {
+            CheckForUpdate();
+        }
+
+        private void lblUpdateAvailable_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
         {
             CheckForUpdate();
         }
@@ -5198,46 +5521,52 @@ namespace Optimizer {
 
         private string ParseChangelog()
         {
-            WebClient client = new WebClient
-            {
-                Encoding = Encoding.UTF8
-            };
-
-            List<string> changelogText = new List<string>();
-
+            string changelog;
             try
             {
-                changelogText = client.DownloadString(_changelogRawLink).Trim().Split(
-                    new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None).ToList();
+                using (WebClient client = new UpdateWebClient { Encoding = Encoding.UTF8 })
+                {
+                    changelog = client.DownloadString(_changelogRawLink);
+                }
+            }
+            catch (WebException ex)
+            {
+                string message = GetWebExceptionMessage("Could not retrieve the changelog", ex);
+                Logger.LogError("MainForm.ParseChangelog", message, ex.StackTrace);
+                return string.Empty;
             }
             catch (Exception ex)
             {
                 Logger.LogError("MainForm.ParseChangelog", ex.Message, ex.StackTrace);
-                FluentMessageBox.Show(ex.Message, "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return string.Empty;
             }
 
-            if (changelogText.Count == 0) return string.Empty;
+            if (string.IsNullOrWhiteSpace(changelog)) return string.Empty;
 
-            int markVersion = 0;
-            for (int d = 0; d < changelogText.Count; d++)
+            List<string> changelogText = changelog.Trim().Split(
+                new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None).ToList();
+
+            string currentHeader = "## [" + Program.GetCurrentVersionTostring() + "]";
+            int currentVersionIndex = changelogText.FindIndex(line =>
+                line.StartsWith(currentHeader, StringComparison.OrdinalIgnoreCase));
+
+            if (currentVersionIndex >= 0)
             {
-                if (changelogText[d].Contains($"## [{Program.GetCurrentVersionTostring()}]"))
+                changelogText.RemoveRange(currentVersionIndex, changelogText.Count - currentVersionIndex);
+            }
+            else
+            {
+                // If the current version is absent from the changelog, still show the latest
+                // release section instead of accidentally removing the entire changelog.
+                int nextVersionIndex = changelogText.FindIndex(1, line =>
+                    line.StartsWith("## [", StringComparison.Ordinal));
+                if (nextVersionIndex > 0)
                 {
-                    markVersion = d;
-                    break;
+                    changelogText.RemoveRange(nextVersionIndex, changelogText.Count - nextVersionIndex);
                 }
-                else continue;
             }
 
-            changelogText.RemoveRange(markVersion, changelogText.Count - markVersion);
-
-            if (changelogText.Count <= 0)
-            {
-                FluentMessageBox.Show(_noNewVersionMessage, "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return string.Empty;
-            }
-
+            if (changelogText.Count == 0 || changelogText.All(string.IsNullOrWhiteSpace)) return string.Empty;
             return string.Join(Environment.NewLine, changelogText).Replace("##", "➤");
         }
 
@@ -5699,7 +6028,7 @@ namespace Optimizer {
 
         private void btnRefreshFonts_Click(object sender, EventArgs e)
         {
-            LoadAvailableFonts();
+            LoadAvailableFontsAsync();
         }
 
         private void btnRestoreFont_Click(object sender, EventArgs e)
@@ -5727,19 +6056,7 @@ namespace Optimizer {
 
         private void txtSearchFonts_TextChanged(object sender, EventArgs e)
         {
-            if (!string.IsNullOrEmpty(txtSearchFonts.Text))
-            {
-                string query = txtSearchFonts.Text.ToLowerInvariant().Trim();
-                listFonts.BeginUpdate();
-                listFonts.Items.Clear();
-                listFonts.Items.AddRange(_availableFonts.Where(x => x.ToLowerInvariant().Contains(query)).ToArray());
-                listFonts.EndUpdate();
-                UpdateIntegratorCounts();
-            }
-            else
-            {
-                LoadAvailableFonts();
-            }
+            PopulateAvailableFonts();
         }
 
         private void chkCustomDns_CheckedChanged(object sender, EventArgs e)

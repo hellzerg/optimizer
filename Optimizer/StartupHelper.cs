@@ -2,7 +2,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 
 namespace Optimizer {
     internal static class StartupHelper {
@@ -65,10 +64,10 @@ namespace Optimizer {
             {
                 try
                 {
-                    RegistryKey key = hive.OpenSubKey(keyPath, true);
-
-                    if (key != null)
+                    using (RegistryKey key = hive.OpenSubKey(keyPath, false))
                     {
+                        if (key == null) return;
+
                         string[] valueNames = key.GetValueNames();
 
                         foreach (string x in valueNames)
@@ -77,8 +76,11 @@ namespace Optimizer {
                             {
                                 RegistryStartupItem item = new RegistryStartupItem();
                                 item.Name = x;
-                                item.FileLocation = key.GetValue(x).ToString();
-                                item.Key = key;
+                                item.FileLocation = Convert.ToString(key.GetValue(x));
+                                item.Hive = location == StartupItemLocation.HKCU
+                                    ? RegistryHive.CurrentUser
+                                    : RegistryHive.LocalMachine;
+                                item.RegistrySubKey = keyPath;
                                 item.RegistryLocation = location;
                                 item.StartupType = type;
 
@@ -137,6 +139,37 @@ namespace Optimizer {
             }
         }
 
+        private static void GetFolderStartupItems(ref List<StartupItem> list, string folder, StartupItemLocation origin)
+        {
+            if (!Directory.Exists(folder)) return;
+
+            List<string> startupFiles = new List<string>();
+            List<string> shortcuts = new List<string>();
+
+            // Enumerate each Startup folder once instead of performing separate recursive walks.
+            try
+            {
+                foreach (string file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+                {
+                    string extension = Path.GetExtension(file);
+                    if (extension == ".exe" || extension == ".bat" || extension == ".cmd")
+                    {
+                        startupFiles.Add(file);
+                    }
+                    else if (string.Equals(extension, ".lnk", StringComparison.OrdinalIgnoreCase))
+                    {
+                        shortcuts.Add(file);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("StartupHelper.GetFolderStartupItems", ex.Message, ex.StackTrace);
+            }
+
+            GetFolderStartupItemsHelper(ref list, startupFiles, shortcuts, origin);
+        }
+
         internal static List<StartupItem> GetStartupItems()
         {
             List<StartupItem> startupItems = new List<StartupItem>();
@@ -153,25 +186,8 @@ namespace Optimizer {
                 GetRegistryStartupItemsHelper(ref startupItems, StartupItemLocation.HKLMWoW, StartupItemType.RunOnce);
             }
 
-            if (Directory.Exists(CurrentUserStartupFolder))
-            {
-                IEnumerable<string> currentUserFiles = Directory.EnumerateFiles(CurrentUserStartupFolder, "*.*", SearchOption.AllDirectories)
-                    .Where(s => s.EndsWith(".exe") || s.EndsWith(".bat") || s.EndsWith(".cmd"));
-
-                IEnumerable<string> currentUserShortcuts = Directory.GetFiles(CurrentUserStartupFolder, "*.lnk", SearchOption.AllDirectories);
-
-                GetFolderStartupItemsHelper(ref startupItems, currentUserFiles, currentUserShortcuts, StartupItemLocation.CUStartupFolder);
-            }
-
-            if (Directory.Exists(LocalMachineStartupFolder))
-            {
-                IEnumerable<string> localMachineFiles = Directory.EnumerateFiles(LocalMachineStartupFolder, "*.*", SearchOption.AllDirectories)
-                    .Where(s => s.EndsWith(".exe") || s.EndsWith(".bat") || s.EndsWith(".cmd"));
-
-                IEnumerable<string> localMachineShortcuts = Directory.GetFiles(LocalMachineStartupFolder, "*.lnk", SearchOption.AllDirectories);
-
-                GetFolderStartupItemsHelper(ref startupItems, localMachineFiles, localMachineShortcuts, StartupItemLocation.LMStartupFolder);
-            }
+            GetFolderStartupItems(ref startupItems, CurrentUserStartupFolder, StartupItemLocation.CUStartupFolder);
+            GetFolderStartupItems(ref startupItems, LocalMachineStartupFolder, StartupItemLocation.LMStartupFolder);
 
             foreach (StartupItem item in startupItems) StartupApproval.Refresh(item);
 

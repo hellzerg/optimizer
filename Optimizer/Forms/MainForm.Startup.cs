@@ -261,8 +261,8 @@ namespace Optimizer {
             CaptureUi();
             Task.Run(() =>
             {
-                if (!PingerHelper.IsInternetAvailable()) return null;
-                using (WebClient client = new WebClient { Encoding = Encoding.UTF8 })
+                // Test HTTPS directly. ICMP may be blocked even when GitHub is reachable.
+                using (WebClient client = new UpdateWebClient { Encoding = Encoding.UTF8 })
                 {
                     return client.DownloadString(_latestVersionLink).Trim();
                 }
@@ -277,10 +277,18 @@ namespace Optimizer {
                         return;
                     }
                     string latestVersion = t.Result;
-                    if (string.IsNullOrEmpty(latestVersion)) return;
-                    if (float.TryParse(latestVersion, out float latest) && latest > Program.GetCurrentVersionToFloat())
+                    if (string.IsNullOrWhiteSpace(latestVersion)) return;
+
+                    Version latest;
+                    if (!TryParseReleaseVersion(latestVersion, out latest))
                     {
-                        picUpdate.Visible = true;
+                        Logger.LogError("MainForm.CheckForUpdate", "The update service returned an invalid version number. Value: " + latestVersion, string.Empty);
+                        return;
+                    }
+
+                    if (latest.CompareTo(GetCurrentReleaseVersion()) > 0)
+                    {
+                        SetUpdateAvailableIndicatorVisible(true);
                     }
                 });
             }, TaskScheduler.Default);

@@ -59,13 +59,32 @@ namespace Optimizer {
     }
 
     internal sealed class RegistryStartupItem : StartupItem {
-        internal RegistryKey Key { get; set; }
+        internal RegistryHive Hive { get; set; }
+        internal string RegistrySubKey { get; set; }
+
+        RegistryKey OpenKey(bool writable)
+        {
+            RegistryKey root;
+            if (Hive == RegistryHive.LocalMachine) root = Registry.LocalMachine;
+            else if (Hive == RegistryHive.CurrentUser) root = Registry.CurrentUser;
+            else return null;
+
+            return string.IsNullOrEmpty(RegistrySubKey) ? null : root.OpenSubKey(RegistrySubKey, writable);
+        }
 
         internal override void LocateKey()
         {
             try
             {
-                Utilities.FindKeyInRegistry(Key.ToString());
+                if (Hive != RegistryHive.LocalMachine && Hive != RegistryHive.CurrentUser) return;
+
+                string root = Hive == RegistryHive.LocalMachine
+                    ? Registry.LocalMachine.Name
+                    : Registry.CurrentUser.Name;
+                if (!string.IsNullOrEmpty(RegistrySubKey))
+                {
+                    Utilities.FindKeyInRegistry(root + "\\" + RegistrySubKey);
+                }
             }
             catch (Exception ex)
             {
@@ -77,7 +96,10 @@ namespace Optimizer {
         {
             try
             {
-                Key.DeleteValue(Name, false);
+                using (RegistryKey key = OpenKey(true))
+                {
+                    if (key != null) key.DeleteValue(Name, false);
+                }
             }
             catch (Exception ex)
             {

@@ -16,11 +16,55 @@ namespace Optimizer
         /// <param name="disposing">true if managed resources should be disposed; otherwise, false.</param>
         protected override void Dispose(bool disposing)
         {
-            if (disposing && (components != null))
+            if (disposing)
             {
-                components.Dispose();
+                _startupIconLoad++;
+                _startupItemsLoad++;
+                _availableFontsLoad++;
+                _modernAppsLoad++;
+
+                if (_startupTips != null)
+                {
+                    _startupTips.Dispose();
+                    _startupTips = null;
+                }
+                if (_modernTips != null)
+                {
+                    _modernTips.Dispose();
+                    _modernTips = null;
+                }
+                if (_cleanCheckTimer != null)
+                {
+                    _cleanCheckTimer.Stop();
+                    _cleanCheckTimer.Dispose();
+                    _cleanCheckTimer = null;
+                }
+                if (_intPreviewFont != null)
+                {
+                    _intPreviewFont.Dispose();
+                    _intPreviewFont = null;
+                }
+                if (components != null)
+                {
+                    components.Dispose();
+                    components = null;
+                }
             }
             base.Dispose(disposing);
+            if (disposing)
+            {
+                if (_modernApps != null)
+                {
+                    DisposeLogos(_modernApps);
+                    _modernApps.Clear();
+                }
+                if (_placeholderAppIcon != null)
+                {
+                    _placeholderAppIcon.Dispose();
+                    _placeholderAppIcon = null;
+                }
+                StartupIcons.DisposeCache();
+            }
         }
 
         #region Windows Form Designer generated code
@@ -460,6 +504,7 @@ namespace Optimizer
             this.picRestartNeeded = new System.Windows.Forms.PictureBox();
             this.picLab = new System.Windows.Forms.PictureBox();
             this.picUpdate = new System.Windows.Forms.PictureBox();
+            this.lblUpdateAvailable = new System.Windows.Forms.LinkLabel();
             this.txtNetFw = new System.Windows.Forms.Label();
             this.txtBitness = new System.Windows.Forms.Label();
             this.txtOS = new System.Windows.Forms.Label();
@@ -6849,6 +6894,7 @@ namespace Optimizer
             this.tpanel.Controls.Add(this.restartAndApply);
             this.tpanel.Controls.Add(this.picRestartNeeded);
             this.tpanel.Controls.Add(this.picLab);
+            this.tpanel.Controls.Add(this.lblUpdateAvailable);
             this.tpanel.Controls.Add(this.picUpdate);
             this.tpanel.Controls.Add(this.txtNetFw);
             this.tpanel.Controls.Add(this.txtBitness);
@@ -6908,6 +6954,26 @@ namespace Optimizer
             this.picLab.Visible = false;
             this.picLab.Click += new System.EventHandler(this.picLab_Click);
             // 
+            // lblUpdateAvailable
+            // 
+            this.lblUpdateAvailable.ActiveLinkColor = System.Drawing.Color.DeepSkyBlue;
+            this.lblUpdateAvailable.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
+            this.lblUpdateAvailable.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.lblUpdateAvailable.Font = new System.Drawing.Font("Segoe UI Semibold", 9.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.lblUpdateAvailable.LinkBehavior = System.Windows.Forms.LinkBehavior.HoverUnderline;
+            this.lblUpdateAvailable.LinkColor = System.Drawing.Color.DodgerBlue;
+            this.lblUpdateAvailable.Location = new System.Drawing.Point(1025, 14);
+            this.lblUpdateAvailable.Name = "lblUpdateAvailable";
+            this.lblUpdateAvailable.Size = new System.Drawing.Size(200, 24);
+            this.lblUpdateAvailable.TabIndex = 75;
+            this.lblUpdateAvailable.TabStop = true;
+            this.lblUpdateAvailable.Text = "Update available";
+            this.lblUpdateAvailable.TextAlign = System.Drawing.ContentAlignment.MiddleRight;
+            this.lblUpdateAvailable.UseMnemonic = false;
+            this.lblUpdateAvailable.VisitedLinkColor = System.Drawing.Color.DodgerBlue;
+            this.lblUpdateAvailable.Visible = false;
+            this.lblUpdateAvailable.LinkClicked += new System.Windows.Forms.LinkLabelLinkClickedEventHandler(this.lblUpdateAvailable_LinkClicked);
+            // 
             // picUpdate
             // 
             this.picUpdate.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
@@ -6916,7 +6982,7 @@ namespace Optimizer
             this.picUpdate.Location = new System.Drawing.Point(1241, 11);
             this.picUpdate.Name = "picUpdate";
             this.picUpdate.Size = new System.Drawing.Size(30, 30);
-            this.picUpdate.SizeMode = System.Windows.Forms.PictureBoxSizeMode.StretchImage;
+            this.picUpdate.SizeMode = System.Windows.Forms.PictureBoxSizeMode.Zoom;
             this.picUpdate.TabIndex = 71;
             this.picUpdate.TabStop = false;
             this.picUpdate.Visible = false;
@@ -7616,6 +7682,7 @@ namespace Optimizer
         private ToggleCard leftTaskbarSw;
         private ToggleCard quickAccessToggle;
         private PictureBox picUpdate;
+        private LinkLabel lblUpdateAvailable;
         private TabPage indiciumTab;
         private MoonTree specsTree;
         private Panel panel12;
