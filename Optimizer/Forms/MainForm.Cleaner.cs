@@ -53,6 +53,7 @@ namespace Optimizer {
             lblFootprint.AutoSize = false;
             lblFootprint.AutoEllipsis = true;
             lblFootprint.Font = Typography.Get(22f, Typography.Weight.Display);
+            lblFootprint.Text = "-";
             _cleanStatus = NewLabel(_cleanSummary, 9f, Typography.Weight.Regular, LabelTone.Secondary);
             _cleanStatus.AutoSize = false;
             _cleanStatus.AutoEllipsis = true;
@@ -83,6 +84,13 @@ namespace Optimizer {
             listCleanPreview.ItemCheck += listCleanPreview_ItemCheckModern;
             _cleanCheckTimer = new Timer { Interval = 120 };
             _cleanCheckTimer.Tick += (s, e) => { _cleanCheckTimer.Stop(); UpdateCleanSelection(); };
+            cleanerTab.Disposed += (s, e) =>
+            {
+                if (_cleanCheckTimer == null) return;
+                _cleanCheckTimer.Stop();
+                _cleanCheckTimer.Dispose();
+                _cleanCheckTimer = null;
+            };
 
             panel1.Visible = false;
             panel13.Visible = false;

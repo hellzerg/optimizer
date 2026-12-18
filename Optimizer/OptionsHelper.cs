@@ -256,6 +256,7 @@ namespace Optimizer {
                     CurrentOptions.DisableSmartScreen = false;
                     CurrentOptions.DisableStickyKeys = false;
                     CurrentOptions.EnableGamingMode = false;
+                    CurrentOptions.EnableHAGS = false;
                     CurrentOptions.EnableLegacyVolumeSlider = false;
                     CurrentOptions.DisableQuickAccessHistory = false;
                     CurrentOptions.DisableStartMenuAds = false;
@@ -265,6 +266,8 @@ namespace Optimizer {
                     CurrentOptions.ExcludeDrivers = false;
                     CurrentOptions.DisableTelemetryServices = false;
                     CurrentOptions.DisablePrivacyOptions = false;
+                    CurrentOptions.DisableBiometrics = false;
+                    CurrentOptions.DisableLocationServices = false;
                     CurrentOptions.DisableCortana = false;
                     CurrentOptions.DisableSensorServices = false;
                     CurrentOptions.DisableWindowsInk = false;
@@ -329,6 +332,30 @@ namespace Optimizer {
             {
                 CurrentOptions.Theme = Color.FromArgb(153, 102, 204);
             }
+            // Preserve the previous Enhance Privacy biometrics behavior for existing user settings.
+            // New configurations keep biometrics independent from Enhance Privacy.
+            if (File.Exists(SettingsFile))
+            {
+                JObject savedOptions = JObject.Parse(File.ReadAllText(SettingsFile));
+                if (savedOptions.Property(nameof(Options.DisableBiometrics)) == null && CurrentOptions.DisablePrivacyOptions)
+                {
+                    CurrentOptions.DisableBiometrics = true;
+                    SaveSettings();
+                }
+                // Preserve the location restrictions previously bundled with Enhance Privacy.
+                if (savedOptions.Property(nameof(Options.DisableLocationServices)) == null && CurrentOptions.DisablePrivacyOptions)
+                {
+                    CurrentOptions.DisableLocationServices = true;
+                    SaveSettings();
+                }
+                // Preserve the HAGS state previously coupled to Gaming Mode in older versions.
+                if (savedOptions.Property(nameof(Options.EnableHAGS)) == null)
+                {
+                    CurrentOptions.EnableHAGS = CurrentOptions.EnableGamingMode;
+                    SaveSettings();
+                }
+            }
+
             // generate random telemetry ID if not present
             //if (string.IsNullOrEmpty(CurrentOptions.TelemetryClientID))
             //{
@@ -372,6 +399,9 @@ namespace Optimizer {
                 if (CurrentOptions.LanguageCode == LanguageCode.UR) TranslationList = JObject.Parse(Properties.Resources.UR);
                 if (CurrentOptions.LanguageCode == LanguageCode.ID) TranslationList = JObject.Parse(Properties.Resources.ID);
                 if (CurrentOptions.LanguageCode == LanguageCode.HR) TranslationList = JObject.Parse(Properties.Resources.HR);
+                if (CurrentOptions.LanguageCode == LanguageCode.BS) TranslationList = JObject.Parse(Properties.Resources.BS);
+                if (CurrentOptions.LanguageCode == LanguageCode.SR) TranslationList = JObject.Parse(Properties.Resources.SR);
+                if (CurrentOptions.LanguageCode == LanguageCode.SL) TranslationList = JObject.Parse(Properties.Resources.SL);
             }
             catch (Exception ex)
             {

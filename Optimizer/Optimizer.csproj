@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="14.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
   <PropertyGroup>
@@ -75,6 +75,7 @@
       <Private>False</Private>
     </Reference>
     <Reference Include="System.ServiceProcess" />
+    <Reference Include="System.Security" />
     <Reference Include="System.Xml.Linq" />
     <Reference Include="System.Data.DataSetExtensions" />
     <Reference Include="Microsoft.CSharp" />
@@ -115,6 +116,7 @@
     <Compile Include="Controls\ToggleCard.Designer.cs">
       <DependentUpon>ToggleCard.cs</DependentUpon>
     </Compile>
+    <Compile Include="DxgiHelper.cs" />
     <Compile Include="DebugHelper.cs" />
     <Compile Include="FileHandleHelper.cs" />
     <Compile Include="FontHelper.cs" />
@@ -147,6 +149,11 @@
     <Compile Include="ByteSize\ByteSize.cs" />
     <Compile Include="ByteSize\DecimalByteSize.cs" />
     <Compile Include="CleanHelper.cs" />
+    <Compile Include="Activity\ActivityModels.cs" />
+    <Compile Include="Activity\ActivityLogService.cs" />
+    <Compile Include="Activity\ActivityRegistry.cs" />
+    <Compile Include="Activity\ActivityRestoreService.cs" />
+    <Compile Include="Activity\ActivityTweakRegistry.cs" />
     <Compile Include="Controls\MoonCheck.cs">
       <SubType>Component</SubType>
     </Compile>
@@ -174,6 +181,10 @@
       <DependentUpon>UpdateForm.cs</DependentUpon>
     </Compile>
     <Compile Include="Models\Hardware.cs" />
+    <Compile Include="Models\SystemProfile.cs" />
+    <Compile Include="SystemProfileDetector.cs" />
+    <Compile Include="SystemCompatibility.cs" />
+    <Compile Include="TweakCompatibility.cs" />
     <Compile Include="Forms\HostsEditorForm.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -189,12 +200,20 @@
       <DependentUpon>InfoForm.cs</DependentUpon>
     </Compile>
     <Compile Include="IntegratorHelper.cs" />
+    <Compile Include="ProfileHelper.cs" />
+    <Compile Include="Forms\ProfilePreviewForm.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="Controls\ListViewColumnSorter.cs" />
     <Compile Include="Forms\MainForm.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\MainForm.Designer.cs">
       <DependentUpon>MainForm.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Forms\MainForm.SystemProfile.cs">
+      <DependentUpon>MainForm.cs</DependentUpon>
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\MainForm.ModernTabs.cs">
       <DependentUpon>MainForm.cs</DependentUpon>
@@ -217,6 +236,10 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\MainForm.Options.cs">
+      <DependentUpon>MainForm.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\MainForm.Profiles.cs">
       <DependentUpon>MainForm.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
@@ -248,17 +271,25 @@
       <DependentUpon>MainForm.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Forms\MainForm.Activity.cs">
+      <DependentUpon>MainForm.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Controls\LockerList.cs">
       <SubType>Component</SubType>
     </Compile>
     <Compile Include="Controls\ActivityList.cs">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="Controls\ActivityHistoryControl.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="DiskActivityMonitor.cs" />
     <Compile Include="Controls\ModernTabControls.cs">
       <SubType>Component</SubType>
     </Compile>
     <Compile Include="Constants.cs" />
+    <Compile Include="LanguageCatalog.cs" />
     <Compile Include="Models\Options.cs" />
     <Compile Include="Models\WorkEvent.cs" />
     <Compile Include="Models\WorkEventArgs.cs" />
@@ -375,6 +406,9 @@
     <None Include="Resources\i18n\BG.json" />
     <None Include="Resources\i18n\FA.json" />
     <None Include="Resources\i18n\HR.json" />
+    <None Include="Resources\i18n\BS.json" />
+    <None Include="Resources\i18n\SR.json" />
+    <None Include="Resources\i18n\SL.json" />
     <None Include="Resources\i18n\HU.json" />
     <None Include="Resources\i18n\JA.json" />
     <None Include="Resources\i18n\NL.json" />
@@ -451,6 +485,9 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="Resources\Flags\croatia.png" />
+    <None Include="Resources\Flags\bosnia.png" />
+    <None Include="Resources\Flags\serbia.png" />
+    <None Include="Resources\Flags\slovenia.png" />
     <None Include="Resources\Flags\indonesia.png" />
     <None Include="Resources\Flags\pakistan.png" />
     <None Include="Resources\Flags\vietnam.png" />

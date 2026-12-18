@@ -131,7 +131,6 @@ namespace Optimizer
             this.win11Section1 = new Optimizer.StackPanel();
             this.label19 = new System.Windows.Forms.Label();
             this.leftTaskbarSw = new Optimizer.ToggleCard();
-            this.widgetsSw = new Optimizer.ToggleCard();
             this.chatSw = new Optimizer.ToggleCard();
             this.stickersSw = new Optimizer.ToggleCard();
             this.windows10TabSection5 = new Optimizer.StackPanel();
@@ -145,9 +144,11 @@ namespace Optimizer
             this.inkSw = new Optimizer.ToggleCard();
             this.spellSw = new Optimizer.ToggleCard();
             this.ccSw = new Optimizer.ToggleCard();
+            this.mouseWheelSw = new Optimizer.ToggleCard();
             this.windows10TabSection3 = new Optimizer.StackPanel();
             this.label17 = new System.Windows.Forms.Label();
             this.gameModeSw = new Optimizer.ToggleCard();
+            this.hagsSw = new Optimizer.ToggleCard();
             this.xboxSw = new Optimizer.ToggleCard();
             this.gameBarSw = new Optimizer.ToggleCard();
             this.windows10TabSection2 = new Optimizer.StackPanel();
@@ -155,6 +156,8 @@ namespace Optimizer
             this.telemetryServicesSw = new Optimizer.ToggleCard();
             this.cortanaSw = new Optimizer.ToggleCard();
             this.privacySw = new Optimizer.ToggleCard();
+            this.biometricsSw = new Optimizer.ToggleCard();
+            this.locationServicesSw = new Optimizer.ToggleCard();
             this.newsInterestsSw = new Optimizer.ToggleCard();
             this.adsSw = new Optimizer.ToggleCard();
             this.edgeTelemetrySw = new Optimizer.ToggleCard();
@@ -1277,13 +1280,12 @@ namespace Optimizer
             | System.Windows.Forms.AnchorStyles.Right)));
             this.win11Section1.Controls.Add(this.label19);
             this.win11Section1.Controls.Add(this.leftTaskbarSw);
-            this.win11Section1.Controls.Add(this.widgetsSw);
             this.win11Section1.Controls.Add(this.chatSw);
             this.win11Section1.Controls.Add(this.stickersSw);
             this.win11Section1.Location = new System.Drawing.Point(0, 0);
             this.win11Section1.Margin = new System.Windows.Forms.Padding(0, 0, 0, 16);
             this.win11Section1.Name = "win11Section1";
-            this.win11Section1.Size = new System.Drawing.Size(475, 216);
+            this.win11Section1.Size = new System.Drawing.Size(475, 170);
             this.win11Section1.TabIndex = 0;
             // 
             // label19
@@ -1318,25 +1320,6 @@ namespace Optimizer
             this.leftTaskbarSw.Tag = "themeable";
             this.leftTaskbarSw.ToggleChecked = false;
             // 
-            // widgetsSw
-            // 
-            this.widgetsSw.AccessibleName = "Disable Widgets";
-            this.widgetsSw.AccessibleRole = System.Windows.Forms.AccessibleRole.CheckButton;
-            this.widgetsSw.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
-            | System.Windows.Forms.AnchorStyles.Right)));
-            this.widgetsSw.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(20)))), ((int)(((byte)(20)))), ((int)(((byte)(20)))));
-            this.widgetsSw.Font = new System.Drawing.Font("Segoe UI", 10F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.widgetsSw.ForeColor = System.Drawing.Color.White;
-            this.widgetsSw.LabelText = "Disable Widgets";
-            this.widgetsSw.Location = new System.Drawing.Point(0, 78);
-            this.widgetsSw.Margin = new System.Windows.Forms.Padding(0, 0, 0, 4);
-            this.widgetsSw.Name = "widgetsSw";
-            this.widgetsSw.Padding = new System.Windows.Forms.Padding(11, 3, 6, 3);
-            this.widgetsSw.Size = new System.Drawing.Size(475, 42);
-            this.widgetsSw.TabIndex = 108;
-            this.widgetsSw.Tag = "themeable";
-            this.widgetsSw.ToggleChecked = false;
-            // 
             // chatSw
             // 
             this.chatSw.AccessibleName = "Disable Chat";
@@ -1347,7 +1330,7 @@ namespace Optimizer
             this.chatSw.Font = new System.Drawing.Font("Segoe UI", 10F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.chatSw.ForeColor = System.Drawing.Color.White;
             this.chatSw.LabelText = "Disable Chat";
-            this.chatSw.Location = new System.Drawing.Point(0, 124);
+            this.chatSw.Location = new System.Drawing.Point(0, 78);
             this.chatSw.Margin = new System.Windows.Forms.Padding(0, 0, 0, 4);
             this.chatSw.Name = "chatSw";
             this.chatSw.Padding = new System.Windows.Forms.Padding(11, 3, 6, 3);
@@ -1366,7 +1349,7 @@ namespace Optimizer
             this.stickersSw.Font = new System.Drawing.Font("Segoe UI", 10F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.stickersSw.ForeColor = System.Drawing.Color.White;
             this.stickersSw.LabelText = "Disable Stickers";
-            this.stickersSw.Location = new System.Drawing.Point(0, 170);
+            this.stickersSw.Location = new System.Drawing.Point(0, 124);
             this.stickersSw.Margin = new System.Windows.Forms.Padding(0, 0, 0, 4);
             this.stickersSw.Name = "stickersSw";
             this.stickersSw.Padding = new System.Windows.Forms.Padding(11, 3, 6, 3);
@@ -1486,7 +1469,7 @@ namespace Optimizer
             this.windows10TabSection4.Location = new System.Drawing.Point(521, 578);
             this.windows10TabSection4.Margin = new System.Windows.Forms.Padding(0);
             this.windows10TabSection4.Name = "windows10TabSection4";
-            this.windows10TabSection4.Size = new System.Drawing.Size(475, 170);
+            this.windows10TabSection4.Size = new System.Drawing.Size(475, 216);
             this.windows10TabSection4.TabIndex = 0;
             // 
             // label18
@@ -1559,10 +1542,30 @@ namespace Optimizer
             this.ccSw.Tag = "themeable";
             this.ccSw.ToggleChecked = false;
             // 
+            // mouseWheelSw
+            // 
+            this.mouseWheelSw.AccessibleName = "Reverse Mouse Wheel";
+            this.mouseWheelSw.AccessibleRole = System.Windows.Forms.AccessibleRole.CheckButton;
+            this.mouseWheelSw.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left)
+            | System.Windows.Forms.AnchorStyles.Right)));
+            this.mouseWheelSw.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(20)))), ((int)(((byte)(20)))), ((int)(((byte)(20)))));
+            this.mouseWheelSw.Font = new System.Drawing.Font("Segoe UI", 10F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.mouseWheelSw.ForeColor = System.Drawing.Color.White;
+            this.mouseWheelSw.LabelText = "Reverse Mouse Wheel";
+            this.mouseWheelSw.Location = new System.Drawing.Point(0, 170);
+            this.mouseWheelSw.Margin = new System.Windows.Forms.Padding(0, 0, 0, 4);
+            this.mouseWheelSw.Name = "mouseWheelSw";
+            this.mouseWheelSw.Padding = new System.Windows.Forms.Padding(11, 3, 6, 3);
+            this.mouseWheelSw.Size = new System.Drawing.Size(475, 42);
+            this.mouseWheelSw.TabIndex = 240;
+            this.mouseWheelSw.Tag = "themeable";
+            this.mouseWheelSw.ToggleChecked = false;
+            // 
             // windows10TabSection3
             // 
             this.windows10TabSection3.Controls.Add(this.label17);
             this.windows10TabSection3.Controls.Add(this.gameModeSw);
+            this.windows10TabSection3.Controls.Add(this.hagsSw);
             this.windows10TabSection3.Controls.Add(this.xboxSw);
             this.windows10TabSection3.Controls.Add(this.gameBarSw);
             this.windows10TabSection3.Location = new System.Drawing.Point(521, 384);
@@ -1603,6 +1606,25 @@ namespace Optimizer
             this.gameModeSw.Tag = "themeable";
             this.gameModeSw.ToggleChecked = false;
             // 
+            // hagsSw
+            // 
+            this.hagsSw.AccessibleName = "Enable Hardware-Accelerated GPU Scheduling (HAGS)";
+            this.hagsSw.AccessibleRole = System.Windows.Forms.AccessibleRole.CheckButton;
+            this.hagsSw.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
+            | System.Windows.Forms.AnchorStyles.Right)));
+            this.hagsSw.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(20)))), ((int)(((byte)(20)))), ((int)(((byte)(20)))));
+            this.hagsSw.Font = new System.Drawing.Font("Segoe UI", 10F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.hagsSw.ForeColor = System.Drawing.Color.White;
+            this.hagsSw.LabelText = "Enable Hardware-Accelerated GPU Scheduling (HAGS)";
+            this.hagsSw.Location = new System.Drawing.Point(0, 78);
+            this.hagsSw.Margin = new System.Windows.Forms.Padding(0, 0, 0, 4);
+            this.hagsSw.Name = "hagsSw";
+            this.hagsSw.Padding = new System.Windows.Forms.Padding(11, 3, 6, 3);
+            this.hagsSw.Size = new System.Drawing.Size(475, 42);
+            this.hagsSw.TabIndex = 106;
+            this.hagsSw.Tag = "themeable";
+            this.hagsSw.ToggleChecked = false;
+            // 
             // xboxSw
             // 
             this.xboxSw.AccessibleName = "Disable Xbox Live";
@@ -1613,12 +1635,12 @@ namespace Optimizer
             this.xboxSw.Font = new System.Drawing.Font("Segoe UI", 10F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.xboxSw.ForeColor = System.Drawing.Color.White;
             this.xboxSw.LabelText = "Disable Xbox Live";
-            this.xboxSw.Location = new System.Drawing.Point(0, 78);
+            this.xboxSw.Location = new System.Drawing.Point(0, 124);
             this.xboxSw.Margin = new System.Windows.Forms.Padding(0, 0, 0, 4);
             this.xboxSw.Name = "xboxSw";
             this.xboxSw.Padding = new System.Windows.Forms.Padding(11, 3, 6, 3);
             this.xboxSw.Size = new System.Drawing.Size(475, 42);
-            this.xboxSw.TabIndex = 90;
+            this.xboxSw.TabIndex = 107;
             this.xboxSw.Tag = "themeable";
             this.xboxSw.ToggleChecked = false;
             // 
@@ -1632,12 +1654,12 @@ namespace Optimizer
             this.gameBarSw.Font = new System.Drawing.Font("Segoe UI", 10F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.gameBarSw.ForeColor = System.Drawing.Color.White;
             this.gameBarSw.LabelText = "Disable Game Bar";
-            this.gameBarSw.Location = new System.Drawing.Point(0, 124);
+            this.gameBarSw.Location = new System.Drawing.Point(0, 170);
             this.gameBarSw.Margin = new System.Windows.Forms.Padding(0, 0, 0, 4);
             this.gameBarSw.Name = "gameBarSw";
             this.gameBarSw.Padding = new System.Windows.Forms.Padding(11, 3, 6, 3);
             this.gameBarSw.Size = new System.Drawing.Size(475, 42);
-            this.gameBarSw.TabIndex = 100;
+            this.gameBarSw.TabIndex = 108;
             this.gameBarSw.Tag = "themeable";
             this.gameBarSw.ToggleChecked = false;
             // 
@@ -1647,6 +1669,8 @@ namespace Optimizer
             this.windows10TabSection2.Controls.Add(this.telemetryServicesSw);
             this.windows10TabSection2.Controls.Add(this.cortanaSw);
             this.windows10TabSection2.Controls.Add(this.privacySw);
+            this.windows10TabSection2.Controls.Add(this.biometricsSw);
+            this.windows10TabSection2.Controls.Add(this.locationServicesSw);
             this.windows10TabSection2.Controls.Add(this.newsInterestsSw);
             this.windows10TabSection2.Controls.Add(this.adsSw);
             this.windows10TabSection2.Controls.Add(this.edgeTelemetrySw);
@@ -1727,6 +1751,45 @@ namespace Optimizer
             this.privacySw.Tag = "themeable";
             this.privacySw.ToggleChecked = false;
             // 
+            // biometricsSw
+            // 
+            this.biometricsSw.AccessibleName = "Disable Biometrics";
+            this.biometricsSw.AccessibleRole = System.Windows.Forms.AccessibleRole.CheckButton;
+            this.biometricsSw.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
+            | System.Windows.Forms.AnchorStyles.Right)));
+            this.biometricsSw.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(20)))), ((int)(((byte)(20)))), ((int)(((byte)(20)))));
+            this.biometricsSw.Font = new System.Drawing.Font("Segoe UI", 10F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.biometricsSw.ForeColor = System.Drawing.Color.White;
+            this.biometricsSw.LabelText = "Disable Biometrics";
+            this.biometricsSw.Location = new System.Drawing.Point(0, 170);
+            this.biometricsSw.Margin = new System.Windows.Forms.Padding(0, 0, 0, 4);
+            this.biometricsSw.Name = "biometricsSw";
+            this.biometricsSw.Padding = new System.Windows.Forms.Padding(11, 3, 6, 3);
+            this.biometricsSw.Size = new System.Drawing.Size(475, 42);
+            this.biometricsSw.TabIndex = 238;
+            this.biometricsSw.Tag = "themeable";
+            this.biometricsSw.ToggleChecked = false;
+            // 
+            // 
+            // locationServicesSw
+            // 
+            this.locationServicesSw.AccessibleName = "Disable Location Services";
+            this.locationServicesSw.AccessibleRole = System.Windows.Forms.AccessibleRole.CheckButton;
+            this.locationServicesSw.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left)
+            | System.Windows.Forms.AnchorStyles.Right)));
+            this.locationServicesSw.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(20)))), ((int)(((byte)(20)))), ((int)(((byte)(20)))));
+            this.locationServicesSw.Font = new System.Drawing.Font("Segoe UI", 10F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.locationServicesSw.ForeColor = System.Drawing.Color.White;
+            this.locationServicesSw.LabelText = "Disable Location Services";
+            this.locationServicesSw.Location = new System.Drawing.Point(0, 216);
+            this.locationServicesSw.Margin = new System.Windows.Forms.Padding(0, 0, 0, 4);
+            this.locationServicesSw.Name = "locationServicesSw";
+            this.locationServicesSw.Padding = new System.Windows.Forms.Padding(11, 3, 6, 3);
+            this.locationServicesSw.Size = new System.Drawing.Size(475, 42);
+            this.locationServicesSw.TabIndex = 239;
+            this.locationServicesSw.Tag = "themeable";
+            this.locationServicesSw.ToggleChecked = false;
+            // 
             // newsInterestsSw
             // 
             this.newsInterestsSw.AccessibleName = "Disable News && Interests";
@@ -1786,14 +1849,14 @@ namespace Optimizer
             // 
             // edgeAiSw
             // 
-            this.edgeAiSw.AccessibleName = "Disable Edge Discover";
+            this.edgeAiSw.AccessibleName = "Disable Edge AI";
             this.edgeAiSw.AccessibleRole = System.Windows.Forms.AccessibleRole.CheckButton;
             this.edgeAiSw.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
             | System.Windows.Forms.AnchorStyles.Right)));
             this.edgeAiSw.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(20)))), ((int)(((byte)(20)))), ((int)(((byte)(20)))));
             this.edgeAiSw.Font = new System.Drawing.Font("Segoe UI", 10F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.edgeAiSw.ForeColor = System.Drawing.Color.White;
-            this.edgeAiSw.LabelText = "Disable Edge Discover";
+            this.edgeAiSw.LabelText = "Disable Edge AI";
             this.edgeAiSw.Location = new System.Drawing.Point(0, 308);
             this.edgeAiSw.Margin = new System.Windows.Forms.Padding(0, 0, 0, 4);
             this.edgeAiSw.Name = "edgeAiSw";
@@ -2513,6 +2576,7 @@ namespace Optimizer
             this.universalTabSection1.Controls.Add(this.stickySw);
             this.universalTabSection1.Controls.Add(this.smartScreenSw);
             this.universalTabSection1.Controls.Add(this.enableUtcSw);
+            this.universalTabSection1.Controls.Add(this.mouseWheelSw);
             this.universalTabSection1.Location = new System.Drawing.Point(22, 6);
             this.universalTabSection1.Margin = new System.Windows.Forms.Padding(0);
             this.universalTabSection1.Name = "universalTabSection1";
@@ -7670,13 +7734,15 @@ namespace Optimizer
         private ToggleCard gameBarSw;
         private ToggleCard sensorSw;
         private ToggleCard ccSw;
+        private ToggleCard mouseWheelSw;
         private ToggleCard cortanaSw;
         private ToggleCard privacySw;
+        private ToggleCard biometricsSw;
+        private ToggleCard locationServicesSw;
         private ToggleCard driversSw;
         private ToggleCard telemetryServicesSw;
         private ToggleCard autoUpdatesSw;
         private ToggleCard classicContextSw;
-        private ToggleCard widgetsSw;
         private ToggleCard chatSw;
         private ToggleCard snapAssistSw;
         private ToggleCard leftTaskbarSw;
@@ -7738,6 +7804,7 @@ namespace Optimizer
         private MoonCheckList listCleanPreview;
         private LinkLabel checkSelectAll;
         private ToggleCard gameModeSw;
+        private ToggleCard hagsSw;
         private PictureBox pictureBox3;
         private LinkLabel linkLabel3;
         private ToggleCard compactModeSw;

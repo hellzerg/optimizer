@@ -5,14 +5,40 @@ using System.Windows.Forms;
 
 namespace Optimizer {
     public sealed partial class InfoForm : Form {
-        public InfoForm(string info)
+        public InfoForm(string info) : this(null, info, false)
+        {
+        }
+
+        public InfoForm(string title, string info) : this(title, info, true)
+        {
+        }
+
+        InfoForm(string title, string info, bool focusDescription)
         {
             InitializeComponent();
             CheckForIllegalCrossThreadCalls = false;
 
             OptionsHelper.ApplyTheme(this);
 
-            txtInfo.Text = info;
+            string heading = string.IsNullOrWhiteSpace(title) ? "Information" : title.Trim();
+            Text = string.IsNullOrWhiteSpace(title) ? string.Empty : heading;
+            AccessibleName = heading;
+            AccessibleRole = AccessibleRole.Dialog;
+
+            txtInfo.Text = info ?? string.Empty;
+            txtInfo.AccessibleName = heading;
+            txtInfo.AccessibleRole = AccessibleRole.Text;
+            txtInfo.TabStop = true;
+
+            if (focusDescription)
+            {
+                Shown += (sender, args) =>
+                {
+                    txtInfo.Focus();
+                    txtInfo.SelectionStart = 0;
+                    txtInfo.SelectionLength = 0;
+                };
+            }
 
             // translate UI elements
             if (OptionsHelper.CurrentOptions.LanguageCode != LanguageCode.EN) Translate();

@@ -343,10 +343,12 @@ namespace Optimizer {
                 }
 
                 // last resort: the largest picture in the package
-                FileInfo largest = new DirectoryInfo(location)
-                    .EnumerateFiles("*.png", SearchOption.AllDirectories)
-                    .OrderByDescending(f => f.Length)
-                    .FirstOrDefault();
+                FileInfo largest = null;
+                foreach (string filePath in Directory.EnumerateFiles(location, "*.png", SearchOption.AllDirectories))
+                {
+                    FileInfo candidate = new FileInfo(filePath);
+                    if (largest == null || candidate.Length > largest.Length) largest = candidate;
+                }
                 return largest == null ? null : largest.FullName;
             }
             catch (Exception ex)
@@ -371,13 +373,21 @@ namespace Optimizer {
                     int h = Math.Max(1, (int)Math.Round(source.Height * scale));
 
                     Bitmap logo = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-                    using (Graphics g = Graphics.FromImage(logo))
+                    try
                     {
-                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                        g.DrawImage(source, new Rectangle(0, 0, w, h));
+                        using (Graphics g = Graphics.FromImage(logo))
+                        {
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                            g.DrawImage(source, new Rectangle(0, 0, w, h));
+                        }
+                        return logo;
                     }
-                    return logo;
+                    catch
+                    {
+                        logo.Dispose();
+                        throw;
+                    }
                 }
             }
             catch (Exception ex)
@@ -450,6 +460,13 @@ namespace Optimizer {
             {
                 script.AddScript(cmd);
                 script.Invoke();
+
+                foreach (ErrorRecord error in script.Streams.Error)
+                {
+                    string location = error.InvocationInfo == null ? string.Empty : error.InvocationInfo.PositionMessage;
+                    Logger.LogError("UWPHelper.RestoreAllUWPApps", error.ToString(), location);
+                }
+
                 return script.Streams.Error.Count > 0;
             }
         }

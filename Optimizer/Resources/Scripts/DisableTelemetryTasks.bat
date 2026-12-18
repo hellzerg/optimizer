@@ -1,4 +1,4 @@
-schtasks /end /tn "\Microsoft\Windows\Customer Experience Improvement Program\Consolidator"
+﻿schtasks /end /tn "\Microsoft\Windows\Customer Experience Improvement Program\Consolidator"
 schtasks /change /tn "\Microsoft\Windows\Customer Experience Improvement Program\Consolidator" /disable
 schtasks /end /tn "\Microsoft\Windows\Customer Experience Improvement Program\BthSQM"
 schtasks /change /tn "\Microsoft\Windows\Customer Experience Improvement Program\BthSQM" /disable
@@ -13,7 +13,7 @@ schtasks /change /tn "\Microsoft\Windows\Application Experience\Microsoft Compat
 schtasks /end /tn "\Microsoft\Windows\Application Experience\ProgramDataUpdater"
 schtasks /change /tn "\Microsoft\Windows\Application Experience\ProgramDataUpdater" /disable
 schtasks /end /tn "\Microsoft\Windows\Application Experience\StartupAppTask"
-schtasks /change /tn "\Microsoft\Windows\Application Experience\StartupAppTask" /disable"
+schtasks /change /tn "\Microsoft\Windows\Application Experience\StartupAppTask" /disable
 schtasks /end /tn "\Microsoft\Windows\DiskDiagnostic\Microsoft-Windows-DiskDiagnosticDataCollector"
 schtasks /change /tn "\Microsoft\Windows\DiskDiagnostic\Microsoft-Windows-DiskDiagnosticDataCollector" /disable
 schtasks /end /tn "\Microsoft\Windows\DiskDiagnostic\Microsoft-Windows-DiskDiagnosticResolver"
@@ -47,8 +47,6 @@ schtasks /change /tn "\Microsoft\Windows\NetTrace\GatherNetworkInfo" /disable
 schtasks /end /tn "\Microsoft\Windows\AppID\SmartScreenSpecific"
 schtasks /change /tn "\Microsoft\Windows\AppID\SmartScreenSpecific" /disable
 schtasks /Change /TN "\Microsoft\Windows\WindowsUpdate\Automatic App Update" /Disable
-schtasks /Change /TN "\Microsoft\Windows\Time Synchronization\ForceSynchronizeTime" /Disable
-schtasks /Change /TN "\Microsoft\Windows\Time Synchronization\SynchronizeTime" /Disable
 schtasks /end /tn "\Microsoft\Windows\HelloFace\FODCleanupTask"
 schtasks /change /tn "\Microsoft\Windows\HelloFace\FODCleanupTask" /disable
 schtasks /end /tn "\Microsoft\Windows\Feedback\Siuf\DmClient"

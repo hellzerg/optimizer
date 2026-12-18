@@ -254,8 +254,14 @@ namespace Optimizer {
                     OptionsHelper.LoadSettings();
                     if (!SILENT_MODE)
                     {
-                        FirstRunForm frf = new FirstRunForm();
-                        frf.ShowDialog();
+                        using (FirstRunForm selector = new FirstRunForm())
+                        {
+                            if (selector.ShowDialog() == DialogResult.OK)
+                                OptionsHelper.CurrentOptions.LanguageCode = selector.SelectedLanguageCode;
+                        }
+
+                        OptionsHelper.SaveSettings();
+                        OptionsHelper.LoadTranslation();
                     }
                 }
                 else

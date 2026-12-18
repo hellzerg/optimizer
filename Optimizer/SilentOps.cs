@@ -64,6 +64,10 @@ namespace Optimizer {
 
         internal static bool ProcessWindowsVersionCompatibility()
         {
+            // Program enables /unsafe before validating silent profiles. Re-evaluate the cached
+            // OS identity here so the effective compatibility version reflects that policy.
+            Utilities.CurrentWindowsVersion = SystemCompatibility.GetEffectiveWindowsVersion(
+                SystemProfileDetector.ReadWindowsIdentity());
             return CurrentSilentConfig.WindowsVersion == ((int)Utilities.CurrentWindowsVersion);
         }
 
@@ -89,40 +93,98 @@ namespace Optimizer {
 
         internal static void ProcessCleaner()
         {
-            if (CurrentSilentConfig.Cleaner.TempFiles.HasValue && CurrentSilentConfig.Cleaner.TempFiles.Value) CleanHelper.PreviewTemp();
-            if (CurrentSilentConfig.Cleaner.BsodDumps.HasValue && CurrentSilentConfig.Cleaner.BsodDumps.Value) CleanHelper.PreviewMinidumps();
-            if (CurrentSilentConfig.Cleaner.ErrorReports.HasValue && CurrentSilentConfig.Cleaner.ErrorReports.Value) CleanHelper.PreviewErrorReports();
-            if (CurrentSilentConfig.Cleaner.InternetExplorer.HasValue && CurrentSilentConfig.Cleaner.InternetExplorer.Value) CleanHelper.PreviewInternetExplorerCache();
+            string[] targets = new string[0];
+            int previewFailureCount = 0;
+            string[] previewFailureDetails = new string[0];
 
-            bool chromeCache = (CurrentSilentConfig.Cleaner.GoogleChrome.Cache.HasValue) ? CurrentSilentConfig.Cleaner.GoogleChrome.Cache.Value : false;
-            bool chromeCookies = (CurrentSilentConfig.Cleaner.GoogleChrome.Cookies.HasValue) ? CurrentSilentConfig.Cleaner.GoogleChrome.Cookies.Value : false;
-            bool chromeHistory = (CurrentSilentConfig.Cleaner.GoogleChrome.History.HasValue) ? CurrentSilentConfig.Cleaner.GoogleChrome.History.Value : false;
-            bool chromeSession = (CurrentSilentConfig.Cleaner.GoogleChrome.Session.HasValue) ? CurrentSilentConfig.Cleaner.GoogleChrome.Session.Value : false;
-            bool chromePasswords = (CurrentSilentConfig.Cleaner.GoogleChrome.Passwords.HasValue) ? CurrentSilentConfig.Cleaner.GoogleChrome.Passwords.Value : false;
+            try
+            {
+                // The lock protects only the shared preview collection. Filesystem deletion is
+                // performed from a detached snapshot so it cannot block another preview operation.
+                lock (CleanHelper.SyncRoot)
+                {
+                    CleanHelper.ResetPreviewState();
+                    try
+                    {
+                        if (CurrentSilentConfig.Cleaner.TempFiles.HasValue && CurrentSilentConfig.Cleaner.TempFiles.Value)
+                            CleanHelper.TryPreview("Temporary files", () => CleanHelper.PreviewTemp());
+                        if (CurrentSilentConfig.Cleaner.BsodDumps.HasValue && CurrentSilentConfig.Cleaner.BsodDumps.Value)
+                            CleanHelper.TryPreview("Minidumps", () => CleanHelper.PreviewMinidumps());
+                        if (CurrentSilentConfig.Cleaner.ErrorReports.HasValue && CurrentSilentConfig.Cleaner.ErrorReports.Value)
+                            CleanHelper.TryPreview("Windows error reports", () => CleanHelper.PreviewErrorReports());
+                        if (CurrentSilentConfig.Cleaner.InternetExplorer.HasValue && CurrentSilentConfig.Cleaner.InternetExplorer.Value)
+                            CleanHelper.TryPreview("Internet Explorer cache", () => CleanHelper.PreviewInternetExplorerCache());
 
-            bool ffCache = (CurrentSilentConfig.Cleaner.MozillaFirefox.Cache.HasValue) ? CurrentSilentConfig.Cleaner.MozillaFirefox.Cache.Value : false;
-            bool ffCookies = (CurrentSilentConfig.Cleaner.MozillaFirefox.Cookies.HasValue) ? CurrentSilentConfig.Cleaner.MozillaFirefox.Cookies.Value : false;
-            bool ffHistory = (CurrentSilentConfig.Cleaner.MozillaFirefox.History.HasValue) ? CurrentSilentConfig.Cleaner.MozillaFirefox.History.Value : false;
+                        bool chromeCache = CurrentSilentConfig.Cleaner.GoogleChrome.Cache.HasValue && CurrentSilentConfig.Cleaner.GoogleChrome.Cache.Value;
+                        bool chromeCookies = CurrentSilentConfig.Cleaner.GoogleChrome.Cookies.HasValue && CurrentSilentConfig.Cleaner.GoogleChrome.Cookies.Value;
+                        bool chromeHistory = CurrentSilentConfig.Cleaner.GoogleChrome.History.HasValue && CurrentSilentConfig.Cleaner.GoogleChrome.History.Value;
+                        bool chromeSession = CurrentSilentConfig.Cleaner.GoogleChrome.Session.HasValue && CurrentSilentConfig.Cleaner.GoogleChrome.Session.Value;
+                        bool chromePasswords = CurrentSilentConfig.Cleaner.GoogleChrome.Passwords.HasValue && CurrentSilentConfig.Cleaner.GoogleChrome.Passwords.Value;
 
-            bool braveCache = (CurrentSilentConfig.Cleaner.BraveBrowser.Cache.HasValue) ? CurrentSilentConfig.Cleaner.BraveBrowser.Cache.Value : false;
-            bool braveCookies = (CurrentSilentConfig.Cleaner.BraveBrowser.Cookies.HasValue) ? CurrentSilentConfig.Cleaner.BraveBrowser.Cookies.Value : false;
-            bool braveHistory = (CurrentSilentConfig.Cleaner.BraveBrowser.History.HasValue) ? CurrentSilentConfig.Cleaner.BraveBrowser.History.Value : false;
-            bool braveSession = (CurrentSilentConfig.Cleaner.BraveBrowser.Session.HasValue) ? CurrentSilentConfig.Cleaner.BraveBrowser.Session.Value : false;
-            bool bravePasswords = (CurrentSilentConfig.Cleaner.BraveBrowser.Passwords.HasValue) ? CurrentSilentConfig.Cleaner.BraveBrowser.Passwords.Value : false;
+                        bool ffCache = CurrentSilentConfig.Cleaner.MozillaFirefox.Cache.HasValue && CurrentSilentConfig.Cleaner.MozillaFirefox.Cache.Value;
+                        bool ffCookies = CurrentSilentConfig.Cleaner.MozillaFirefox.Cookies.HasValue && CurrentSilentConfig.Cleaner.MozillaFirefox.Cookies.Value;
+                        bool ffHistory = CurrentSilentConfig.Cleaner.MozillaFirefox.History.HasValue && CurrentSilentConfig.Cleaner.MozillaFirefox.History.Value;
 
-            bool edgeCache = (CurrentSilentConfig.Cleaner.MicrosoftEdge.Cache.HasValue) ? CurrentSilentConfig.Cleaner.MicrosoftEdge.Cache.Value : false;
-            bool edgeCookies = (CurrentSilentConfig.Cleaner.MicrosoftEdge.Cookies.HasValue) ? CurrentSilentConfig.Cleaner.MicrosoftEdge.Cookies.Value : false;
-            bool edgeHistory = (CurrentSilentConfig.Cleaner.MicrosoftEdge.History.HasValue) ? CurrentSilentConfig.Cleaner.MicrosoftEdge.History.Value : false;
-            bool edgeSession = (CurrentSilentConfig.Cleaner.MicrosoftEdge.Session.HasValue) ? CurrentSilentConfig.Cleaner.MicrosoftEdge.Session.Value : false;
+                        bool braveCache = CurrentSilentConfig.Cleaner.BraveBrowser.Cache.HasValue && CurrentSilentConfig.Cleaner.BraveBrowser.Cache.Value;
+                        bool braveCookies = CurrentSilentConfig.Cleaner.BraveBrowser.Cookies.HasValue && CurrentSilentConfig.Cleaner.BraveBrowser.Cookies.Value;
+                        bool braveHistory = CurrentSilentConfig.Cleaner.BraveBrowser.History.HasValue && CurrentSilentConfig.Cleaner.BraveBrowser.History.Value;
+                        bool braveSession = CurrentSilentConfig.Cleaner.BraveBrowser.Session.HasValue && CurrentSilentConfig.Cleaner.BraveBrowser.Session.Value;
+                        bool bravePasswords = CurrentSilentConfig.Cleaner.BraveBrowser.Passwords.HasValue && CurrentSilentConfig.Cleaner.BraveBrowser.Passwords.Value;
 
-            CleanHelper.PreviewChromeClean(chromeCache, chromeCookies, chromeHistory, chromeSession, chromePasswords);
-            CleanHelper.PreviewFireFoxClean(ffCache, ffCookies, ffHistory);
-            CleanHelper.PreviewEdgeClean(edgeCache, edgeCookies, edgeHistory, edgeSession);
-            CleanHelper.PreviewBraveClean(braveCache, braveCookies, braveHistory, braveSession, bravePasswords);
+                        bool edgeCache = CurrentSilentConfig.Cleaner.MicrosoftEdge.Cache.HasValue && CurrentSilentConfig.Cleaner.MicrosoftEdge.Cache.Value;
+                        bool edgeCookies = CurrentSilentConfig.Cleaner.MicrosoftEdge.Cookies.HasValue && CurrentSilentConfig.Cleaner.MicrosoftEdge.Cookies.Value;
+                        bool edgeHistory = CurrentSilentConfig.Cleaner.MicrosoftEdge.History.HasValue && CurrentSilentConfig.Cleaner.MicrosoftEdge.History.Value;
+                        bool edgeSession = CurrentSilentConfig.Cleaner.MicrosoftEdge.Session.HasValue && CurrentSilentConfig.Cleaner.MicrosoftEdge.Session.Value;
 
-            CleanHelper.Clean();
-            if (CurrentSilentConfig.Cleaner.RecycleBin.HasValue && CurrentSilentConfig.Cleaner.RecycleBin.Value) CleanHelper.EmptyRecycleBin();
-            Logger.LogInfoSilent($"Cleaner | Options");
+                        CleanHelper.TryPreview("Google Chrome", () => CleanHelper.PreviewChromeClean(chromeCache, chromeCookies, chromeHistory, chromeSession, chromePasswords));
+                        CleanHelper.TryPreview("Mozilla Firefox", () => CleanHelper.PreviewFireFoxClean(ffCache, ffCookies, ffHistory));
+                        CleanHelper.TryPreview("Microsoft Edge", () => CleanHelper.PreviewEdgeClean(edgeCache, edgeCookies, edgeHistory, edgeSession));
+                        CleanHelper.TryPreview("Brave", () => CleanHelper.PreviewBraveClean(braveCache, braveCookies, braveHistory, braveSession, bravePasswords));
+
+                        previewFailureCount = CleanHelper.PreviewFailureCount;
+                        previewFailureDetails = CleanHelper.GetPreviewFailureDetails();
+                        targets = CleanHelper.PreviewCleanList.ToArray();
+                    }
+                    finally
+                    {
+                        CleanHelper.ResetPreviewState();
+                    }
+                }
+
+                foreach (string detail in previewFailureDetails)
+                {
+                    Logger.LogError("SilentOps.ProcessCleaner.Preview", detail, string.Empty);
+                }
+                if (previewFailureCount > previewFailureDetails.Length)
+                {
+                    Logger.LogError("SilentOps.ProcessCleaner.Preview", string.Format("Additional preview failures not shown: {0}.", previewFailureCount - previewFailureDetails.Length), string.Empty);
+                }
+
+                CleanHelper.CleanOperationResult cleanResult = CleanHelper.Clean(targets);
+                Logger.LogInfoSilent(string.Format(
+                    "Cleaner | Removed {0} item(s); already missing {1}; failed {2}; preview issue(s) {3}",
+                    cleanResult.DeletedPaths.Count,
+                    cleanResult.AlreadyMissing,
+                    cleanResult.FailureCount,
+                    previewFailureCount));
+
+                if (CurrentSilentConfig.Cleaner.RecycleBin.HasValue && CurrentSilentConfig.Cleaner.RecycleBin.Value)
+                {
+                    try
+                    {
+                        CleanHelper.EmptyRecycleBin();
+                        Logger.LogInfoSilent("Cleaner | Recycle Bin emptied; reclaimed size is not measured");
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.LogError("SilentOps.ProcessCleaner.RecycleBin", ex.Message, ex.StackTrace);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("SilentOps.ProcessCleaner", ex.Message, ex.StackTrace);
+            }
         }
 
         internal static void ProcessHosts()
@@ -590,28 +652,36 @@ namespace Optimizer {
 
             if (CurrentSilentConfig.Tweaks.DisableSMB1.HasValue)
             {
+                bool completed;
                 if (CurrentSilentConfig.Tweaks.DisableSMB1.Value)
                 {
                     OptimizeHelper.DisableSMB("1");
+                    completed = true;
                 }
                 else
                 {
-                    OptimizeHelper.EnableSMB("1");
+                    completed = OptimizeHelper.ResetSMB("1");
                 }
-                OptionsHelper.CurrentOptions.DisableSMB1 = CurrentSilentConfig.Tweaks.DisableSMB1.Value;
+
+                if (completed)
+                    OptionsHelper.CurrentOptions.DisableSMB1 = CurrentSilentConfig.Tweaks.DisableSMB1.Value;
             }
 
             if (CurrentSilentConfig.Tweaks.DisableSMB2.HasValue)
             {
+                bool completed;
                 if (CurrentSilentConfig.Tweaks.DisableSMB2.Value)
                 {
                     OptimizeHelper.DisableSMB("2");
+                    completed = true;
                 }
                 else
                 {
-                    OptimizeHelper.EnableSMB("2");
+                    completed = OptimizeHelper.ResetSMB("2");
                 }
-                OptionsHelper.CurrentOptions.DisableSMB2 = CurrentSilentConfig.Tweaks.DisableSMB2.Value;
+
+                if (completed)
+                    OptionsHelper.CurrentOptions.DisableSMB2 = CurrentSilentConfig.Tweaks.DisableSMB2.Value;
             }
 
             if (CurrentSilentConfig.Tweaks.DisableNTFSTimeStamp.HasValue)
@@ -730,6 +800,12 @@ namespace Optimizer {
                 }
                 OptionsHelper.CurrentOptions.EnableUtcTime = CurrentSilentConfig.Tweaks.EnableUtcTime.Value;
             }
+
+            if (CurrentSilentConfig.Tweaks.ReverseMouseWheel.HasValue &&
+                OptimizeHelper.SetMouseWheelDirection(CurrentSilentConfig.Tweaks.ReverseMouseWheel.Value))
+            {
+                OptionsHelper.CurrentOptions.ReverseMouseWheel = CurrentSilentConfig.Tweaks.ReverseMouseWheel.Value;
+            }
         }
         #endregion
 
@@ -765,6 +841,19 @@ namespace Optimizer {
                     OptimizeHelper.DisableGamingMode();
                 }
                 OptionsHelper.CurrentOptions.EnableGamingMode = CurrentSilentConfig.Tweaks.EnableGamingMode.Value;
+            }
+
+            if (CurrentSilentConfig.Tweaks.EnableHAGS.HasValue)
+            {
+                if (CurrentSilentConfig.Tweaks.EnableHAGS.Value)
+                {
+                    OptimizeHelper.EnableHAGS();
+                }
+                else
+                {
+                    OptimizeHelper.DisableHAGS();
+                }
+                OptionsHelper.CurrentOptions.EnableHAGS = CurrentSilentConfig.Tweaks.EnableHAGS.Value;
             }
 
             if (CurrentSilentConfig.Tweaks.EnableLegacyVolumeSlider.HasValue)
@@ -895,6 +984,39 @@ namespace Optimizer {
                     OptimizeHelper.CompromisePrivacy();
                 }
                 OptionsHelper.CurrentOptions.DisablePrivacyOptions = CurrentSilentConfig.Tweaks.DisablePrivacyOptions.Value;
+            }
+
+            bool? disableLocationServices = CurrentSilentConfig.Tweaks.DisableLocationServices;
+            if (!disableLocationServices.HasValue && CurrentSilentConfig.Tweaks.DisablePrivacyOptions.HasValue)
+            {
+                // Backward compatibility: older silent configs bundled location restrictions with Enhance Privacy.
+                disableLocationServices = CurrentSilentConfig.Tweaks.DisablePrivacyOptions.Value;
+            }
+
+            if (disableLocationServices.HasValue)
+            {
+                if (disableLocationServices.Value)
+                {
+                    OptimizeHelper.DisableLocationServices();
+                }
+                else
+                {
+                    OptimizeHelper.ResetLocationServices();
+                }
+                OptionsHelper.CurrentOptions.DisableLocationServices = disableLocationServices.Value;
+            }
+
+            if (CurrentSilentConfig.Tweaks.DisableBiometrics.HasValue)
+            {
+                if (CurrentSilentConfig.Tweaks.DisableBiometrics.Value)
+                {
+                    OptimizeHelper.DisableBiometrics();
+                }
+                else
+                {
+                    OptimizeHelper.ResetBiometrics();
+                }
+                OptionsHelper.CurrentOptions.DisableBiometrics = CurrentSilentConfig.Tweaks.DisableBiometrics.Value;
             }
 
             if (CurrentSilentConfig.Tweaks.DisableCortana.HasValue)
@@ -1066,17 +1188,15 @@ namespace Optimizer {
                 OptionsHelper.CurrentOptions.RestoreClassicPhotoViewer = CurrentSilentConfig.Tweaks.RestoreClassicPhotoViewer.Value;
             }
 
-            if (CurrentSilentConfig.Tweaks.DisableNewsInterests.HasValue)
+            if (Utilities.CurrentWindowsVersion == WindowsVersion.Windows10 &&
+                CurrentSilentConfig.Tweaks.DisableNewsInterests.HasValue)
             {
-                if (CurrentSilentConfig.Tweaks.DisableNewsInterests.Value)
+                bool enabled = CurrentSilentConfig.Tweaks.DisableNewsInterests.Value;
+                bool applied = enabled ? OptimizeHelper.DisableNewsInterests() : OptimizeHelper.EnableNewsInterests();
+                if (applied)
                 {
-                    OptimizeHelper.DisableNewsInterests();
+                    OptionsHelper.CurrentOptions.DisableNewsInterests = enabled;
                 }
-                else
-                {
-                    OptimizeHelper.EnableNewsInterests();
-                }
-                OptionsHelper.CurrentOptions.DisableNewsInterests = CurrentSilentConfig.Tweaks.DisableNewsInterests.Value;
             }
 
             if (CurrentSilentConfig.Tweaks.HideTaskbarSearch.HasValue)
@@ -1094,15 +1214,12 @@ namespace Optimizer {
 
             if (CurrentSilentConfig.Tweaks.HideTaskbarWeather.HasValue)
             {
-                if (CurrentSilentConfig.Tweaks.HideTaskbarWeather.Value)
+                bool enabled = CurrentSilentConfig.Tweaks.HideTaskbarWeather.Value;
+                bool applied = enabled ? OptimizeHelper.HideTaskbarWeather() : OptimizeHelper.ShowTaskbarWeather();
+                if (applied)
                 {
-                    OptimizeHelper.HideTaskbarWeather();
+                    OptionsHelper.CurrentOptions.HideTaskbarWeather = enabled;
                 }
-                else
-                {
-                    OptimizeHelper.ShowTaskbarWeather();
-                }
-                OptionsHelper.CurrentOptions.HideTaskbarWeather = CurrentSilentConfig.Tweaks.HideTaskbarWeather.Value;
             }
 
             if (CurrentSilentConfig.Tweaks.DisableModernStandby.HasValue)
@@ -1173,19 +1290,6 @@ namespace Optimizer {
                     OptimizeHelper.EnableSnapAssist();
                 }
                 OptionsHelper.CurrentOptions.DisableSnapAssist = CurrentSilentConfig.Tweaks.DisableSnapAssist.Value;
-            }
-
-            if (CurrentSilentConfig.Tweaks.DisableWidgets.HasValue)
-            {
-                if (CurrentSilentConfig.Tweaks.DisableWidgets.Value)
-                {
-                    OptimizeHelper.DisableWidgets();
-                }
-                else
-                {
-                    OptimizeHelper.EnableWidgets();
-                }
-                OptionsHelper.CurrentOptions.DisableWidgets = CurrentSilentConfig.Tweaks.DisableWidgets.Value;
             }
 
             if (CurrentSilentConfig.Tweaks.DisableChat.HasValue)

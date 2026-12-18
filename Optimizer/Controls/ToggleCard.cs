@@ -1,6 +1,8 @@
-using System;
+﻿using System;
+using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace Optimizer {
@@ -8,31 +10,46 @@ namespace Optimizer {
     /// Windows 11 Settings-style row: label on the left, switch on the right.
     /// </summary>
     public sealed partial class ToggleCard : UserControl, IThemeable {
-        public event EventHandler ToggleClicked;
+        const int WmContextMenu = 0x007B;
 
+        public event EventHandler ToggleClicked;
+        internal event EventHandler<ToggleActivityEventArgs> ActivityActionStarting;
+        internal event EventHandler<ToggleActivityEventArgs> ActivityActionCompleted;
+
+        bool _activityTrackingEnabled;
+        bool _activityHandlerActive;
+        bool _lastActivityChecked;
         bool _hover;
+        bool _labelHovered;
+        bool _pointerTrackingRegistered;
+        bool _suppressToggleClicked;
+        bool _hasCompatibility;
+        CompatibilityState _compatibilityState = CompatibilityState.Unknown;
 
         public ToggleCard()
         {
             InitializeComponent();
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            this.DoubleBuffered = true;
+            DoubleBuffered = true;
 
-            this.IsAccessible = true;
+            IsAccessible = true;
             Label.IsAccessible = true;
             Toggle.IsAccessible = true;
             Panel.IsAccessible = true;
 
-            this.AccessibleName = LabelText;
-            Label.AccessibleName = LabelText;
-            Toggle.AccessibleName = LabelText;
-            Panel.AccessibleName = LabelText;
+            AccessibleRole = AccessibleRole.Grouping;
+            Label.AccessibleRole = AccessibleRole.StaticText;
+            Toggle.AccessibleRole = AccessibleRole.CheckButton;
+            UpdateAccessibleMetadata();
 
-            foreach (Control c in new Control[] { Panel, Label, Toggle })
+            Label.ContextMenuRequested += Setting_ContextMenuRequested;
+            Toggle.ContextMenuRequested += Setting_ContextMenuRequested;
+            Panel.ContextMenuRequested += Setting_ContextMenuRequested;
+
+            foreach (Control control in new Control[] { this, Panel, Label, Toggle })
             {
-                c.MouseEnter += Card_MouseEnter;
-                c.MouseLeave += Card_MouseLeave;
-                c.MouseMove += Card_MouseMove;
+                control.MouseEnter += Card_MouseEnter;
+                control.MouseLeave += Card_MouseLeave;
             }
 
             ApplyTheme(ThemeManager.Current);
@@ -44,17 +61,111 @@ namespace Optimizer {
             set
             {
                 Label.Text = value;
-                this.AccessibleName = value;
-                Label.AccessibleName = value;
-                Toggle.AccessibleName = value;
-                Panel.AccessibleName = LabelText;
+                UpdateAccessibleMetadata();
             }
+        }
+
+        /// <summary>
+        /// Localized explanation shown by the explicit description action and keyboard-accessible
+        /// dialog. It is also exposed as the toggle's accessible description.
+        /// </summary>
+        public string Description
+        {
+            get { return Label.Tag as string ?? string.Empty; }
+            set
+            {
+                string description = value ?? string.Empty;
+                Label.Tag = description;
+                UpdateAccessibleMetadata();
+                SetLabelHovered(_labelHovered);
+            }
+        }
+
+        void UpdateAccessibleMetadata()
+        {
+            string name = Label.Text ?? string.Empty;
+            string description = Description;
+
+            AccessibleName = name;
+            AccessibleDescription = description;
+            Label.AccessibleName = name;
+            Label.AccessibleDescription = description;
+            Toggle.AccessibleName = name;
+            Toggle.AccessibleDescription = description;
+            Panel.AccessibleName = name;
+            Panel.AccessibleDescription = description;
+            Toggle.NotifyAccessibleMetadataChanged();
+        }
+
+        internal void SetCompatibility(CompatibilityState state) {
+            if (_hasCompatibility && _compatibilityState == state) return;
+
+            _hasCompatibility = true;
+            _compatibilityState = state;
+            Invalidate();
+        }
+
+        void Setting_ContextMenuRequested(object sender, EventArgs e)
+        {
+            ShowDescriptionDialog();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WmContextMenu && !string.IsNullOrWhiteSpace(Description))
+            {
+                ShowDescriptionDialog();
+                m.Result = IntPtr.Zero;
+                return;
+            }
+
+            base.WndProc(ref m);
+        }
+
+        void ShowDescriptionDialog()
+        {
+            TipBubble.CloseAll();
+            string description = Description;
+            if (string.IsNullOrWhiteSpace(description)) return;
+
+            Form owner = FindForm();
+            using (InfoForm dialog = new InfoForm(LabelText, description))
+            {
+                if (owner != null && !owner.IsDisposed)
+                    dialog.ShowDialog(owner);
+                else
+                    dialog.ShowDialog();
+            }
+
+            if (!IsDisposed && Toggle.CanFocus)
+                Toggle.Focus();
         }
 
         public bool ToggleChecked
         {
             get { return Toggle.Checked; }
             set { Toggle.Checked = value; }
+        }
+
+        /// <summary>Updates the visual state without treating it as a user action.</summary>
+        public void SetToggleCheckedSilently(bool value)
+        {
+            if (Toggle.Checked == value) return;
+
+            _suppressToggleClicked = true;
+            try { Toggle.Checked = value; }
+            finally
+            {
+                _lastActivityChecked = Toggle.Checked;
+                _suppressToggleClicked = false;
+            }
+        }
+
+        /// <summary>Starts auditing after initial settings have been loaded.</summary>
+        internal void EnableActivityTracking()
+        {
+            _lastActivityChecked = Toggle.Checked;
+            _activityTrackingEnabled = true;
         }
 
         Color CardFill
@@ -64,28 +175,59 @@ namespace Optimizer {
 
         public void ApplyTheme(Palette palette)
         {
-            Color fill = CardFill;
-            BackColor = fill;
-            Panel.BackColor = fill;
-            Label.BackColor = fill;
-            Label.ForeColor = palette.TextPrimary;
+            ApplyCardSurface();
+            Label.ForeColor = _labelHovered && !string.IsNullOrWhiteSpace(Description) ? palette.AccentText : palette.TextPrimary;
             Toggle.ApplyTheme(palette);
-            Invalidate(true);
+            Invalidate();
+        }
+
+        void ApplyCardSurface()
+        {
+            Color fill = CardFill;
+
+            if (BackColor != fill) BackColor = fill;
+            if (Panel.BackColor != fill) Panel.BackColor = fill;
+            if (Label.BackColor != fill) Label.BackColor = fill;
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            Palette p = ThemeManager.Current;
-            Graphics g = e.Graphics;
-            g.Clear(Parent != null ? Parent.BackColor : p.WindowBg);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Palette palette = ThemeManager.Current;
+            Graphics graphics = e.Graphics;
+            graphics.Clear(Parent != null ? Parent.BackColor : palette.WindowBg);
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
-            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            using (GraphicsPath path = Draw.RoundedRect(r, Draw.S(5)))
-            using (SolidBrush b = new SolidBrush(CardFill))
+            RectangleF bounds = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            using (GraphicsPath path = Draw.RoundedRect(bounds, Draw.S(5)))
+            using (SolidBrush brush = new SolidBrush(CardFill))
             {
-                g.FillPath(b, path);
+                graphics.FillPath(brush, path);
             }
+
+            if (_hasCompatibility)
+            {
+                Color indicatorColor;
+                if (SystemInformation.HighContrast)
+                    indicatorColor = SystemColors.Highlight;
+                else
+                {
+                    switch (_compatibilityState)
+                    {
+                        case CompatibilityState.Supported: indicatorColor = Tones.CompatibilitySupported(palette); break;
+                        case CompatibilityState.Warning: indicatorColor = Tones.Warning(palette); break;
+                        case CompatibilityState.NotApplicable: indicatorColor = Tones.NotApplicable(palette); break;
+                        default: indicatorColor = palette.AccentText; break;
+                    }
+                }
+
+                float diameter = Math.Max(7f, Draw.S(8));
+                float x = Math.Max(2f, (Padding.Left - diameter) / 2f);
+                float y = (Height - diameter) / 2f;
+                using (SolidBrush indicator = new SolidBrush(indicatorColor))
+                    graphics.FillEllipse(indicator, x, y, diameter, diameter);
+            }
+
+
         }
 
         protected override void OnParentBackColorChanged(EventArgs e)
@@ -99,94 +241,380 @@ namespace Optimizer {
             if (_hover == hover) return;
 
             _hover = hover;
-            ApplyTheme(ThemeManager.Current);
+            ApplyCardSurface();
+
+            // The card, panel, label and switch paint independently. Invalidate only
+            // these affected surfaces so a queued child paint cannot retain an old fill.
+            Invalidate();
+            Panel.Invalidate();
+            Label.Invalidate();
+            Toggle.Invalidate();
         }
 
-        private void Card_MouseEnter(object sender, EventArgs e)
+        void SetPointerState(bool hovered, bool labelHovered, bool toggleHovered)
         {
-            SetHover(true);
+            SetHover(hovered);
+            SetLabelHovered(labelHovered);
+            Toggle.SetHovered(toggleHovered);
         }
 
-        private void Card_MouseMove(object sender, MouseEventArgs e)
+        void Card_MouseEnter(object sender, EventArgs e)
         {
-            RefreshHoverFromCursor();
+            PointerTracker.RefreshCurrentThread();
         }
 
-        private void Card_MouseLeave(object sender, EventArgs e)
+        void Card_MouseLeave(object sender, EventArgs e)
         {
-            RefreshHoverFromCursor();
-        }
-
-        void RefreshHoverFromCursor()
-        {
-            if (IsDisposed || Disposing || !IsHandleCreated || !Visible)
-            {
-                SetHover(false);
-                return;
-            }
-
-            SetHover(RectangleToScreen(ClientRectangle).Contains(Cursor.Position));
-        }
-
-        protected override void OnMouseEnter(EventArgs e)
-        {
-            SetHover(true);
-            base.OnMouseEnter(e);
-        }
-
-        protected override void OnMouseMove(MouseEventArgs e)
-        {
-            RefreshHoverFromCursor();
-            base.OnMouseMove(e);
-        }
-
-        protected override void OnMouseLeave(EventArgs e)
-        {
-            RefreshHoverFromCursor();
-            base.OnMouseLeave(e);
+            PointerTracker.RefreshCurrentThread();
         }
 
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            RefreshHoverFromCursor();
+
+            if (LicenseManager.UsageMode != LicenseUsageMode.Designtime && !_pointerTrackingRegistered)
+            {
+                PointerTracker.Register(this);
+                _pointerTrackingRegistered = true;
+            }
+
+            PointerTracker.RefreshCurrentThread();
+        }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            if (_pointerTrackingRegistered)
+            {
+                PointerTracker.Unregister(this);
+                _pointerTrackingRegistered = false;
+            }
+
+            base.OnHandleDestroyed(e);
         }
 
         protected override void OnVisibleChanged(EventArgs e)
         {
             base.OnVisibleChanged(e);
-            RefreshHoverFromCursor();
+            PointerTracker.RefreshCurrentThread();
+        }
+
+        protected override void OnLocationChanged(EventArgs e)
+        {
+            base.OnLocationChanged(e);
+            PointerTracker.RefreshCurrentThread();
+        }
+
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            PointerTracker.RefreshCurrentThread();
+        }
+
+        protected override void OnParentChanged(EventArgs e)
+        {
+            base.OnParentChanged(e);
+            PointerTracker.RefreshCurrentThread();
         }
 
         private void Toggle_CheckedChanged(object sender, EventArgs e)
         {
-            if (ToggleClicked != null) ToggleClicked(sender, e);
+            if (_suppressToggleClicked) return;
+
+            if (!_activityTrackingEnabled || _activityHandlerActive)
+            {
+                ToggleClicked?.Invoke(sender, e);
+                return;
+            }
+
+            bool previous = _lastActivityChecked;
+            bool requested = Toggle.Checked;
+            _lastActivityChecked = requested;
+            if (previous == requested)
+            {
+                ToggleClicked?.Invoke(sender, e);
+                return;
+            }
+
+            ToggleActivityEventArgs activity = new ToggleActivityEventArgs(previous, requested, Toggle.UserInputActive);
+            _activityHandlerActive = true;
+            try
+            {
+                ActivityActionStarting?.Invoke(this, activity);
+                ToggleClicked?.Invoke(sender, e);
+            }
+            catch (Exception ex)
+            {
+                activity.Exception = ex;
+                throw;
+            }
+            finally
+            {
+                _lastActivityChecked = Toggle.Checked;
+                activity.ResultingChecked = Toggle.Checked;
+                _activityHandlerActive = false;
+                ActivityActionCompleted?.Invoke(this, activity);
+            }
         }
 
-        private void Label_MouseLeave(object sender, EventArgs e)
+        void SetLabelHovered(bool hovered)
         {
-            Label.Font = Typography.WithStyle(Label.Font, FontStyle.Regular);
-            Label.ForeColor = ThemeManager.Current.TextPrimary;
-        }
+            hovered = hovered && !string.IsNullOrWhiteSpace(Description);
+            Cursor desiredCursor = string.IsNullOrWhiteSpace(Description) ? Cursors.Default : Cursors.Hand;
+            if (Label.Cursor != desiredCursor) Label.Cursor = desiredCursor;
 
-        private void Label_MouseEnter(object sender, EventArgs e)
-        {
-            Label.Cursor = Label.Tag == null ? Cursors.Default : Cursors.Hand;
-            if (Label.Tag == null) return;
+            if (_labelHovered == hovered) return;
 
-            Label.Font = Typography.WithStyle(Label.Font, FontStyle.Underline);
-            Label.ForeColor = ThemeManager.Current.AccentText;
+            _labelHovered = hovered;
+            Label.Font = Typography.WithStyle(Label.Font, hovered ? FontStyle.Underline : FontStyle.Regular);
+            Label.ForeColor = hovered ? ThemeManager.Current.AccentText : ThemeManager.Current.TextPrimary;
+            Label.Invalidate();
         }
 
         private void Label_Click(object sender, EventArgs e)
         {
-            if (Label.Tag == null) return;
-            TipBubble.Toggle(Label, LabelText, Label.Tag.ToString());
+            if (string.IsNullOrWhiteSpace(Description)) return;
+            TipBubble.Toggle(Label, LabelText, Description);
         }
 
-        private void Label_MouseHover(object sender, EventArgs e)
+        /// <summary>
+        /// Owns hover state for all ToggleCards on the current WinForms UI thread.
+        /// A single hit test decides which card is active; cards do not independently
+        /// infer hover from their own bounds or compete with the switch's mouse events.
+        /// </summary>
+        static class PointerTracker
         {
-            Label_MouseEnter(sender, e);
+            [ThreadStatic]
+            static HoverMessageFilter _filter;
+
+            internal static void Register(ToggleCard card)
+            {
+                if (_filter == null)
+                {
+                    _filter = new HoverMessageFilter();
+                    Application.AddMessageFilter(_filter);
+                }
+
+                _filter.Register();
+            }
+
+            internal static void Unregister(ToggleCard card)
+            {
+                if (_filter == null) return;
+
+                _filter.Unregister(card);
+                if (_filter.RegistrationCount == 0)
+                {
+                    Application.RemoveMessageFilter(_filter);
+                    _filter = null;
+                }
+            }
+
+            internal static void RefreshCurrentThread()
+            {
+                _filter?.RefreshFromCursor();
+            }
+
+            sealed class HoverMessageFilter : IMessageFilter
+            {
+                const int WmMouseMove = 0x0200;
+                const int WmNcMouseMove = 0x00A0;
+                const int WmMouseLeave = 0x02A3;
+                const int WmNcMouseLeave = 0x02A2;
+                const int WmMouseWheel = 0x020A;
+                const int WmMouseHWheel = 0x020E;
+                const int WmVScroll = 0x0115;
+                const int WmHScroll = 0x0114;
+                const int WmCaptureChanged = 0x0215;
+                const int WmCancelMode = 0x001F;
+                const int WmActivateApp = 0x001C;
+
+                ToggleCard _activeCard;
+
+                internal int RegistrationCount { get; private set; }
+
+                internal void Register()
+                {
+                    RegistrationCount++;
+                    RefreshFromCursor();
+                }
+
+                internal void Unregister(ToggleCard card)
+                {
+                    if (ReferenceEquals(_activeCard, card))
+                    {
+                        ClearActiveCard();
+                    }
+
+                    if (RegistrationCount > 0) RegistrationCount--;
+                }
+
+                public bool PreFilterMessage(ref Message message)
+                {
+                    switch (message.Msg)
+                    {
+                        case WmMouseMove:
+                        case WmNcMouseMove:
+                        case WmMouseLeave:
+                        case WmNcMouseLeave:
+                        case WmMouseWheel:
+                        case WmMouseHWheel:
+                        case WmVScroll:
+                        case WmHScroll:
+                        case WmCaptureChanged:
+                        case WmCancelMode:
+                            RefreshFromCursor();
+                            break;
+
+                        case WmActivateApp:
+                            if (message.WParam == IntPtr.Zero)
+                                SetActiveCard(null, false, false);
+                            else
+                                RefreshFromCursor();
+                            break;
+                    }
+
+                    return false;
+                }
+
+                internal void RefreshFromCursor()
+                {
+                    NativePoint cursorPosition;
+                    if (!GetCursorPos(out cursorPosition))
+                    {
+                        SetActiveCard(null, false, false);
+                        return;
+                    }
+
+                    IntPtr windowHandle = WindowFromPoint(cursorPosition);
+                    Control target = windowHandle == IntPtr.Zero ? null : Control.FromChildHandle(windowHandle);
+                    ToggleCard targetCard = FindOwningCard(target);
+
+                    if (!IsUsable(targetCard)) targetCard = null;
+
+                    bool labelHovered = targetCard != null && IsWithin(target, targetCard.Label);
+                    bool toggleHovered = targetCard != null && IsWithin(target, targetCard.Toggle);
+                    SetActiveCard(targetCard, labelHovered, toggleHovered);
+                }
+
+                void SetActiveCard(ToggleCard card, bool labelHovered, bool toggleHovered)
+                {
+                    if (!ReferenceEquals(_activeCard, card))
+                    {
+                        ClearActiveCard();
+                        _activeCard = card;
+                    }
+
+                    if (IsUsable(_activeCard))
+                        _activeCard.SetPointerState(true, labelHovered, toggleHovered);
+                }
+
+                void ClearActiveCard()
+                {
+                    if (_activeCard != null && !_activeCard.IsDisposed)
+                        _activeCard.SetPointerState(false, false, false);
+
+                    _activeCard = null;
+                }
+
+                static ToggleCard FindOwningCard(Control control)
+                {
+                    for (Control current = control; current != null; current = current.Parent)
+                    {
+                        ToggleCard card = current as ToggleCard;
+                        if (card != null) return card;
+                    }
+
+                    return null;
+                }
+
+                static bool IsWithin(Control control, Control ancestor)
+                {
+                    for (Control current = control; current != null; current = current.Parent)
+                    {
+                        if (ReferenceEquals(current, ancestor)) return true;
+                    }
+
+                    return false;
+                }
+
+                static bool IsUsable(ToggleCard card)
+                {
+                    return card != null && !card.IsDisposed && !card.Disposing &&
+                        card.IsHandleCreated && card.Visible;
+                }
+
+                [DllImport("user32.dll", SetLastError = true)]
+                [return: MarshalAs(UnmanagedType.Bool)]
+                static extern bool GetCursorPos(out NativePoint point);
+
+                [DllImport("user32.dll")]
+                static extern IntPtr WindowFromPoint(NativePoint point);
+
+                [StructLayout(LayoutKind.Sequential)]
+                struct NativePoint
+                {
+                    public int X;
+                    public int Y;
+                }
+            }
         }
+    }
+
+    /// <summary>Label that exposes the standard Windows context-menu gesture to its owner.
+    /// This covers both a right-click and keyboard-generated WM_CONTEXTMENU messages.
+    /// </summary>
+    internal sealed class SettingDescriptionLabel : Label
+    {
+        const int WmContextMenu = 0x007B;
+
+        internal event EventHandler ContextMenuRequested;
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WmContextMenu && ContextMenuRequested != null)
+            {
+                ContextMenuRequested(this, EventArgs.Empty);
+                m.Result = IntPtr.Zero;
+                return;
+            }
+
+            base.WndProc(ref m);
+        }
+    }
+
+    /// <summary>Panel that forwards Windows context-menu gestures to the owning setting.
+    /// </summary>
+    internal sealed class SettingDescriptionPanel : Panel
+    {
+        const int WmContextMenu = 0x007B;
+
+        internal event EventHandler ContextMenuRequested;
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WmContextMenu && ContextMenuRequested != null)
+            {
+                ContextMenuRequested(this, EventArgs.Empty);
+                m.Result = IntPtr.Zero;
+                return;
+            }
+
+            base.WndProc(ref m);
+        }
+    }
+    internal sealed class ToggleActivityEventArgs : EventArgs
+    {
+        internal ToggleActivityEventArgs(bool previousChecked, bool requestedChecked, bool userInitiated)
+        {
+            PreviousChecked = previousChecked;
+            RequestedChecked = requestedChecked;
+            UserInitiated = userInitiated;
+        }
+
+        internal bool PreviousChecked { get; private set; }
+        internal bool RequestedChecked { get; private set; }
+        internal bool UserInitiated { get; private set; }
+        internal bool? ResultingChecked { get; set; }
+        internal Exception Exception { get; set; }
     }
 }

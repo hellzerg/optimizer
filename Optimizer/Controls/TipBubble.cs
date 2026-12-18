@@ -1,10 +1,11 @@
-﻿using System;
+using System;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Forms;
 
 namespace Optimizer {
@@ -22,7 +23,18 @@ namespace Optimizer {
         Point _origin;
         byte _alpha;
         readonly Timer _fade = new Timer { Interval = 15 };
+        readonly Timer _hoverDelay = new Timer { Interval = 60 };
+        readonly Timer _hoverWatch = new Timer { Interval = 100 };
+        Control _pendingAnchor;
+        string _pendingTitle = string.Empty, _pendingText = string.Empty;
+        int _pendingSince;
+        int _hoverOutsideSince;
+        bool _hoverOutside;
+        bool _hoverMode;
         bool _filtering;
+
+        const int HoverDelayMilliseconds = 450;
+        const int HoverDismissDelayMilliseconds = 700;
 
         const int WS_EX_LAYERED = 0x80000;
         const int WS_EX_TOOLWINDOW = 0x80;
@@ -37,6 +49,8 @@ namespace Optimizer {
             StartPosition = FormStartPosition.Manual;
             AccessibleRole = AccessibleRole.ToolTip;
             _fade.Tick += Fade_Tick;
+            _hoverDelay.Tick += HoverDelay_Tick;
+            _hoverWatch.Tick += HoverWatch_Tick;
         }
 
         /// <summary>Opens the tip for <paramref name="anchor"/>, or closes it when it is already open for it.</summary>
@@ -49,12 +63,28 @@ namespace Optimizer {
                 return;
             }
             if (_instance == null || _instance.IsDisposed) _instance = new TipBubble();
-            _instance.Open(anchor, title, text);
+            _instance.Open(anchor, title, text, false);
+        }
+
+        /// <summary>Schedules a themed, non-activating callout while the pointer remains over the anchor.</summary>
+        internal static void ScheduleHover(Control anchor, string title, string text)
+        {
+            if (anchor == null || string.IsNullOrWhiteSpace(text)) return;
+            if (_instance == null || _instance.IsDisposed) _instance = new TipBubble();
+            _instance.ScheduleHoverCore(anchor, title, text);
+        }
+
+        internal static void CancelScheduledHover(Control anchor)
+        {
+            if (_instance != null && !_instance.IsDisposed)
+                _instance.CancelScheduledHoverCore(anchor);
         }
 
         internal static void CloseAll()
         {
-            if (_instance != null && !_instance.IsDisposed && _instance.Visible) _instance.Dismiss();
+            if (_instance == null || _instance.IsDisposed) return;
+            _instance.ClearPendingHover();
+            if (_instance.Visible) _instance.Dismiss();
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
@@ -91,16 +121,141 @@ namespace Optimizer {
         static Font TitleFont { get { return Typography.Get(10.5f, Typography.Weight.Semibold); } }
         static Font BodyFont { get { return Typography.Get(10f, Typography.Weight.Regular); } }
 
-        void Open(Control anchor, string title, string text)
+        void ScheduleHoverCore(Control anchor, string title, string text)
+        {
+            string normalizedTitle = NormalizeTipText(title);
+            string normalizedText = NormalizeTipText(text);
+
+            if (Visible && _hoverMode && ReferenceEquals(_anchor, anchor) &&
+                string.Equals(_title, normalizedTitle, StringComparison.Ordinal) &&
+                string.Equals(_text, normalizedText, StringComparison.Ordinal))
+                return;
+
+            if (ReferenceEquals(_pendingAnchor, anchor) &&
+                string.Equals(_pendingTitle, normalizedTitle, StringComparison.Ordinal) &&
+                string.Equals(_pendingText, normalizedText, StringComparison.Ordinal))
+                return;
+
+            ClearPendingHover();
+            _pendingAnchor = anchor;
+            _pendingTitle = normalizedTitle;
+            _pendingText = normalizedText;
+            _pendingSince = Environment.TickCount;
+            _hoverDelay.Start();
+        }
+
+        void CancelScheduledHoverCore(Control anchor)
+        {
+            if (!ReferenceEquals(_pendingAnchor, anchor) || IsPointerInside(anchor)) return;
+            ClearPendingHover();
+        }
+
+        void HoverDelay_Tick(object sender, EventArgs e)
+        {
+            if (_pendingAnchor == null || !IsPointerInside(_pendingAnchor))
+            {
+                ClearPendingHover();
+                return;
+            }
+
+            if (!HasElapsed(_pendingSince, HoverDelayMilliseconds)) return;
+
+            Control anchor = _pendingAnchor;
+            string title = _pendingTitle;
+            string text = _pendingText;
+            ClearPendingHover();
+            Open(anchor, title, text, true);
+        }
+
+        void HoverWatch_Tick(object sender, EventArgs e)
+        {
+            if (!_hoverMode || !Visible)
+            {
+                _hoverWatch.Stop();
+                return;
+            }
+
+            if (IsPointerInside(_anchor) || Bounds.Contains(Cursor.Position))
+            {
+                _hoverOutside = false;
+                return;
+            }
+
+            if (!_hoverOutside)
+            {
+                _hoverOutside = true;
+                _hoverOutsideSince = Environment.TickCount;
+                return;
+            }
+
+            if (HasElapsed(_hoverOutsideSince, HoverDismissDelayMilliseconds))
+                Dismiss();
+        }
+
+        void ClearPendingHover()
+        {
+            _hoverDelay.Stop();
+            _pendingAnchor = null;
+            _pendingTitle = string.Empty;
+            _pendingText = string.Empty;
+            _pendingSince = 0;
+        }
+
+        static bool IsPointerInside(Control control)
+        {
+            if (control == null || control.IsDisposed || control.Disposing || !control.Visible || !control.IsHandleCreated)
+                return false;
+
+            try { return control.RectangleToScreen(control.ClientRectangle).Contains(Cursor.Position); }
+            catch (InvalidOperationException) { return false; }
+        }
+
+        static bool HasElapsed(int since, int duration)
+        {
+            return unchecked(Environment.TickCount - since) >= duration;
+        }
+
+        // Tips are intentionally single-paragraph callouts. Flatten line breaks and
+        // repeated whitespace so localized or dynamically supplied text stays compact.
+        static string NormalizeTipText(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return string.Empty;
+
+            StringBuilder result = new StringBuilder(value.Length);
+            bool pendingSpace = false;
+
+            for (int i = 0; i < value.Length; i++)
+            {
+                char current = value[i];
+                if (char.IsWhiteSpace(current))
+                {
+                    pendingSpace = result.Length > 0;
+                    continue;
+                }
+
+                if (pendingSpace) result.Append(' ');
+                result.Append(current);
+                pendingSpace = false;
+            }
+
+            return result.ToString();
+        }
+
+        void Open(Control anchor, string title, string text, bool hoverMode)
         {
             Form owner = anchor.FindForm();
             if (owner == null || !anchor.IsHandleCreated) return;
 
+            ClearPendingHover();
+            _hoverWatch.Stop();
+            _fade.Stop();
+            _hoverMode = hoverMode;
+            _hoverOutside = false;
             Detach();
             _anchor = anchor;
             _owner = owner;
-            _title = title == null ? string.Empty : title.Trim();
-            _text = text.Trim();
+            _title = NormalizeTipText(title);
+            _text = NormalizeTipText(text);
             AccessibleName = _title.Length > 0 ? _title : _text;
             AccessibleDescription = _text;
 
@@ -138,6 +293,7 @@ namespace Optimizer {
             Commit();
             if (!Visible) Show();
             _fade.Start();
+            if (_hoverMode) _hoverWatch.Start();
         }
 
         Size Measure(int maxW)
@@ -333,6 +489,10 @@ namespace Optimizer {
 
         void Dismiss()
         {
+            ClearPendingHover();
+            _hoverWatch.Stop();
+            _hoverMode = false;
+            _hoverOutside = false;
             _fade.Stop();
             Detach();
             Hide();
@@ -400,8 +560,11 @@ namespace Optimizer {
                 case WM_MBUTTONDOWN:
                 case WM_NCLBUTTONDOWN:
                 case WM_NCRBUTTONDOWN:
-                    // a click on the anchor itself is handled by Toggle (closes the tip)
-                    if (_anchor != null && _anchor.IsHandleCreated && m.HWnd == _anchor.Handle) return false;
+                    // Hover tips are transient; dismiss on any click without swallowing the
+                    // click that belongs to the underlying setting. Click-open tips preserve
+                    // their existing anchor-toggle behavior.
+                    bool clickedAnchor = _anchor != null && _anchor.IsHandleCreated && m.HWnd == _anchor.Handle;
+                    if (!_hoverMode && clickedAnchor) return false;
                     BeginInvoke((Action)Dismiss);
                     return m.HWnd == Handle;
                 case WM_MOUSEWHEEL:
@@ -420,8 +583,11 @@ namespace Optimizer {
         {
             if (disposing)
             {
+                ClearPendingHover();
                 Detach();
                 _fade.Dispose();
+                _hoverDelay.Dispose();
+                _hoverWatch.Dispose();
                 if (_surface != null) _surface.Dispose();
             }
             base.Dispose(disposing);

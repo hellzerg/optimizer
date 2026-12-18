@@ -26,10 +26,21 @@ namespace Optimizer {
 
         private void Apply(PrivilegeAction action)
         {
-            OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, out IntPtr tokenHandle);
-            LookupPrivilegeValue(null, privilegeName, out Luid luid);
-            var tokenPrivilege = new TokenPrivileges(luid, (uint)action);
-            UpdateTokenPrivileges(tokenHandle, tokenPrivilege);
+            if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, out IntPtr tokenHandle))
+                throw new SecurityException($"Unable to open the process token (Win32 error {Marshal.GetLastWin32Error()}).");
+
+            try
+            {
+                if (!LookupPrivilegeValue(null, privilegeName, out Luid luid))
+                    throw new SecurityException($"Unable to locate privilege {privilegeName} (Win32 error {Marshal.GetLastWin32Error()}).");
+
+                var tokenPrivilege = new TokenPrivileges(luid, (uint)action);
+                UpdateTokenPrivileges(tokenHandle, tokenPrivilege);
+            }
+            finally
+            {
+                CloseHandle(tokenHandle);
+            }
         }
 
         private void UpdateTokenPrivileges(IntPtr tokenHandle, TokenPrivileges privilegeInfo)
@@ -94,6 +105,9 @@ namespace Optimizer {
 
         [DllImport("kernel32.dll")]
         private static extern IntPtr GetCurrentProcess();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr handle);
 
         [DllImport("advapi32.dll", SetLastError = true)]
         private static extern bool OpenProcessToken(IntPtr processHandle, int desiredAccess, out IntPtr tokenHandle);

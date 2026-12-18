@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Reflection;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -19,8 +21,6 @@ namespace Optimizer {
 
         internal static WindowsVersion CurrentWindowsVersion = WindowsVersion.Unsupported;
 
-        static string productName = string.Empty;
-        static string buildNumber = string.Empty;
 
         internal delegate void SetControlPropertyThreadSafeDelegate(Control control, string propertyName, object propertyValue);
 
@@ -73,53 +73,14 @@ namespace Optimizer {
 
         internal static string GetWindows10Build()
         {
-            return (string)Registry.GetValue("HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "DisplayVersion", "");
+            return SystemProfileDetector.ReadWindowsIdentity().DisplayVersion;
         }
 
         internal static string GetOS()
         {
-            productName = (string)Registry.GetValue("HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "ProductName", "");
-
-            if (productName.Contains("Windows 7"))
-            {
-                CurrentWindowsVersion = WindowsVersion.Windows7;
-            }
-            if ((productName.Contains("Windows 8")) || (productName.Contains("Windows 8.1")))
-            {
-                CurrentWindowsVersion = WindowsVersion.Windows8;
-            }
-            if (productName.Contains("Windows 10"))
-            {
-                buildNumber = (string)Registry.GetValue("HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "CurrentBuild", "");
-
-                if (Convert.ToInt32(buildNumber) >= 22000)
-                {
-                    productName = productName.Replace("Windows 10", "Windows 11");
-                    CurrentWindowsVersion = WindowsVersion.Windows11;
-                }
-                else
-                {
-                    CurrentWindowsVersion = WindowsVersion.Windows10;
-                }
-            }
-
-            if (Program.UNSAFE_MODE)
-            {
-                if (productName.Contains("Windows Server 2008"))
-                {
-                    CurrentWindowsVersion = WindowsVersion.Windows7;
-                }
-                if (productName.Contains("Windows Server 2012"))
-                {
-                    CurrentWindowsVersion = WindowsVersion.Windows8;
-                }
-                if (productName.Contains("Windows Server 2016") || productName.Contains("Windows Server 2019") || productName.Contains("Windows Server 2022"))
-                {
-                    CurrentWindowsVersion = WindowsVersion.Windows10;
-                }
-            }
-
-            return productName;
+            WindowsIdentityInfo identity = SystemProfileDetector.ReadWindowsIdentity();
+            CurrentWindowsVersion = SystemCompatibility.GetEffectiveWindowsVersion(identity);
+            return string.IsNullOrWhiteSpace(identity.ProductName) ? "Unknown Windows" : identity.ProductName;
         }
 
         internal static string GetBitness()
@@ -145,18 +106,11 @@ namespace Optimizer {
 
         internal static bool IsCompatible()
         {
-            bool legit;
-            string os = GetOS();
-
-            if ((os.Contains("XP")) || (os.Contains("Vista")) || os.Contains("Server 2003"))
-            {
-                legit = false;
-            }
-            else
-            {
-                legit = true;
-            }
-            return legit;
+            // This startup check runs before command-line switches are parsed. Keep it independent
+            // of /unsafe so supported Server editions can reach the /unsafe command-line path.
+            WindowsIdentityInfo identity = SystemProfileDetector.ReadWindowsIdentity();
+            CurrentWindowsVersion = SystemCompatibility.GetEffectiveWindowsVersion(identity);
+            return identity != null && identity.IsKnown && identity.OptimizerVersion != WindowsVersion.Unsupported;
         }
 
         // DEPRECATED
@@ -180,11 +134,14 @@ namespace Optimizer {
         // DEPRECATED
         //internal static void SetEdgeDownloadFolder(string path)
         //{
-        //    Registry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Edge", "DownloadDirectory", path, RegistryValueKind.String);
+        //    ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Edge", "DownloadDirectory", path, RegistryValueKind.String);
         //}
 
         internal static void RunBatchFile(string batchFile)
         {
+            if (ActivityLogService.IsRecording)
+                ActivityLogService.MarkNonRestorable("External batch operation", batchFile,
+                    "This action runs an external batch file. Its complete side effects are not snapshotted, so automatic restoration is disabled.");
             try
             {
                 if (string.IsNullOrWhiteSpace(batchFile) || !File.Exists(batchFile))
@@ -216,26 +173,23 @@ namespace Optimizer {
 
         internal static void ImportRegistryScript(string scriptFile)
         {
-            string path = "\"" + scriptFile + "\"";
+            if (ActivityLogService.IsRecording)
+                ActivityLogService.MarkNonRestorable("Registry script import", scriptFile,
+                    "A .reg file can change an unknown set of registry resources. Its complete diff is not captured, so automatic restoration is disabled.");
 
-            Process p = new Process();
             try
             {
-                p.StartInfo.FileName = "regedit.exe";
-                p.StartInfo.UseShellExecute = false;
-
-                p = Process.Start("regedit.exe", "/s " + path);
-
-                p.WaitForExit();
+                using (Process process = Process.Start("regedit.exe", "/s \"" + scriptFile + "\""))
+                {
+                    if (process == null) throw new InvalidOperationException("Registry Editor could not be started.");
+                    process.WaitForExit();
+                    if (process.ExitCode != 0)
+                        Logger.LogError("Utilities.ImportRegistryScript", "Registry Editor exited with code " + process.ExitCode + ": " + scriptFile, null);
+                }
             }
             catch (Exception ex)
             {
-                p.Dispose();
                 Logger.LogError("Utilities.ImportRegistryScript", ex.Message, ex.StackTrace);
-            }
-            finally
-            {
-                p.Dispose();
             }
         }
 
@@ -248,7 +202,7 @@ namespace Optimizer {
         internal static void DisableHibernation()
         {
             Utilities.RunCommand("powercfg -h off");
-            Registry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled", "0", RegistryValueKind.DWord);
+            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled", "0", RegistryValueKind.DWord);
         }
 
         internal static void EnableHibernation()
@@ -264,35 +218,133 @@ namespace Optimizer {
 
         internal static bool ServiceExists(string serviceName)
         {
-            return Array.Exists(ServiceController.GetServices(), (serviceController => serviceController.ServiceName.Equals(serviceName)));
+            if (string.IsNullOrWhiteSpace(serviceName)) return false;
+            ServiceController[] services = ServiceController.GetServices();
+            try
+            {
+                return Array.Exists(services, controller =>
+                    string.Equals(controller.ServiceName, serviceName, StringComparison.OrdinalIgnoreCase));
+            }
+            finally
+            {
+                foreach (ServiceController controller in services)
+                    controller.Dispose();
+            }
+        }
+
+        internal static bool TrySetServiceStartupType(string serviceName, int startupType)
+        {
+            if (string.IsNullOrWhiteSpace(serviceName) || startupType < 0 || startupType > 4)
+            {
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Service startup type", "The service name or requested startup type is invalid.");
+                return false;
+            }
+
+            try
+            {
+                using (RegistryKey serviceKey = Registry.LocalMachine.OpenSubKeyWritable(
+                    @"SYSTEM\CurrentControlSet\Services\" + serviceName,
+                    RegistryRights.SetValue))
+                {
+                    if (serviceKey == null)
+                    {
+                        if (ActivityLogService.IsRecording)
+                            ActivityLogService.MarkFailure("Service startup type", "The service registry key could not be opened: " + serviceName);
+                        return false;
+                    }
+                    ActivityRegistry.SetValue(serviceKey, "Start", startupType, RegistryValueKind.DWord);
+                    serviceKey.Flush();
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("Utilities.TrySetServiceStartupType | " + serviceName, ex.Message, ex.StackTrace);
+                return false;
+            }
         }
 
         internal static void StopService(string serviceName)
         {
-            if (ServiceExists(serviceName))
+            string previousState = ActivityLogService.CaptureServiceState(serviceName);
+            try
             {
-                ServiceController sc = new ServiceController(serviceName);
-                if (sc.CanStop)
+                using (ServiceController sc = new ServiceController(serviceName))
                 {
+                    sc.Refresh();
+                    ServiceControllerStatus status;
+                    try { status = sc.Status; }
+                    catch (InvalidOperationException)
+                    {
+                        if (ActivityLogService.IsRecording)
+                            ActivityLogService.MarkFailure("Stop service", "The service was not found: " + serviceName);
+                        return;
+                    }
+                    if (status == ServiceControllerStatus.Stopped) return;
+                    if (previousState == null && ActivityLogService.IsRecording)
+                        ActivityLogService.MarkNonRestorable("Service state capture", serviceName,
+                            "The service existed, but its original runtime state could not be captured. Restoration is disabled.");
+                    if (!sc.CanStop)
+                    {
+                        if (ActivityLogService.IsRecording)
+                            ActivityLogService.MarkFailure("Stop service", "Windows does not allow this service to be stopped: " + serviceName);
+                        return;
+                    }
                     sc.Stop();
                 }
+            }
+            finally
+            {
+                string appliedState = ActivityLogService.CaptureServiceState(serviceName);
+                ActivityLogService.RecordServiceChange(serviceName, previousState, appliedState);
             }
         }
 
         internal static void StartService(string serviceName)
         {
-            if (ServiceExists(serviceName))
+            string previousState = ActivityLogService.CaptureServiceState(serviceName);
+            try
             {
-                ServiceController sc = new ServiceController(serviceName);
-
-                try
+                using (ServiceController sc = new ServiceController(serviceName))
                 {
-                    sc.Start();
+                    sc.Refresh();
+                    ServiceControllerStatus status;
+                    try { status = sc.Status; }
+                    catch (InvalidOperationException)
+                    {
+                        if (ActivityLogService.IsRecording)
+                            ActivityLogService.MarkFailure("Start service", "The service was not found: " + serviceName);
+                        return;
+                    }
+                    if (status == ServiceControllerStatus.Running) return;
+                    if (previousState == null && ActivityLogService.IsRecording)
+                        ActivityLogService.MarkNonRestorable("Service state capture", serviceName,
+                            "The service existed, but its original runtime state could not be captured. Restoration is disabled.");
+                    if (status == ServiceControllerStatus.Paused)
+                    {
+                        if (!sc.CanPauseAndContinue)
+                        {
+                            if (ActivityLogService.IsRecording)
+                                ActivityLogService.MarkFailure("Start service", "Windows does not allow this service to resume: " + serviceName);
+                            return;
+                        }
+                        sc.Continue();
+                    }
+                    else
+                    {
+                        sc.Start();
+                    }
                 }
-                catch (Exception ex)
-                {
-                    Logger.LogError("Utilities.StartService", ex.Message, ex.StackTrace);
-                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("Utilities.StartService", ex.Message, ex.StackTrace);
+            }
+            finally
+            {
+                string appliedState = ActivityLogService.CaptureServiceState(serviceName);
+                ActivityLogService.RecordServiceChange(serviceName, previousState, appliedState);
             }
         }
 
@@ -303,63 +355,66 @@ namespace Optimizer {
 
         internal static void EnableCommandPrompt()
         {
-            using (RegistryKey key = Registry.CurrentUser.CreateSubKey("Software\\Policies\\Microsoft\\Windows\\System"))
+            using (RegistryKey key = ActivityRegistry.CreateSubKey(Registry.CurrentUser, "Software\\Policies\\Microsoft\\Windows\\System"))
             {
-                key.SetValue("DisableCMD", 0, RegistryValueKind.DWord);
+                ActivityRegistry.SetValue(key, "DisableCMD", 0, RegistryValueKind.DWord);
             }
         }
 
         internal static void EnableControlPanel()
         {
-            using (RegistryKey key = Registry.CurrentUser.CreateSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer"))
+            using (RegistryKey key = ActivityRegistry.CreateSubKey(Registry.CurrentUser, "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer"))
             {
-                key.SetValue("NoControlPanel", 0, RegistryValueKind.DWord);
+                ActivityRegistry.SetValue(key, "NoControlPanel", 0, RegistryValueKind.DWord);
             }
         }
 
         internal static void EnableFolderOptions()
         {
-            using (RegistryKey key = Registry.CurrentUser.CreateSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer"))
+            using (RegistryKey key = ActivityRegistry.CreateSubKey(Registry.CurrentUser, "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer"))
             {
-                key.SetValue("NoFolderOptions", 0, RegistryValueKind.DWord);
+                ActivityRegistry.SetValue(key, "NoFolderOptions", 0, RegistryValueKind.DWord);
             }
         }
 
         internal static void EnableRunDialog()
         {
-            using (RegistryKey key = Registry.CurrentUser.CreateSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer"))
+            using (RegistryKey key = ActivityRegistry.CreateSubKey(Registry.CurrentUser, "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer"))
             {
-                key.SetValue("NoRun", 0, RegistryValueKind.DWord);
+                ActivityRegistry.SetValue(key, "NoRun", 0, RegistryValueKind.DWord);
             }
         }
 
         internal static void EnableContextMenu()
         {
-            using (RegistryKey key = Registry.CurrentUser.CreateSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer"))
+            using (RegistryKey key = ActivityRegistry.CreateSubKey(Registry.CurrentUser, "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer"))
             {
-                key.SetValue("NoViewContextMenu", 0, RegistryValueKind.DWord);
+                ActivityRegistry.SetValue(key, "NoViewContextMenu", 0, RegistryValueKind.DWord);
             }
         }
 
         internal static void EnableTaskManager()
         {
-            using (RegistryKey key = Registry.CurrentUser.CreateSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System"))
+            using (RegistryKey key = ActivityRegistry.CreateSubKey(Registry.CurrentUser, "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System"))
             {
-                key.SetValue("DisableTaskMgr", 0, RegistryValueKind.DWord);
+                ActivityRegistry.SetValue(key, "DisableTaskMgr", 0, RegistryValueKind.DWord);
             }
         }
 
         internal static void EnableRegistryEditor()
         {
-            using (RegistryKey key = Registry.CurrentUser.CreateSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System"))
+            using (RegistryKey key = ActivityRegistry.CreateSubKey(Registry.CurrentUser, "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System"))
             {
-                key.SetValue("DisableRegistryTools", 0, RegistryValueKind.DWord);
+                ActivityRegistry.SetValue(key, "DisableRegistryTools", 0, RegistryValueKind.DWord);
             }
         }
 
         internal static void RunCommand(string command)
         {
             if (string.IsNullOrEmpty(command)) return;
+            if (ActivityLogService.IsRecording)
+                ActivityLogService.MarkNonRestorable("External command", command,
+                    "This action invokes an external Windows command. Its full side effects are not snapshotted, so automatic restoration is disabled.");
 
             using (Process p = new Process())
             {
@@ -370,8 +425,10 @@ namespace Optimizer {
 
                 try
                 {
-                    p.Start();
+                    if (!p.Start()) throw new InvalidOperationException("The command processor could not be started.");
                     p.WaitForExit();
+                    if (p.ExitCode != 0)
+                        Logger.LogError("Utilities.RunCommand", "Command exited with code " + p.ExitCode + ": " + command, null);
                     p.Close();
                 }
                 catch (Exception ex)
@@ -393,20 +450,37 @@ namespace Optimizer {
 
         internal static string GetShortcutTargetFile(string shortcutFilename)
         {
-            string pathOnly = Path.GetDirectoryName(shortcutFilename);
-            string filenameOnly = Path.GetFileName(shortcutFilename);
+            if (string.IsNullOrWhiteSpace(shortcutFilename) || !File.Exists(shortcutFilename))
+                return string.Empty;
 
-            Shell32.Shell shell = new Shell32.Shell();
-            Shell32.Folder folder = shell.NameSpace(pathOnly);
-            Shell32.FolderItem folderItem = folder.ParseName(filenameOnly);
-
-            if (folderItem != null)
+            object shellObject = null;
+            object shortcutObject = null;
+            try
             {
-                Shell32.ShellLinkObject link = (Shell32.ShellLinkObject)folderItem.GetLink;
-                return link.Path;
-            }
+                // Use the Windows Script Host shortcut API instead of Shell32's FolderItem
+                // interfaces, which can fail QueryInterface on some Windows 11 installations.
+                Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+                if (shellType == null) return string.Empty;
 
-            return string.Empty;
+                shellObject = Activator.CreateInstance(shellType);
+                dynamic shell = shellObject;
+                shortcutObject = shell.CreateShortcut(shortcutFilename);
+                dynamic shortcut = shortcutObject;
+                string targetPath = shortcut.TargetPath as string;
+                return targetPath ?? string.Empty;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("Utilities.GetShortcutTargetFile", ex.Message, ex.StackTrace);
+                return string.Empty;
+            }
+            finally
+            {
+                if (shortcutObject != null && Marshal.IsComObject(shortcutObject))
+                    Marshal.FinalReleaseComObject(shortcutObject);
+                if (shellObject != null && Marshal.IsComObject(shellObject))
+                    Marshal.FinalReleaseComObject(shellObject);
+            }
         }
 
         internal static void RestartExplorer()
@@ -437,7 +511,7 @@ namespace Optimizer {
         {
             try
             {
-                Registry.SetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Applets\Regedit", "LastKey", key);
+                ActivityRegistry.SetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Applets\Regedit", "LastKey", key);
                 Process.Start("regedit");
             }
             catch (Exception ex)
@@ -448,28 +522,71 @@ namespace Optimizer {
 
         internal static void Repair(bool withoutRestart = false)
         {
+            string activityDirectory = Path.Combine(CoreHelper.CoreFolder, "Activity");
+            string preservedActivityDirectory = Path.Combine(CleanHelper.ProgramData,
+                "Optimizer-Activity-Preserved-" + Guid.NewGuid().ToString("N"));
+            bool activityDirectoryMoved = false;
+            string failureMessage = null;
+
             try
             {
-                Directory.Delete(CoreHelper.CoreFolder, true);
+                if (!ActivityLogService.Flush(TimeSpan.FromSeconds(5)))
+                    throw new IOException("The activity journal could not be flushed safely. The repair operation was stopped to preserve audit history.");
+
+                if (Directory.Exists(activityDirectory))
+                {
+                    Directory.Move(activityDirectory, preservedActivityDirectory);
+                    activityDirectoryMoved = true;
+                }
+
+                if (Directory.Exists(CoreHelper.CoreFolder))
+                    Directory.Delete(CoreHelper.CoreFolder, true);
+                Directory.CreateDirectory(CoreHelper.CoreFolder);
+
+                if (activityDirectoryMoved)
+                {
+                    Directory.Move(preservedActivityDirectory, activityDirectory);
+                    activityDirectoryMoved = false;
+                }
             }
             catch (Exception ex)
             {
+                failureMessage = ex.Message;
+                if (activityDirectoryMoved && Directory.Exists(preservedActivityDirectory))
+                {
+                    try
+                    {
+                        if (!Directory.Exists(CoreHelper.CoreFolder)) Directory.CreateDirectory(CoreHelper.CoreFolder);
+                        if (!Directory.Exists(activityDirectory)) Directory.Move(preservedActivityDirectory, activityDirectory);
+                        activityDirectoryMoved = false;
+                    }
+                    catch (Exception restoreException)
+                    {
+                        failureMessage += Environment.NewLine + "Activity history recovery also failed: " + restoreException.Message;
+                    }
+                }
+
                 Logger.LogError("Utilities.ResetConfiguration", ex.Message, ex.StackTrace);
             }
-            finally
-            {
-                if (!withoutRestart)
-                {
-                    // BYPASS SINGLE-INSTANCE MECHANISM
-                    if (Program.MUTEX != null)
-                    {
-                        Program.MUTEX.ReleaseMutex();
-                        Program.MUTEX.Dispose();
-                        Program.MUTEX = null;
-                    }
 
-                    Application.Restart();
+            if (!withoutRestart)
+            {
+                if (!string.IsNullOrWhiteSpace(failureMessage))
+                {
+                    FluentMessageBox.Show(
+                        "Optimizer could not complete Repair/reset. Existing configuration and activity history may be unchanged or partially recovered.\r\n\r\n" + failureMessage,
+                        "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
+
+                // BYPASS SINGLE-INSTANCE MECHANISM
+                if (Program.MUTEX != null)
+                {
+                    Program.MUTEX.ReleaseMutex();
+                    Program.MUTEX.Dispose();
+                    Program.MUTEX = null;
+                }
+
+                Application.Restart();
             }
         }
 
@@ -495,31 +612,65 @@ namespace Optimizer {
             Utilities.RunBatchFile(CoreHelper.ScriptsFolder + "GPEditEnablerInHome.bat");
         }
 
-        internal static void TryDeleteRegistryValue(bool localMachine, string path, string valueName)
+        internal static bool TryDeleteRegistryValue(bool localMachine, string path, string valueName)
         {
             try
             {
-                if (localMachine) Registry.LocalMachine.OpenSubKey(path, true).DeleteValue(valueName, false);
-                if (!localMachine) Registry.CurrentUser.OpenSubKey(path, true).DeleteValue(valueName, false);
+                RegistryKey root = localMachine ? Registry.LocalMachine : Registry.CurrentUser;
+                using (RegistryKey key = root.OpenSubKey(
+                    path,
+                    RegistryKeyPermissionCheck.ReadWriteSubTree,
+                    RegistryRights.ReadKey | RegistryRights.SetValue))
+                {
+                    // A missing key/value is the expected state when returning Windows to defaults.
+                    if (key != null) ActivityRegistry.DeleteValue(key, valueName, false);
+                }
+
+                return true;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                LogRegistryOperationFailure("Utilities.TryDeleteRegistryValue", path + "\\" + valueName, ex);
+                return false;
+            }
         }
 
-        internal static void TryDeleteRegistryValueDefaultUsers(string path, string valueName)
+        internal static bool TryDeleteRegistryValueDefaultUsers(string path, string valueName)
         {
             try
             {
-                Registry.Users.OpenSubKey(path, true).DeleteValue(valueName, false);
+                using (RegistryKey key = Registry.Users.OpenSubKey(
+                    path,
+                    RegistryKeyPermissionCheck.ReadWriteSubTree,
+                    RegistryRights.ReadKey | RegistryRights.SetValue))
+                {
+                    // A missing .DEFAULT key/value is also a normal no-op during reset.
+                    if (key != null) ActivityRegistry.DeleteValue(key, valueName, false);
+                }
+
+                return true;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                LogRegistryOperationFailure("Utilities.TryDeleteRegistryValueDefaultUsers", path + "\\" + valueName, ex);
+                return false;
+            }
         }
 
         internal static void DisableProtectedService(string serviceName)
         {
-            using (TokenPrivilegeHelper.TakeOwnership)
+            if (string.IsNullOrWhiteSpace(serviceName)) return;
+            if (ActivityLogService.IsRecording)
+                ActivityLogService.MarkNonRestorable("Protected service ACL change", serviceName,
+                    "This operation modifies registry ownership and access-control entries. Those security descriptors are not captured, so automatic restoration is disabled.");
+
+            try
             {
+                using (TokenPrivilegeHelper.TakeOwnership)
                 using (RegistryKey allServicesKey = Registry.LocalMachine.OpenSubKeyWritable(@"SYSTEM\CurrentControlSet\Services"))
                 {
+                    if (allServicesKey == null) return;
+
                     allServicesKey.GrantFullControlOnSubKey(serviceName);
                     using (RegistryKey serviceKey = allServicesKey.OpenSubKeyWritable(serviceName))
                     {
@@ -530,9 +681,14 @@ namespace Optimizer {
                             serviceKey.TakeOwnershipOnSubKey(subkeyName);
                             serviceKey.GrantFullControlOnSubKey(subkeyName);
                         }
-                        serviceKey.SetValue("Start", "4", RegistryValueKind.DWord);
+
+                        ActivityRegistry.SetValue(serviceKey, "Start", 4, RegistryValueKind.DWord);
                     }
                 }
+            }
+            catch (Exception ex)
+            {
+                LogRegistryOperationFailure("Utilities.DisableProtectedService", serviceName, ex);
             }
         }
 
@@ -543,61 +699,167 @@ namespace Optimizer {
         //        @"%SystemRoot%\System32\rundll32.exe ""%ProgramFiles%\Windows Photo Viewer\PhotoViewer.dll"", ImageView_Fullscreen %1";
         //    const string PHOTO_VIEWER_CLSID = "{FFE2A43C-56B9-4bf5-9A79-CC6D4285608A}";
 
-        //    Registry.SetValue(@"HKEY_CLASSES_ROOT\Applications\photoviewer.dll\shell\open", "MuiVerb", "@photoviewer.dll,-3043");
-        //    Registry.SetValue(
+        //    ActivityRegistry.SetValue(@"HKEY_CLASSES_ROOT\Applications\photoviewer.dll\shell\open", "MuiVerb", "@photoviewer.dll,-3043");
+        //    ActivityRegistry.SetValue(
         //        @"HKEY_CLASSES_ROOT\Applications\photoviewer.dll\shell\open\command", valueName: null,
         //        PHOTO_VIEWER_SHELL_COMMAND, RegistryValueKind.ExpandString
         //    );
-        //    Registry.SetValue(@"HKEY_CLASSES_ROOT\Applications\photoviewer.dll\shell\open\DropTarget", "Clsid", PHOTO_VIEWER_CLSID);
+        //    ActivityRegistry.SetValue(@"HKEY_CLASSES_ROOT\Applications\photoviewer.dll\shell\open\DropTarget", "Clsid", PHOTO_VIEWER_CLSID);
 
         //    string[] imageTypes = { "Paint.Picture", "giffile", "jpegfile", "pngfile" };
         //    foreach (string type in imageTypes)
         //    {
-        //        Registry.SetValue(
+        //        ActivityRegistry.SetValue(
         //            $@"HKEY_CLASSES_ROOT\{type}\shell\open\command", valueName: null,
         //            PHOTO_VIEWER_SHELL_COMMAND, RegistryValueKind.ExpandString
         //        );
-        //        Registry.SetValue($@"HKEY_CLASSES_ROOT\{type}\shell\open\DropTarget", "Clsid", PHOTO_VIEWER_CLSID);
+        //        ActivityRegistry.SetValue($@"HKEY_CLASSES_ROOT\{type}\shell\open\DropTarget", "Clsid", PHOTO_VIEWER_CLSID);
         //    }
         //}
 
         internal static void EnableProtectedService(string serviceName)
         {
-            using (TokenPrivilegeHelper.TakeOwnership)
+            RestoreProtectedService(serviceName, 3);
+        }
+
+        private static void RestoreProtectedService(string serviceName, int startupType)
+        {
+            if (string.IsNullOrWhiteSpace(serviceName)) return;
+            if (ActivityLogService.IsRecording)
+                ActivityLogService.MarkNonRestorable("Protected service ACL restoration", serviceName,
+                    "This operation modifies registry ownership and access-control entries. Those security descriptors are not captured, so automatic restoration is disabled.");
+
+            try
             {
-                using (RegistryKey allServicesKey = Registry.LocalMachine.OpenSubKeyWritable(@"SYSTEM\CurrentControlSet\Services"))
+                using (TokenPrivilegeHelper.TakeOwnership)
+                using (TokenPrivilegeHelper.Restore)
+                using (RegistryKey servicesKey = Registry.LocalMachine.OpenSubKeyWritable(
+                    @"SYSTEM\CurrentControlSet\Services",
+                    RegistryRights.TakeOwnership | RegistryRights.ChangePermissions | RegistryRights.ReadPermissions))
                 {
-                    allServicesKey.GrantFullControlOnSubKey(serviceName);
-                    using (RegistryKey serviceKey = allServicesKey.OpenSubKeyWritable(serviceName))
+                    if (servicesKey == null) return;
+
+                    using (RegistryKey serviceKey = servicesKey.OpenSubKeyWritable(
+                        serviceName,
+                        RegistryRights.FullControl | RegistryRights.TakeOwnership | RegistryRights.ChangePermissions | RegistryRights.ReadPermissions))
                     {
                         if (serviceKey == null) return;
 
+                        ActivityRegistry.SetValue(serviceKey, "Start", startupType, RegistryValueKind.DWord);
+                        serviceKey.Flush();
+
                         foreach (string subkeyName in serviceKey.GetSubKeyNames())
                         {
-                            serviceKey.TakeOwnershipOnSubKey(subkeyName);
-                            serviceKey.GrantFullControlOnSubKey(subkeyName);
+                            RestoreTrustedInstallerRegistryKey(serviceKey, subkeyName);
                         }
-                        serviceKey.SetValue("Start", "2", RegistryValueKind.DWord);
                     }
+
+                    RestoreTrustedInstallerRegistryKey(servicesKey, serviceName);
                 }
+            }
+            catch (Exception ex)
+            {
+                LogRegistryOperationFailure("Utilities.RestoreProtectedService", serviceName, ex);
             }
         }
 
+        private static void RestoreTrustedInstallerRegistryKey(RegistryKey parentKey, string subkeyName)
+        {
+            try
+            {
+                using (RegistryKey key = parentKey.OpenSubKeyWritable(
+                    subkeyName,
+                    RegistryRights.TakeOwnership | RegistryRights.ChangePermissions | RegistryRights.ReadPermissions))
+                {
+                    if (key == null) return;
+
+                    RegistrySecurity security = key.GetAccessControl();
+                    SecurityIdentifier currentUser = RetrieveCurrentUserIdentifier();
+                    RegistryAccessRule optimizerGrant = new RegistryAccessRule(
+                        currentUser,
+                        RegistryRights.FullControl,
+                        InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                        PropagationFlags.None,
+                        AccessControlType.Allow);
+                    security.RemoveAccessRuleSpecific(optimizerGrant);
+
+                    SecurityIdentifier trustedInstaller = (SecurityIdentifier)new NTAccount("NT SERVICE", "TrustedInstaller")
+                        .Translate(typeof(SecurityIdentifier));
+                    if (ActivityLogService.IsRecording)
+                        ActivityLogService.MarkNonRestorable("Registry security descriptor", key.Name,
+                            "The operation changes registry ownership and access rules. Security descriptors are not included in restoration snapshots.");
+                    security.SetOwner(trustedInstaller);
+                    key.SetAccessControl(security);
+                }
+            }
+            catch (Exception ex)
+            {
+                LogRegistryOperationFailure("Utilities.RestoreTrustedInstallerRegistryKey", subkeyName, ex);
+            }
+        }
+
+
+        /// <summary>
+        /// Opens an existing registry subkey with write access. Returns null when the key is
+        /// unavailable or access is denied; callers must always check the returned value.
+        /// </summary>
         public static RegistryKey OpenSubKeyWritable(this RegistryKey registryKey, string subkeyName, RegistryRights? rights = null)
         {
-            RegistryKey subKey;
-
-            if (rights == null)
-                subKey = registryKey.OpenSubKey(subkeyName, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryRights.FullControl);
-            else
-                subKey = registryKey.OpenSubKey(subkeyName, RegistryKeyPermissionCheck.ReadWriteSubTree, rights.Value);
-
-            if (subKey == null)
+            if (registryKey == null)
             {
-                Logger.LogError("Utilities.OpenSubKeyWritable", $"Subkey {subkeyName} not found.", "-");
+                LogRegistryOperationFailure("Utilities.OpenSubKeyWritable", "The parent registry key is null.", null);
+                return null;
             }
 
-            return subKey;
+            if (string.IsNullOrWhiteSpace(subkeyName))
+            {
+                LogRegistryOperationFailure("Utilities.OpenSubKeyWritable", "The registry subkey path is empty.", null);
+                return null;
+            }
+
+            try
+            {
+                // Ordinary writes need read/query and value-write rights, not FullControl.
+                RegistryRights requestedRights = rights ?? (RegistryRights.ReadKey | RegistryRights.SetValue);
+                RegistryKey subKey = registryKey.OpenSubKey(
+                    subkeyName,
+                    RegistryKeyPermissionCheck.ReadWriteSubTree,
+                    requestedRights);
+
+                if (subKey == null)
+                {
+                    LogRegistryOperationFailure(
+                        "Utilities.OpenSubKeyWritable",
+                        $"Registry subkey '{subkeyName}' does not exist or could not be opened.",
+                        null);
+                }
+
+                return subKey;
+            }
+            catch (Exception ex)
+            {
+                LogRegistryOperationFailure(
+                    "Utilities.OpenSubKeyWritable",
+                    $"Unable to open registry subkey '{subkeyName}' with rights '{rights?.ToString() ?? "ReadKey | SetValue"}'.",
+                    ex);
+                return null;
+            }
+        }
+
+        private static void LogRegistryOperationFailure(string operation, string details, Exception exception)
+        {
+            try
+            {
+                string message = details;
+                if (exception != null)
+                    message += Environment.NewLine + exception.GetType().FullName + ": " + exception.Message;
+
+                Logger.LogError(operation, message, exception?.StackTrace ?? "-");
+            }
+            catch
+            {
+                // Registry access failures must not become application failures because logging failed.
+            }
         }
 
         internal static SecurityIdentifier RetrieveCurrentUserIdentifier()
@@ -605,33 +867,59 @@ namespace Optimizer {
 
         internal static void GrantFullControlOnSubKey(this RegistryKey registryKey, string subkeyName)
         {
-            using (RegistryKey subKey = registryKey.OpenSubKeyWritable(subkeyName,
-                RegistryRights.TakeOwnership | RegistryRights.ChangePermissions
-            ))
+            try
             {
-                RegistrySecurity accessRules = subKey.GetAccessControl();
-                SecurityIdentifier currentUser = RetrieveCurrentUserIdentifier();
-                accessRules.SetOwner(currentUser);
-                accessRules.ResetAccessRule(
-                    new RegistryAccessRule(
+                using (RegistryKey subKey = registryKey.OpenSubKeyWritable(subkeyName,
+                    RegistryRights.TakeOwnership | RegistryRights.ChangePermissions | RegistryRights.ReadPermissions))
+                {
+                    if (subKey == null) return;
+
+                    RegistrySecurity accessRules = subKey.GetAccessControl();
+                    SecurityIdentifier currentUser = RetrieveCurrentUserIdentifier();
+                    accessRules.SetOwner(currentUser);
+                    RegistryAccessRule optimizerGrant = new RegistryAccessRule(
                         currentUser,
                         RegistryRights.FullControl,
                         InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
                         PropagationFlags.None,
-                        AccessControlType.Allow
-                    )
-                );
-                subKey.SetAccessControl(accessRules);
+                        AccessControlType.Allow);
+                    // Replace only our own grant; preserve any pre-existing explicit ACEs
+                    // assigned to the current user.
+                    accessRules.RemoveAccessRuleSpecific(optimizerGrant);
+                    accessRules.AddAccessRule(optimizerGrant);
+                    if (ActivityLogService.IsRecording)
+                        ActivityLogService.MarkNonRestorable("Registry security descriptor", subKey.Name,
+                            "The operation changes registry ownership and access rules. Security descriptors are not included in restoration snapshots.");
+                    subKey.SetAccessControl(accessRules);
+                }
+            }
+            catch (Exception ex)
+            {
+                LogRegistryOperationFailure("Utilities.GrantFullControlOnSubKey", subkeyName, ex);
             }
         }
 
         internal static void TakeOwnershipOnSubKey(this RegistryKey registryKey, string subkeyName)
         {
-            using (RegistryKey subKey = registryKey.OpenSubKeyWritable(subkeyName, RegistryRights.TakeOwnership))
+            try
             {
-                RegistrySecurity accessRules = subKey.GetAccessControl();
-                accessRules.SetOwner(RetrieveCurrentUserIdentifier());
-                subKey.SetAccessControl(accessRules);
+                using (RegistryKey subKey = registryKey.OpenSubKeyWritable(
+                    subkeyName,
+                    RegistryRights.TakeOwnership | RegistryRights.ReadPermissions))
+                {
+                    if (subKey == null) return;
+
+                    RegistrySecurity accessRules = subKey.GetAccessControl();
+                    accessRules.SetOwner(RetrieveCurrentUserIdentifier());
+                    if (ActivityLogService.IsRecording)
+                        ActivityLogService.MarkNonRestorable("Registry security descriptor", subKey.Name,
+                            "The operation changes registry ownership. Security descriptors are not included in restoration snapshots.");
+                    subKey.SetAccessControl(accessRules);
+                }
+            }
+            catch (Exception ex)
+            {
+                LogRegistryOperationFailure("Utilities.TakeOwnershipOnSubKey", subkeyName, ex);
             }
         }
 
@@ -690,7 +978,7 @@ namespace Optimizer {
         {
             try
             {
-                Registry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "verbosestatus", 1, RegistryValueKind.DWord);
+                ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "verbosestatus", 1, RegistryValueKind.DWord);
             }
             catch (Exception ex)
             {
@@ -708,8 +996,8 @@ namespace Optimizer {
         {
             try
             {
-                Registry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\ControlSet001\Control\Power\PowerSettings\54533251-82be-4824-96c1-47b60b740d00\0cc5b647-c1df-4637-891a-dec35c318583", "ValueMax", 0, RegistryValueKind.DWord);
-                Registry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\ControlSet001\Control\Power\PowerSettings\54533251-82be-4824-96c1-47b60b740d00\0cc5b647-c1df-4637-891a-dec35c318583", "ValueMin", 0, RegistryValueKind.DWord);
+                ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\ControlSet001\Control\Power\PowerSettings\54533251-82be-4824-96c1-47b60b740d00\0cc5b647-c1df-4637-891a-dec35c318583", "ValueMax", 0, RegistryValueKind.DWord);
+                ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\ControlSet001\Control\Power\PowerSettings\54533251-82be-4824-96c1-47b60b740d00\0cc5b647-c1df-4637-891a-dec35c318583", "ValueMin", 0, RegistryValueKind.DWord);
             }
             catch (Exception ex)
             {
@@ -717,13 +1005,176 @@ namespace Optimizer {
             }
         }
 
-        // value = RAM in GB * 1024 * 1024
+        internal const ulong DefaultSvcHostSplitThresholdInKb = 3670016UL;
+        const string SvcHostControlRegistryPath = @"SYSTEM\CurrentControlSet\Control";
+        const string SvcHostSplitThresholdValueName = "SvcHostSplitThresholdInKB";
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+        struct MemoryStatusEx
+        {
+            public uint Length;
+            public uint MemoryLoad;
+            public ulong TotalPhys;
+            public ulong AvailPhys;
+            public ulong TotalPageFile;
+            public ulong AvailPageFile;
+            public ulong TotalVirtual;
+            public ulong AvailVirtual;
+            public ulong AvailExtendedVirtual;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx buffer);
+
+        internal static bool TryGetSvcHostProcessSplittingState(out ulong totalPhysicalMemoryKb, out bool enabled, out string error)
+        {
+            totalPhysicalMemoryKb = 0;
+            enabled = false;
+            error = null;
+
+            try
+            {
+                totalPhysicalMemoryKb = GetTotalPhysicalMemoryKilobytes();
+
+                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(SvcHostControlRegistryPath, false))
+                {
+                    if (key == null)
+                    {
+                        throw new InvalidOperationException("The Windows service-host control registry key could not be opened.");
+                    }
+
+                    object rawValue = key.GetValue(SvcHostSplitThresholdValueName, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                    ulong thresholdKb = DefaultSvcHostSplitThresholdInKb;
+
+                    if (rawValue != null)
+                    {
+                        if (rawValue is int)
+                        {
+                            thresholdKb = unchecked((uint)(int)rawValue);
+                        }
+                        else if (rawValue is uint)
+                        {
+                            thresholdKb = (uint)rawValue;
+                        }
+                        else
+                        {
+                            throw new InvalidOperationException("The service-host split threshold is not a REG_DWORD value.");
+                        }
+                    }
+
+                    // Windows splits eligible services when physical RAM is greater than this threshold.
+                    enabled = totalPhysicalMemoryKb > thresholdKb;
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                Logger.LogError("Utilities.TryGetSvcHostProcessSplittingState", ex.Message, ex.StackTrace);
+                return false;
+            }
+        }
+
+        internal static bool TrySetSvcHostProcessSplitting(bool enabled, out ulong totalPhysicalMemoryKb, out string error)
+        {
+            totalPhysicalMemoryKb = 0;
+            error = null;
+
+            try
+            {
+                totalPhysicalMemoryKb = GetTotalPhysicalMemoryKilobytes();
+
+                uint thresholdKb;
+                if (enabled)
+                {
+                    if (totalPhysicalMemoryKb <= DefaultSvcHostSplitThresholdInKb)
+                    {
+                        throw new InvalidOperationException("Windows uses grouped service-host processes on systems with 3.5 GiB of RAM or less. This PC does not meet the standard split threshold.");
+                    }
+
+                    thresholdKb = (uint)DefaultSvcHostSplitThresholdInKb;
+                }
+                else
+                {
+                    // The threshold must be strictly greater than physical RAM to force grouping.
+                    if (totalPhysicalMemoryKb >= uint.MaxValue)
+                    {
+                        throw new InvalidOperationException("The detected physical memory exceeds the maximum threshold supported by this REG_DWORD setting.");
+                    }
+
+                    thresholdKb = (uint)(totalPhysicalMemoryKb + 1UL);
+                }
+
+                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(SvcHostControlRegistryPath, true))
+                {
+                    if (key == null)
+                    {
+                        throw new UnauthorizedAccessException("The Windows service-host control registry key could not be opened for writing. Run Optimizer as administrator.");
+                    }
+
+                    ActivityRegistry.SetValue(key, SvcHostSplitThresholdValueName, unchecked((int)thresholdKb), RegistryValueKind.DWord);
+                    key.Flush();
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                Logger.LogError("Utilities.TrySetSvcHostProcessSplitting", ex.Message, ex.StackTrace);
+                return false;
+            }
+        }
+
+        static ulong GetTotalPhysicalMemoryKilobytes()
+        {
+            MemoryStatusEx status = new MemoryStatusEx
+            {
+                Length = (uint)Marshal.SizeOf(typeof(MemoryStatusEx))
+            };
+
+            if (!GlobalMemoryStatusEx(ref status))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Windows could not detect the total physical memory.");
+            }
+
+            if (status.TotalPhys == 0)
+            {
+                throw new InvalidOperationException("Windows reported zero physical memory.");
+            }
+
+            ulong memoryKb = status.TotalPhys / 1024UL;
+            if (status.TotalPhys % 1024UL != 0)
+            {
+                memoryKb++;
+            }
+
+            return memoryKb;
+        }
+
+        // Legacy silent/profile entry point. The supplied capacity is expressed in GiB.
         internal static void DisableSvcHostProcessSplitting(int ramInGb)
         {
             try
             {
-                ramInGb = ramInGb * 1024 * 1024;
-                Registry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control", "SvcHostSplitThresholdInKB", ramInGb, RegistryValueKind.DWord);
+                if (ramInGb <= 0)
+                {
+                    throw new ArgumentOutOfRangeException("ramInGb", "RAM capacity must be greater than zero.");
+                }
+
+                ulong ramKb = (ulong)ramInGb * 1024UL * 1024UL;
+                if (ramKb >= uint.MaxValue)
+                {
+                    throw new InvalidOperationException("The supplied RAM capacity exceeds the maximum threshold supported by this REG_DWORD setting.");
+                }
+
+                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(SvcHostControlRegistryPath, true))
+                {
+                    if (key == null) throw new UnauthorizedAccessException("The service-host control registry key could not be opened for writing.");
+                    ActivityRegistry.SetValue(key, SvcHostSplitThresholdValueName, unchecked((int)(uint)(ramKb + 1UL)), RegistryValueKind.DWord);
+                    key.Flush();
+                }
             }
             catch (Exception ex)
             {
@@ -731,12 +1182,16 @@ namespace Optimizer {
             }
         }
 
-        // reset the value to default
+        // Restore the Windows client threshold: split eligible services when RAM exceeds 3.5 GiB.
         internal static void EnableSvcHostProcessSplitting()
         {
             try
             {
-                Registry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control", "SvcHostSplitThresholdInKB", 380000, RegistryValueKind.DWord);
+                ActivityRegistry.SetValue(
+                    @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control",
+                    SvcHostSplitThresholdValueName,
+                    (int)DefaultSvcHostSplitThresholdInKb,
+                    RegistryValueKind.DWord);
             }
             catch (Exception ex)
             {
@@ -753,9 +1208,8 @@ namespace Optimizer {
 
         internal static void EnableHPET()
         {
-            Utilities.RunCommand("bcdedit /set useplatformclock true");
-            Thread.Sleep(500);
-            Utilities.RunCommand("bcdedit /set disabledynamictick no");
+            Utilities.RunCommand("bcdedit /deletevalue useplatformclock");
+            Utilities.RunCommand("bcdedit /deletevalue disabledynamictick");
         }
 
         internal static void RegisterAutoStart()
@@ -764,7 +1218,7 @@ namespace Optimizer {
             {
                 using (RegistryKey k = Registry.CurrentUser.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", true))
                 {
-                    k.SetValue("Optimizer", Assembly.GetEntryAssembly().Location);
+                    ActivityRegistry.SetValue(k, "Optimizer", Assembly.GetEntryAssembly().Location);
                 }
             }
             catch (Exception ex)
@@ -779,7 +1233,7 @@ namespace Optimizer {
             {
                 using (RegistryKey k = Registry.CurrentUser.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", true))
                 {
-                    k.DeleteValue("Optimizer", false);
+                    ActivityRegistry.DeleteValue(k, "Optimizer", false);
                 }
             }
             catch (Exception ex)
@@ -816,11 +1270,11 @@ namespace Optimizer {
                         using (RegistryKey processKey = k.OpenSubKeyWritable(pName, RegistryRights.FullControl))
                         {
                             if (processKey == null) return;
-                            processKey.DeleteValue("Debugger", false);
+                            ActivityRegistry.DeleteValue(processKey, "Debugger", false);
                             removeKey = processKey.ValueCount == 0 && processKey.SubKeyCount == 0;
                         }
 
-                        if (removeKey) k.DeleteSubKey(pName, false);
+                        if (removeKey) ActivityRegistry.DeleteSubKey(k, pName, false);
                     }
                 }
             }
@@ -844,14 +1298,14 @@ namespace Optimizer {
                     {
                         if (k == null) return;
 
-                        k.CreateSubKey(pName);
+                        ActivityRegistry.CreateSubKey(k, pName);
                         k.GrantFullControlOnSubKey(pName);
 
                         using (RegistryKey f = k.OpenSubKeyWritable(pName, RegistryRights.FullControl))
                         {
                             if (f == null) return;
 
-                            f.SetValue("Debugger", @"%windir%\System32\taskkill.exe");
+                            ActivityRegistry.SetValue(f, "Debugger", @"%windir%\System32\taskkill.exe");
                         }
                     }
                 }
@@ -924,6 +1378,10 @@ namespace Optimizer {
             silentConfig.Tweaks.ExcludeDrivers = OptionsHelper.CurrentOptions.ExcludeDrivers ? true : (bool?)null;
             silentConfig.Tweaks.DisableTelemetryServices = OptionsHelper.CurrentOptions.DisableTelemetryServices ? true : (bool?)null;
             silentConfig.Tweaks.DisablePrivacyOptions = OptionsHelper.CurrentOptions.DisablePrivacyOptions ? true : (bool?)null;
+            silentConfig.Tweaks.DisableBiometrics = OptionsHelper.CurrentOptions.DisableBiometrics ? true : (bool?)null;
+            silentConfig.Tweaks.DisableLocationServices = OptionsHelper.CurrentOptions.DisableLocationServices
+                ? true
+                : OptionsHelper.CurrentOptions.DisablePrivacyOptions ? (bool?)false : null;
             silentConfig.Tweaks.DisableCortana = OptionsHelper.CurrentOptions.DisableCortana ? true : (bool?)null;
             silentConfig.Tweaks.DisableSensorServices = OptionsHelper.CurrentOptions.DisableSensorServices ? true : (bool?)null;
             silentConfig.Tweaks.DisableWindowsInk = OptionsHelper.CurrentOptions.DisableWindowsInk ? true : (bool?)null;
@@ -935,12 +1393,15 @@ namespace Optimizer {
             silentConfig.Tweaks.EnableLongPaths = OptionsHelper.CurrentOptions.EnableLongPaths ? true : (bool?)null;
             silentConfig.Tweaks.RemoveCastToDevice = OptionsHelper.CurrentOptions.RemoveCastToDevice ? true : (bool?)null;
             silentConfig.Tweaks.EnableGamingMode = OptionsHelper.CurrentOptions.EnableGamingMode ? true : (bool?)null;
+            silentConfig.Tweaks.EnableHAGS = OptionsHelper.CurrentOptions.EnableHAGS ? true : (bool?)null;
+            silentConfig.Tweaks.ReverseMouseWheel = OptionsHelper.CurrentOptions.ReverseMouseWheel ? true : (bool?)null;
             silentConfig.Tweaks.DisableTPMCheck = OptionsHelper.CurrentOptions.DisableTPMCheck ? true : (bool?)null;
             silentConfig.Tweaks.DisableVirtualizationBasedTechnology = OptionsHelper.CurrentOptions.DisableVBS ? true : (bool?)null;
             silentConfig.Tweaks.DisableEdgeDiscoverBar = OptionsHelper.CurrentOptions.DisableEdgeDiscoverBar ? true : (bool?)null;
             silentConfig.Tweaks.DisableEdgeTelemetry = OptionsHelper.CurrentOptions.DisableEdgeTelemetry ? true : (bool?)null;
             silentConfig.Tweaks.RestoreClassicPhotoViewer = OptionsHelper.CurrentOptions.RestoreClassicPhotoViewer ? true : (bool?)null;
-            silentConfig.Tweaks.DisableNewsInterests = OptionsHelper.CurrentOptions.DisableNewsInterests ? true : (bool?)null;
+            silentConfig.Tweaks.DisableNewsInterests = CurrentWindowsVersion == WindowsVersion.Windows10 &&
+                OptionsHelper.CurrentOptions.DisableNewsInterests ? true : (bool?)null;
             silentConfig.Tweaks.HideTaskbarSearch = OptionsHelper.CurrentOptions.HideTaskbarSearch ? true : (bool?)null;
             silentConfig.Tweaks.HideTaskbarWeather = OptionsHelper.CurrentOptions.HideTaskbarWeather ? true : (bool?)null;
             silentConfig.Tweaks.DisableModernStandby = OptionsHelper.CurrentOptions.DisableModernStandby ? true : (bool?)null;
@@ -950,7 +1411,6 @@ namespace Optimizer {
             silentConfig.Tweaks.DisableStickers = OptionsHelper.CurrentOptions.DisableStickers ? true : (bool?)null;
             silentConfig.Tweaks.CompactMode = OptionsHelper.CurrentOptions.CompactMode ? true : (bool?)null;
             silentConfig.Tweaks.DisableSnapAssist = OptionsHelper.CurrentOptions.DisableSnapAssist ? true : (bool?)null;
-            silentConfig.Tweaks.DisableWidgets = OptionsHelper.CurrentOptions.DisableWidgets ? true : (bool?)null;
             silentConfig.Tweaks.DisableChat = OptionsHelper.CurrentOptions.DisableChat ? true : (bool?)null;
             silentConfig.Tweaks.ClassicMenu = OptionsHelper.CurrentOptions.ClassicMenu ? true : (bool?)null;
             silentConfig.Tweaks.DisableCoPilotAI = OptionsHelper.CurrentOptions.DisableCoPilotAI ? true : (bool?)null;

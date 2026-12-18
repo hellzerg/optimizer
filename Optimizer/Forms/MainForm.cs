@@ -31,6 +31,7 @@ namespace Optimizer {
         int _availableFontsLoad;
 
         bool _trayMenu = false;
+        bool _revertingRegistryToggle;
 
         List<PingReply> _pingResults;
         string _shodanIP = string.Empty;
@@ -47,8 +48,21 @@ namespace Optimizer {
         DesktopTypePosition _desktopItemPosition = DesktopTypePosition.Top;
 
         public List<AppInfo> AppsFromFeed = new List<AppInfo>();
+        static readonly AppInfo[] SupplementalApps =
+        {
+            new AppInfo
+            {
+                Title = "Klakk",
+                Link64 = "https://downloads.tryklakk.com/Klakk-1.4.4-Windows-Setup.exe",
+                Tag = "cKlakk",
+                Image = "https://tryklakk.com/assets/images/windows/klakk-icon-32.png",
+                Group = "GraphicsSound"
+            }
+        };
+
         readonly string _feedLink = "https://raw.githubusercontent.com/hellzerg/optimizer/master/feed.json";
         readonly string _feedImages = "https://raw.githubusercontent.com/hellzerg/optimizer/master/images/feed.zip";
+        Dictionary<string, byte[]> _feedExternalImages = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
 
         readonly string _licenseLink = "https://www.gnu.org/licenses/gpl-3.0.en.html";
         readonly string _discordLink = "https://discord.gg/RmHYWMxWfJ";
@@ -97,6 +111,7 @@ namespace Optimizer {
         bool _cleanSelectAll = true;
 
         UpdateForm _updateForm;
+        bool _checkingForUpdate;
         ToolTip _updateToolTip;
 
         bool _disableIndicium;
@@ -324,62 +339,70 @@ namespace Optimizer {
             }
         }
 
-        private void CheckForUpdate(bool silentCheck = false)
+        private async void CheckForUpdate(bool silentCheck = false)
         {
-            string latestVersion;
+            if (_checkingForUpdate) return;
+
+            _checkingForUpdate = true;
             try
             {
-                using (WebClient client = new UpdateWebClient { Encoding = Encoding.UTF8 })
+                string latestVersion;
+                try
                 {
-                    latestVersion = client.DownloadString(_latestVersionLink).Trim();
+                    using (WebClient client = new UpdateWebClient { Encoding = Encoding.UTF8 })
+                    {
+                        latestVersion = (await client.DownloadStringTaskAsync(_latestVersionLink)).Trim();
+                    }
                 }
-            }
-            catch (WebException ex)
-            {
-                string message = GetWebExceptionMessage("Could not check for updates", ex, _latestVersionLink);
-                Logger.LogError("MainForm.CheckForUpdate", message, ex.StackTrace);
-                if (!silentCheck)
+                catch (WebException ex)
                 {
-                    FluentMessageBox.Show(message, "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    string message = GetWebExceptionMessage("Could not check for updates", ex, _latestVersionLink);
+                    Logger.LogError("MainForm.CheckForUpdate", message, ex.StackTrace);
+                    if (!silentCheck && !IsDisposed && !Disposing)
+                    {
+                        FluentMessageBox.Show(message, "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                    return;
                 }
-                return;
-            }
-            catch (Exception ex)
-            {
-                Logger.LogError("MainForm.CheckForUpdate", ex.Message, ex.StackTrace);
-                if (!silentCheck)
+                catch (Exception ex)
                 {
-                    FluentMessageBox.Show(ex.Message, "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
-                return;
-            }
-
-            if (string.IsNullOrWhiteSpace(latestVersion)) return;
-
-            Version latestVersionValue;
-            if (!TryParseReleaseVersion(latestVersion, out latestVersionValue))
-            {
-                const string message = "The update service returned an invalid version number.";
-                Logger.LogError("MainForm.CheckForUpdate", message + " Value: " + latestVersion, string.Empty);
-                if (!silentCheck)
-                {
-                    FluentMessageBox.Show(message, "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
-                return;
-            }
-
-            int versionComparison = latestVersionValue.CompareTo(GetCurrentReleaseVersion());
-            if (versionComparison > 0)
-            {
-                if (silentCheck)
-                {
-                    SetUpdateAvailableIndicatorVisible(true);
+                    Logger.LogError("MainForm.CheckForUpdate", ex.Message, ex.StackTrace);
+                    if (!silentCheck && !IsDisposed && !Disposing)
+                    {
+                        FluentMessageBox.Show(ex.Message, "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
                     return;
                 }
 
-                _updateForm = new UpdateForm(_newVersionMessage, true, ParseChangelog(), latestVersion);
-                if (_updateForm.ShowDialog() == DialogResult.Yes)
+                if (IsDisposed || Disposing || string.IsNullOrWhiteSpace(latestVersion)) return;
+
+                Version latestVersionValue;
+                if (!TryParseReleaseVersion(latestVersion, out latestVersionValue))
                 {
+                    const string message = "The update service returned an invalid version number.";
+                    Logger.LogError("MainForm.CheckForUpdate", message + " Value: " + latestVersion, string.Empty);
+                    if (!silentCheck)
+                    {
+                        FluentMessageBox.Show(message, "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                    return;
+                }
+
+                int versionComparison = latestVersionValue.CompareTo(GetCurrentReleaseVersion());
+                if (versionComparison > 0)
+                {
+                    if (silentCheck)
+                    {
+                        SetUpdateAvailableIndicatorVisible(true);
+                        return;
+                    }
+
+                    string changelog = await ParseChangelogAsync();
+                    if (IsDisposed || Disposing) return;
+
+                    _updateForm = new UpdateForm(_newVersionMessage, true, changelog, latestVersion);
+                    if (_updateForm.ShowDialog() != DialogResult.Yes) return;
+
                     string tempFile = null;
                     try
                     {
@@ -397,7 +420,12 @@ namespace Optimizer {
 
                         // Download before moving the running executable. Prefer the stable name,
                         // and only use the legacy versioned name when the preferred asset is 404.
-                        DownloadUpdateExecutable(latestVersion, tempFile);
+                        await Task.Run(() => DownloadUpdateExecutable(latestVersion, tempFile));
+                        if (IsDisposed || Disposing)
+                        {
+                            TryDeleteFile(tempFile);
+                            return;
+                        }
 
                         bool originalMoved = false;
                         try
@@ -447,25 +475,26 @@ namespace Optimizer {
                             : GetWebExceptionMessage("Could not download the update", webException,
                                 webException.Data["RequestUrl"] as string);
                         Logger.LogError("MainForm.CheckForUpdate", ex.ToString() + Environment.NewLine + message, string.Empty);
-                        FluentMessageBox.Show(message);
+                        if (!IsDisposed && !Disposing) FluentMessageBox.Show(message);
                     }
                 }
-            }
-            else if (versionComparison == 0)
-            {
-                if (!silentCheck)
+                else if (versionComparison == 0)
                 {
-                    _updateForm = new UpdateForm(_noNewVersionMessage, false, string.Empty, latestVersion);
-                    _updateForm.ShowDialog();
+                    if (!silentCheck)
+                    {
+                        _updateForm = new UpdateForm(_noNewVersionMessage, false, string.Empty, latestVersion);
+                        _updateForm.ShowDialog();
+                    }
                 }
-            }
-            else
-            {
-                if (!silentCheck)
+                else if (!silentCheck)
                 {
                     _updateForm = new UpdateForm(_betaVersionMessage, false, string.Empty, latestVersion);
                     _updateForm.ShowDialog();
                 }
+            }
+            finally
+            {
+                _checkingForUpdate = false;
             }
         }
 
@@ -489,6 +518,8 @@ namespace Optimizer {
             driversSw.ToggleClicked += new EventHandler(toggleSwitch30_Click);
             sensorSw.ToggleClicked += new EventHandler(toggleSwitch20_Click);
             privacySw.ToggleClicked += new EventHandler(toggleSwitch21_Click);
+            biometricsSw.ToggleClicked += new EventHandler(BiometricsSw_ToggleClicked);
+            locationServicesSw.ToggleClicked += new EventHandler(LocationServicesSw_ToggleClicked);
             telemetryServicesSw.ToggleClicked += new EventHandler(toggleSwitch23_Click);
             autoUpdatesSw.ToggleClicked += new EventHandler(toggleSwitch24_Click);
             peopleSw.ToggleClicked += new EventHandler(toggleSwitch25_Click);
@@ -513,7 +544,6 @@ namespace Optimizer {
             castSw.ToggleClicked += new EventHandler(ToggleSwitch40_Click);
             leftTaskbarSw.ToggleClicked += new EventHandler(LeftTaskbarSw_Click);
             snapAssistSw.ToggleClicked += new EventHandler(SnapAssistSw_Click);
-            widgetsSw.ToggleClicked += new EventHandler(WidgetsSw_Click);
             chatSw.ToggleClicked += new EventHandler(chatSw_Click);
             stickersSw.ToggleClicked += new EventHandler(StickersSw_ToggleClicked);
             classicContextSw.ToggleClicked += new EventHandler(ClassicContextSw_Click);
@@ -521,6 +551,8 @@ namespace Optimizer {
             chromeTelemetrySw.ToggleClicked += new EventHandler(ChromeTelemetrySw_ToggleClicked);
             vsSw.ToggleClicked += new EventHandler(VsSw_ToggleClicked);
             gameModeSw.ToggleClicked += new EventHandler(GameModeSw_ToggleClicked);
+            hagsSw.ToggleClicked += new EventHandler(HagsSw_ToggleClicked);
+            mouseWheelSw.ToggleClicked += new EventHandler(MouseWheelSw_ToggleClicked);
             compactModeSw.ToggleClicked += CompactModeSw_ToggleClicked;
             tpmSw.ToggleClicked += TpmSw_ToggleClicked;
             hibernateSw.ToggleClicked += HibernateSw_ToggleClicked;
@@ -548,6 +580,43 @@ namespace Optimizer {
             DSB.ToggleClicked += DSB_ToggleClicked;
             AddCMDB.ToggleClicked += AddCMDB_ToggleClicked;
             AddOwnerB.ToggleClicked += AddOwnerB_ToggleClicked;
+        }
+
+        private bool TryApplyRegistryToggle(ToggleCard toggle, Func<bool> apply, string operation)
+        {
+            bool requestedState = toggle.ToggleChecked;
+
+            try
+            {
+                if (apply())
+                {
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(operation, ex.Message, ex.StackTrace);
+            }
+
+            // ToggleCard changes its state before raising ToggleClicked. Roll it back when
+            // the registry operation is denied or otherwise fails, and do not persist it.
+            // Setting Checked raises CheckedChanged, so suppress the resulting re-entrant handler.
+            _revertingRegistryToggle = true;
+            try
+            {
+                toggle.ToggleChecked = !requestedState;
+            }
+            finally
+            {
+                _revertingRegistryToggle = false;
+            }
+
+            FluentMessageBox.Show(
+                OptionsHelper.TranslationList["registryWriteFailed"].ToString(),
+                "Optimizer",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+            return false;
         }
 
         private void RegBackupSw_ToggleClicked(object sender, EventArgs e)
@@ -578,15 +647,21 @@ namespace Optimizer {
 
         private void NewsInterestsSw_ToggleClicked(object sender, EventArgs e)
         {
-            if (newsInterestsSw.ToggleChecked)
+            if (_revertingRegistryToggle)
             {
-                OptimizeHelper.DisableNewsInterests();
+                return;
             }
-            else
+
+            bool enabled = newsInterestsSw.ToggleChecked;
+            if (!TryApplyRegistryToggle(
+                newsInterestsSw,
+                () => enabled ? OptimizeHelper.DisableNewsInterests() : OptimizeHelper.EnableNewsInterests(),
+                "MainForm.NewsInterestsSw_ToggleClicked"))
             {
-                OptimizeHelper.EnableNewsInterests();
+                return;
             }
-            OptionsHelper.CurrentOptions.DisableNewsInterests = newsInterestsSw.ToggleChecked;
+
+            OptionsHelper.CurrentOptions.DisableNewsInterests = enabled;
         }
 
         private void ModernStandbySw_ToggleClicked(object sender, EventArgs e)
@@ -617,15 +692,21 @@ namespace Optimizer {
 
         private void HideWeatherSw_ToggleClicked(object sender, EventArgs e)
         {
-            if (hideWeatherSw.ToggleChecked)
+            if (_revertingRegistryToggle)
             {
-                OptimizeHelper.HideTaskbarWeather();
+                return;
             }
-            else
+
+            bool enabled = hideWeatherSw.ToggleChecked;
+            if (!TryApplyRegistryToggle(
+                hideWeatherSw,
+                () => enabled ? OptimizeHelper.HideTaskbarWeather() : OptimizeHelper.ShowTaskbarWeather(),
+                "MainForm.HideWeatherSw_ToggleClicked"))
             {
-                OptimizeHelper.ShowTaskbarWeather();
+                return;
             }
-            OptionsHelper.CurrentOptions.HideTaskbarWeather = hideWeatherSw.ToggleChecked;
+
+            OptionsHelper.CurrentOptions.HideTaskbarWeather = enabled;
         }
 
         private void AllTrayIconsSw_ToggleClicked(object sender, EventArgs e)
@@ -789,28 +870,46 @@ namespace Optimizer {
 
         private void Smb2Sw_ToggleClicked(object sender, EventArgs e)
         {
-            if (smb2Sw.ToggleChecked)
+            if (!TryApplyRegistryToggle(
+                smb2Sw,
+                () =>
+                {
+                    if (smb2Sw.ToggleChecked)
+                    {
+                        OptimizeHelper.DisableSMB("2");
+                        return true;
+                    }
+
+                    return OptimizeHelper.ResetSMB("2");
+                },
+                "MainForm.Smb2Sw_ToggleClicked"))
             {
-                OptimizeHelper.DisableSMB("2");
+                return;
             }
-            else
-            {
-                OptimizeHelper.EnableSMB("2");
-            }
+
             OptionsHelper.CurrentOptions.DisableSMB2 = smb2Sw.ToggleChecked;
             ShowRestartNeeded();
         }
 
         private void Smb1Sw_ToggleClicked(object sender, EventArgs e)
         {
-            if (smb1Sw.ToggleChecked)
+            if (!TryApplyRegistryToggle(
+                smb1Sw,
+                () =>
+                {
+                    if (smb1Sw.ToggleChecked)
+                    {
+                        OptimizeHelper.DisableSMB("1");
+                        return true;
+                    }
+
+                    return OptimizeHelper.ResetSMB("1");
+                },
+                "MainForm.Smb1Sw_ToggleClicked"))
             {
-                OptimizeHelper.DisableSMB("1");
+                return;
             }
-            else
-            {
-                OptimizeHelper.EnableSMB("1");
-            }
+
             OptionsHelper.CurrentOptions.DisableSMB1 = smb1Sw.ToggleChecked;
             ShowRestartNeeded();
         }
@@ -880,6 +979,37 @@ namespace Optimizer {
                 OptimizeHelper.DisableGamingMode();
             }
             OptionsHelper.CurrentOptions.EnableGamingMode = gameModeSw.ToggleChecked;
+        }
+
+        private void HagsSw_ToggleClicked(object sender, EventArgs e)
+        {
+            if (hagsSw.ToggleChecked)
+            {
+                OptimizeHelper.EnableHAGS();
+            }
+            else
+            {
+                OptimizeHelper.DisableHAGS();
+            }
+            OptionsHelper.CurrentOptions.EnableHAGS = hagsSw.ToggleChecked;
+            ShowRestartNeeded();
+        }
+
+        private void MouseWheelSw_ToggleClicked(object sender, EventArgs e)
+        {
+            bool reverse = mouseWheelSw.ToggleChecked;
+            if (!OptimizeHelper.SetMouseWheelDirection(reverse))
+            {
+                mouseWheelSw.ToggleChecked = !reverse;
+                FluentMessageBox.Show(
+                    OptionsHelper.TranslationList["mouseWheelApplyFailed"].ToString(),
+                    "Optimizer",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
+            OptionsHelper.CurrentOptions.ReverseMouseWheel = reverse;
             ShowRestartNeeded();
         }
 
@@ -949,19 +1079,6 @@ namespace Optimizer {
             OptionsHelper.CurrentOptions.DisableChat = chatSw.ToggleChecked;
         }
 
-        private void WidgetsSw_Click(object sender, EventArgs e)
-        {
-            if (widgetsSw.ToggleChecked)
-            {
-                OptimizeHelper.DisableWidgets();
-            }
-            else
-            {
-                OptimizeHelper.EnableWidgets();
-            }
-            OptionsHelper.CurrentOptions.DisableWidgets = widgetsSw.ToggleChecked;
-        }
-
         private void SnapAssistSw_Click(object sender, EventArgs e)
         {
             if (snapAssistSw.ToggleChecked)
@@ -993,53 +1110,58 @@ namespace Optimizer {
         {
             try
             {
-                performanceSw.Label.Tag = OptionsHelper.TranslationList["performanceTip"].ToString();
-                noMenuDelaySw.Label.Tag = OptionsHelper.TranslationList["noMenuDelaySw"].ToString();
-                allTrayIconsSw.Label.Tag = OptionsHelper.TranslationList["allTrayIconsSw"].ToString();
-                networkSw.Label.Tag = OptionsHelper.TranslationList["networkTip"].ToString();
-                smartScreenSw.Label.Tag = OptionsHelper.TranslationList["smartScreenTip"].ToString();
-                systemRestoreSw.Label.Tag = OptionsHelper.TranslationList["systemRestoreTip"].ToString();
-                reportingSw.Label.Tag = OptionsHelper.TranslationList["reportingTip"].ToString();
-                telemetryTasksSw.Label.Tag = OptionsHelper.TranslationList["telemetryTasksTip"].ToString();
-                defenderTelemetrySw.Label.Tag = OptionsHelper.TranslationList["defenderTelemetryTip"].ToString();
-                officeTelemetrySw.Label.Tag = OptionsHelper.TranslationList["officeTelemetryTip"].ToString();
-                printSw.Label.Tag = OptionsHelper.TranslationList["printTip"].ToString();
-                faxSw.Label.Tag = OptionsHelper.TranslationList["faxTip"].ToString();
-                mediaSharingSw.Label.Tag = OptionsHelper.TranslationList["mediaSharingTip"].ToString();
-                stickySw.Label.Tag = OptionsHelper.TranslationList["stickyTip"].ToString();
-                homegroupSw.Label.Tag = OptionsHelper.TranslationList["homegroupTip"].ToString();
-                superfetchSw.Label.Tag = OptionsHelper.TranslationList["superfetchTip"].ToString();
-                compatSw.Label.Tag = OptionsHelper.TranslationList["compatTip"].ToString();
-                disableOneDriveSw.Label.Tag = OptionsHelper.TranslationList["disableOneDriveTip"].ToString();
-                oldMixerSw.Label.Tag = OptionsHelper.TranslationList["oldMixerTip"].ToString();
-                oldExplorerSw.Label.Tag = OptionsHelper.TranslationList["oldExplorerTip"].ToString();
-                adsSw.Label.Tag = OptionsHelper.TranslationList["adsTip"].ToString();
-                uODSw.Label.Tag = OptionsHelper.TranslationList["uODTip"].ToString();
-                peopleSw.Label.Tag = OptionsHelper.TranslationList["peopleTip"].ToString();
-                longPathsSw.Label.Tag = OptionsHelper.TranslationList["longPathsTip"].ToString();
-                inkSw.Label.Tag = OptionsHelper.TranslationList["inkTip"].ToString();
-                spellSw.Label.Tag = OptionsHelper.TranslationList["spellTip"].ToString();
-                xboxSw.Label.Tag = OptionsHelper.TranslationList["xboxTip"].ToString();
-                autoUpdatesSw.Label.Tag = OptionsHelper.TranslationList["autoUpdatesTip"].ToString();
-                driversSw.Label.Tag = OptionsHelper.TranslationList["driversTip"].ToString();
-                telemetryServicesSw.Label.Tag = OptionsHelper.TranslationList["telemetryServicesTip"].ToString();
-                privacySw.Label.Tag = OptionsHelper.TranslationList["privacyTip"].ToString();
-                ccSw.Label.Tag = OptionsHelper.TranslationList["ccTip"].ToString();
-                cortanaSw.Label.Tag = OptionsHelper.TranslationList["cortanaTip"].ToString();
-                edgeAiSw.Label.Tag = OptionsHelper.TranslationList["edgeAiTip"].ToString();
-                edgeTelemetrySw.Label.Tag = OptionsHelper.TranslationList["edgeTelemetryTip"].ToString();
-                sensorSw.Label.Tag = OptionsHelper.TranslationList["sensorTip"].ToString();
-                castSw.Label.Tag = OptionsHelper.TranslationList["castTip"].ToString();
-                gameBarSw.Label.Tag = OptionsHelper.TranslationList["gameBarTip"].ToString();
-                insiderSw.Label.Tag = OptionsHelper.TranslationList["insiderTip"].ToString();
-                storeUpdatesSw.Label.Tag = OptionsHelper.TranslationList["storeUpdatesTip"].ToString();
-                tpmSw.Label.Tag = OptionsHelper.TranslationList["tpmTip"].ToString();
-                leftTaskbarSw.Label.Tag = OptionsHelper.TranslationList["leftTaskbarTip"].ToString();
-                snapAssistSw.Label.Tag = OptionsHelper.TranslationList["snapAssistTip"].ToString();
-                widgetsSw.Label.Tag = OptionsHelper.TranslationList["widgetsTip"].ToString();
-                chatSw.Label.Tag = OptionsHelper.TranslationList["chatTip"].ToString();
-                stickersSw.Label.Tag = OptionsHelper.TranslationList["stickersTip"].ToString();
-                classicContextSw.Label.Tag = OptionsHelper.TranslationList["classicContextTip"].ToString();
+                performanceSw.Description = OptionsHelper.TranslationList["performanceTip"].ToString();
+                noMenuDelaySw.Description = OptionsHelper.TranslationList["noMenuDelaySw"].ToString();
+                allTrayIconsSw.Description = OptionsHelper.TranslationList["allTrayIconsSw"].ToString();
+                networkSw.Description = OptionsHelper.TranslationList["networkTip"].ToString();
+                smartScreenSw.Description = OptionsHelper.TranslationList["smartScreenTip"].ToString();
+                systemRestoreSw.Description = OptionsHelper.TranslationList["systemRestoreTip"].ToString();
+                reportingSw.Description = OptionsHelper.TranslationList["reportingTip"].ToString();
+                telemetryTasksSw.Description = OptionsHelper.TranslationList["telemetryTasksTip"].ToString();
+                defenderTelemetrySw.Description = OptionsHelper.TranslationList["defenderTelemetryTip"].ToString();
+                officeTelemetrySw.Description = OptionsHelper.TranslationList["officeTelemetryTip"].ToString();
+                printSw.Description = OptionsHelper.TranslationList["printTip"].ToString();
+                faxSw.Description = OptionsHelper.TranslationList["faxTip"].ToString();
+                mediaSharingSw.Description = OptionsHelper.TranslationList["mediaSharingTip"].ToString();
+                stickySw.Description = OptionsHelper.TranslationList["stickyTip"].ToString();
+                homegroupSw.Description = OptionsHelper.TranslationList["homegroupTip"].ToString();
+                superfetchSw.Description = OptionsHelper.TranslationList["superfetchTip"].ToString();
+                compatSw.Description = OptionsHelper.TranslationList["compatTip"].ToString();
+                disableOneDriveSw.Description = OptionsHelper.TranslationList["disableOneDriveTip"].ToString();
+                oldMixerSw.Description = OptionsHelper.TranslationList["oldMixerTip"].ToString();
+                oldExplorerSw.Description = OptionsHelper.TranslationList["oldExplorerTip"].ToString();
+                adsSw.Description = OptionsHelper.TranslationList["adsTip"].ToString();
+                uODSw.Description = OptionsHelper.TranslationList["uODTip"].ToString();
+                peopleSw.Description = OptionsHelper.TranslationList["peopleTip"].ToString();
+                longPathsSw.Description = OptionsHelper.TranslationList["longPathsTip"].ToString();
+                inkSw.Description = OptionsHelper.TranslationList["inkTip"].ToString();
+                spellSw.Description = OptionsHelper.TranslationList["spellTip"].ToString();
+                xboxSw.Description = OptionsHelper.TranslationList["xboxTip"].ToString();
+                autoUpdatesSw.Description = OptionsHelper.TranslationList["autoUpdatesTip"].ToString();
+                driversSw.Description = OptionsHelper.TranslationList["driversTip"].ToString();
+                telemetryServicesSw.Description = OptionsHelper.TranslationList["telemetryServicesTip"].ToString();
+                privacySw.Description = OptionsHelper.TranslationList["privacyTip"].ToString();
+                biometricsSw.Description = OptionsHelper.TranslationList["biometricsTip"].ToString();
+                locationServicesSw.LabelText = OptionsHelper.TranslationList["disableLocationServices"].ToString();
+                locationServicesSw.AccessibleName = locationServicesSw.LabelText;
+                locationServicesSw.Description = OptionsHelper.TranslationList["disableLocationServicesTip"].ToString();
+                ccSw.Description = OptionsHelper.TranslationList["ccTip"].ToString();
+                cortanaSw.Description = OptionsHelper.TranslationList["cortanaTip"].ToString();
+                edgeAiSw.LabelText = OptionsHelper.TranslationList["edgeAiSw"].ToString();
+                edgeAiSw.AccessibleName = edgeAiSw.LabelText;
+                edgeAiSw.Description = OptionsHelper.TranslationList["edgeAiTip"].ToString();
+                edgeTelemetrySw.Description = OptionsHelper.TranslationList["edgeTelemetryTip"].ToString();
+                sensorSw.Description = OptionsHelper.TranslationList["sensorTip"].ToString();
+                castSw.Description = OptionsHelper.TranslationList["castTip"].ToString();
+                gameBarSw.Description = OptionsHelper.TranslationList["gameBarTip"].ToString();
+                insiderSw.Description = OptionsHelper.TranslationList["insiderTip"].ToString();
+                storeUpdatesSw.Description = OptionsHelper.TranslationList["storeUpdatesTip"].ToString();
+                tpmSw.Description = OptionsHelper.TranslationList["tpmTip"].ToString();
+                leftTaskbarSw.Description = OptionsHelper.TranslationList["leftTaskbarTip"].ToString();
+                snapAssistSw.Description = OptionsHelper.TranslationList["snapAssistTip"].ToString();
+                chatSw.Description = OptionsHelper.TranslationList["chatTip"].ToString();
+                stickersSw.Description = OptionsHelper.TranslationList["stickersTip"].ToString();
+                classicContextSw.Description = OptionsHelper.TranslationList["classicContextTip"].ToString();
                 string updateAvailableText = OptionsHelper.TranslationList["linkUpdate"].ToString();
                 lblUpdateAvailable.Text = updateAvailableText;
                 lblUpdateAvailable.LinkArea = new LinkArea(0, updateAvailableText.Length);
@@ -1052,31 +1174,36 @@ namespace Optimizer {
                 _updateToolTip.SetToolTip(picUpdate, updateAvailableText + "!");
                 picLab.Tag = OptionsHelper.TranslationList["lblLab"].ToString();
                 picRestartNeeded.Tag = OptionsHelper.TranslationList["restartAndApply"].ToString();
-                ffTelemetrySw.Label.Tag = OptionsHelper.TranslationList["ffTelemetryTip"].ToString();
-                vsSw.Label.Tag = OptionsHelper.TranslationList["vsTip"].ToString();
-                chromeTelemetrySw.Label.Tag = OptionsHelper.TranslationList["chromeTelemetryTip"].ToString();
-                gameModeSw.Label.Tag = OptionsHelper.TranslationList["gameModeTip"].ToString();
-                compactModeSw.Label.Tag = OptionsHelper.TranslationList["compactModeTip"].ToString();
-                hibernateSw.Label.Tag = OptionsHelper.TranslationList["hibernateTip"].ToString();
-                winSearchSw.Label.Tag = OptionsHelper.TranslationList["winSearchTip"].ToString();
-                smb1Sw.Label.Tag = OptionsHelper.TranslationList["smbTip"].ToString().Replace("{v}", "v1");
-                smb2Sw.Label.Tag =
+                ffTelemetrySw.Description = OptionsHelper.TranslationList["ffTelemetryTip"].ToString();
+                vsSw.Description = OptionsHelper.TranslationList["vsTip"].ToString();
+                chromeTelemetrySw.Description = OptionsHelper.TranslationList["chromeTelemetryTip"].ToString();
+                gameModeSw.Description = OptionsHelper.TranslationList["gameModeTip"].ToString();
+                hagsSw.Description = OptionsHelper.TranslationList["hagsTip"].ToString();
+                mouseWheelSw.Description = OptionsHelper.TranslationList["mouseWheelTip"].ToString();
+                mouseWheelSw.AccessibleName = OptionsHelper.TranslationList["mouseWheelSw"].ToString();
+                compactModeSw.Description = OptionsHelper.TranslationList["compactModeTip"].ToString();
+                hibernateSw.Description = OptionsHelper.TranslationList["hibernateTip"].ToString();
+                winSearchSw.Description = OptionsHelper.TranslationList["winSearchTip"].ToString();
+                smb1Sw.Description = OptionsHelper.TranslationList["smbTip"].ToString().Replace("{v}", "v1");
+                smb2Sw.Description =
                     OptionsHelper.TranslationList["smbTip"].ToString().Replace("{v}", "v2") +
                     Environment.NewLine + Environment.NewLine +
                     OptionsHelper.TranslationList["smb2Warning"].ToString();
-                ntfsStampSw.Label.Tag = OptionsHelper.TranslationList["ntfsStampTip"].ToString();
-                nvidiaTelemetrySw.Label.Tag = OptionsHelper.TranslationList["nvidiaTelemetrySw"].ToString();
-                vbsSw.Label.Tag = OptionsHelper.TranslationList["vbsTip"].ToString();
-                hpetSw.Label.Tag = OptionsHelper.TranslationList["hpetSw"].ToString();
-                loginVerboseSw.Label.Tag = OptionsHelper.TranslationList["loginVerboseSw"].ToString();
-                classicPhotoViewerSw.Label.Tag = OptionsHelper.TranslationList["classicPhotoViewerSw"].ToString();
-                copilotSw.Label.Tag = OptionsHelper.TranslationList["copilotTip"].ToString();
-                hideWeatherSw.Label.Tag = OptionsHelper.TranslationList["hideWeatherSw"].ToString();
-                modernStandbySw.Label.Tag = OptionsHelper.TranslationList["modernStandbySw"].ToString();
-                hideSearchSw.Label.Tag = OptionsHelper.TranslationList["hideSearchSw"].ToString();
-                newsInterestsSw.Label.Tag = OptionsHelper.TranslationList["newsInterestsSw"].ToString();
-                enableUtcSw.Label.Tag = OptionsHelper.TranslationList["enableUtcSw"].ToString();
-                regBackupSw.Label.Tag = OptionsHelper.TranslationList["regBackupSw"].ToString();
+                ntfsStampSw.Description = OptionsHelper.TranslationList["ntfsStampTip"].ToString();
+                nvidiaTelemetrySw.Description = OptionsHelper.TranslationList["nvidiaTelemetrySw"].ToString();
+                vbsSw.Description = OptionsHelper.TranslationList["vbsTip"].ToString();
+                hpetSw.Description = OptionsHelper.TranslationList["hpetSw"].ToString();
+                loginVerboseSw.Description = OptionsHelper.TranslationList["loginVerboseSw"].ToString();
+                classicPhotoViewerSw.Description = OptionsHelper.TranslationList["classicPhotoViewerSw"].ToString();
+                copilotSw.Description = OptionsHelper.TranslationList["copilotTip"].ToString();
+                hideWeatherSw.LabelText = OptionsHelper.TranslationList["hideWeatherSw"].ToString();
+                hideWeatherSw.Description = OptionsHelper.TranslationList["hideWeatherSw"].ToString();
+                modernStandbySw.Description = OptionsHelper.TranslationList["modernStandbySw"].ToString();
+                hideSearchSw.Description = OptionsHelper.TranslationList["hideSearchSw"].ToString();
+                newsInterestsSw.LabelText = OptionsHelper.TranslationList["newsInterestsSw"].ToString();
+                newsInterestsSw.Description = OptionsHelper.TranslationList["newsInterestsTip"].ToString();
+                enableUtcSw.Description = OptionsHelper.TranslationList["enableUtcSw"].ToString();
+                regBackupSw.Description = OptionsHelper.TranslationList["regBackupSw"].ToString();
             }
             catch (Exception err)
             {
@@ -1192,6 +1319,10 @@ namespace Optimizer {
         public MainForm(bool? disableIndicium = null, bool? disableHostsEditor = null, bool? disableCommonApps = null, bool? disableUWPApps = null, bool? disableStartups = null, bool? disableCleaner = null, bool? disableIntegrator = null, bool? disablePinger = null)
         {
             InitializeComponent();
+            // Resolve the canonical OS identity before dynamic tabs initialize and evaluate compatibility.
+            WindowsIdentityInfo windowsIdentity = SystemProfileDetector.ReadWindowsIdentity();
+            Utilities.CurrentWindowsVersion = SystemCompatibility.GetEffectiveWindowsVersion(windowsIdentity);
+
             _updateToolTip = new ToolTip(components)
             {
                 InitialDelay = 400,
@@ -1204,38 +1335,6 @@ namespace Optimizer {
             CultureInfo.DefaultThreadCurrentUICulture = new CultureInfo("en-US");
 
             CheckForIllegalCrossThreadCalls = false;
-
-            boxLang.Items.AddRange(new string[]
-            {
-                Constants.ENGLISH,
-                Constants.RUSSIAN,
-                Constants.TURKISH,
-                Constants.HELLENIC,
-                Constants.GERMAN,
-                Constants.PORTUGUESE,
-                Constants.FRENCH,
-                Constants.SPANISH,
-                Constants.ITALIAN,
-                Constants.CHINESE,
-                Constants.TAIWANESE,
-                Constants.CZECH,
-                Constants.KOREAN,
-                Constants.POLISH,
-                Constants.ARABIC,
-                Constants.KURDISH,
-                Constants.HUNGARIAN,
-                Constants.ROMANIAN,
-                Constants.DUTCH,
-                Constants.UKRAINIAN,
-                Constants.JAPANESE,
-                Constants.PERSIAN,
-                Constants.NEPALI,
-                Constants.BULGARIAN,
-                Constants.VIETNAMESE,
-                Constants.URDU,
-                Constants.INDONESIAN,
-                Constants.CROATIAN
-            });
 
             // override tool launch configurations
             _disableStartupTool = (disableStartups.HasValue) ? disableStartups.Value : OptionsHelper.CurrentOptions.DisableStartupTool;
@@ -1282,8 +1381,8 @@ namespace Optimizer {
             c64.Checked = Environment.Is64BitOperatingSystem;
             c32.Checked = !Environment.Is64BitOperatingSystem;
 
-            // Windows version, architecture, .NET Framework
-            txtOS.Text = Utilities.GetOS();
+            // Windows version, architecture, .NET Framework. Reuse the identity already used by tab initialization.
+            txtOS.Text = string.IsNullOrWhiteSpace(windowsIdentity.ProductName) ? "Unknown Windows" : windowsIdentity.ProductName;
             txtBitness.Text = Utilities.GetBitness();
             txtNetFw.Text = ".NET Framework " + Utilities.GetNETFramework();
 
@@ -1291,14 +1390,14 @@ namespace Optimizer {
             _colorOverrider = new ColorOverrider();
             ApplySystemColors();
 
-            if (Utilities.CurrentWindowsVersion == WindowsVersion.Unsupported)
+            if (!SystemCompatibility.IsOptimizerSupported(windowsIdentity))
             {
                 tabCollection.TabPages.Remove(universalTab);
                 tabCollection.TabPages.Remove(windows10Tab);
                 tabCollection.TabPages.Remove(modernAppsTab);
             }
 
-            if (Utilities.CurrentWindowsVersion == WindowsVersion.Windows7)
+            if (SystemCompatibility.IsWindowsVersion(windowsIdentity, WindowsVersion.Windows7))
             {
                 LoadUniversalToggleStates();
 
@@ -1306,7 +1405,7 @@ namespace Optimizer {
                 tabCollection.TabPages.Remove(modernAppsTab);
             }
 
-            if (Utilities.CurrentWindowsVersion == WindowsVersion.Windows8)
+            if (SystemCompatibility.IsWindowsVersion(windowsIdentity, WindowsVersion.Windows8))
             {
                 LoadUniversalToggleStates();
                 LoadWindows8ToggleStates();
@@ -1325,10 +1424,12 @@ namespace Optimizer {
                 }
             }
 
-            if (Utilities.CurrentWindowsVersion == WindowsVersion.Windows10)
+            if (SystemCompatibility.IsWindows10(windowsIdentity))
             {
                 LoadUniversalToggleStates();
                 LoadWindows10ToggleStates();
+                newsInterestsSw.Visible = OptimizeHelper.SupportsNewsInterestsPolicy();
+                hideWeatherSw.Visible = true;
                 vbsSw.Visible = false;
                 oldMixerSw.Visible = true;
                 this.Controls.Remove(panelWin11Tweaks);
@@ -1342,14 +1443,28 @@ namespace Optimizer {
                     tabCollection.TabPages.Remove(modernAppsTab);
                 }
 
-                txtOS.Text += string.Format(" ({0})", Utilities.GetWindows10Build());
+                if (!string.IsNullOrWhiteSpace(windowsIdentity.DisplayVersion)) txtOS.Text += string.Format(" ({0})", windowsIdentity.DisplayVersion);
             }
 
-            if (Utilities.CurrentWindowsVersion == WindowsVersion.Windows11)
+            if (SystemCompatibility.IsWindows11(windowsIdentity))
             {
+                // Recent Windows 11 builds protect TaskbarDa and the Dsh Widgets policy
+                // through UCPD. Do not expose controls that cannot be changed reliably.
+                bool hadLegacyWidgetSettings =
+                    OptionsHelper.CurrentOptions.DisableNewsInterests ||
+                    OptionsHelper.CurrentOptions.DisableWidgets;
+                OptionsHelper.CurrentOptions.DisableNewsInterests = false;
+                OptionsHelper.CurrentOptions.DisableWidgets = false;
+                if (hadLegacyWidgetSettings)
+                {
+                    OptionsHelper.SaveSettings();
+                }
+
                 LoadUniversalToggleStates();
                 LoadWindows10ToggleStates();
                 LoadWindows11ToggleStates();
+                hideWeatherSw.Visible = false;
+                newsInterestsSw.Visible = false;
 
                 windows10Tab.Text = "Windows 11";
                 vbsSw.Visible = true;
@@ -1365,7 +1480,7 @@ namespace Optimizer {
                     tabCollection.TabPages.Remove(modernAppsTab);
                 }
 
-                txtOS.Text += string.Format(" ({0})", Utilities.GetWindows10Build());
+                if (!string.IsNullOrWhiteSpace(windowsIdentity.DisplayVersion)) txtOS.Text += string.Format(" ({0})", windowsIdentity.DisplayVersion);
             }
 
             InitStartupUi();
@@ -1420,11 +1535,7 @@ namespace Optimizer {
             }
 
             // CLEANER
-            if (!_disableCleaner)
-            {
-                GetFootprint();
-            }
-            else
+            if (_disableCleaner)
             {
                 tabCollection.TabPages.Remove(cleanerTab);
                 launcherMenu.Items.RemoveByKey("trayCleaner");
@@ -1494,6 +1605,7 @@ namespace Optimizer {
             //InitNetworkMonitoring();
             LoadTranslation();
             EnableToggleEvents();
+            InitializeToggleActivityTracking();
 
             WindowState = FormWindowState.Maximized;
         }
@@ -1777,147 +1889,48 @@ namespace Optimizer {
 
         private void LoadTranslation()
         {
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.EN)
-            {
-                boxLang.Text = Constants.ENGLISH;
-                Translate(true);
-            }
-            else
-            {
-                Translate();
-            }
-
-            // set default window size to fit content
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.RU)
-            {
-                boxLang.Text = Constants.RUSSIAN;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.TR)
-            {
-                boxLang.Text = Constants.TURKISH;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.EL)
-            {
-                boxLang.Text = Constants.HELLENIC;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.DE)
-            {
-                boxLang.Text = Constants.GERMAN;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.PT)
-            {
-                boxLang.Text = Constants.PORTUGUESE;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.FR)
-            {
-                boxLang.Text = Constants.FRENCH;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.ES)
-            {
-                boxLang.Text = Constants.SPANISH;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.IT)
-            {
-                boxLang.Text = Constants.ITALIAN;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.CN)
-            {
-                boxLang.Text = Constants.CHINESE;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.TW)
-            {
-                boxLang.Text = Constants.TAIWANESE;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.CZ)
-            {
-                boxLang.Text = Constants.CZECH;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.KO)
-            {
-                boxLang.Text = Constants.KOREAN;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.PL)
-            {
-                boxLang.Text = Constants.POLISH;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.AR)
-            {
-                boxLang.Text = Constants.ARABIC;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.KU)
-            {
-                boxLang.Text = Constants.KURDISH;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.HU)
-            {
-                boxLang.Text = Constants.HUNGARIAN;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.RO)
-            {
-                boxLang.Text = Constants.ROMANIAN;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.NL)
-            {
-                boxLang.Text = Constants.DUTCH;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.UA)
-            {
-                boxLang.Text = Constants.UKRAINIAN;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.JA)
-            {
-                boxLang.Text = Constants.JAPANESE;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.FA)
-            {
-                boxLang.Text = Constants.PERSIAN;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.NE)
-            {
-                boxLang.Text = Constants.NEPALI;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.BG)
-            {
-                boxLang.Text = Constants.BULGARIAN;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.VN)
-            {
-                boxLang.Text = Constants.VIETNAMESE;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.UR)
-            {
-                boxLang.Text = Constants.URDU;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.ID)
-            {
-                boxLang.Text = Constants.INDONESIAN;
-            }
-            if (OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.HR)
-            {
-                boxLang.Text = Constants.CROATIAN;
-            }
+            Translate(OptionsHelper.CurrentOptions.LanguageCode == LanguageCode.EN);
+            FixTabHeaderWidth(tabCollection);
+            FixTabHeaderWidth(synapse);
+            FixTabHeaderWidth(netTools);
         }
 
         private void BuildHardwareTree(HardwareSnapshot hw)
         {
             specsTree.BeginUpdate();
-            GetCPUs(hw);
-            GetRAM(hw);
-            GetGPUs(hw);
-            GetMotherboards(hw);
-            GetStorage(hw);
-            GetNetworkAdapters(hw);
-            GetAudioDevices(hw);
-            GetPeripherals(hw);
-            GetOSInfo();
+            try
+            {
+                HardwareSummary.CPUs.Clear();
+                HardwareSummary.TotalRAM = string.Empty;
+                HardwareSummary.Motherboards.Clear();
+                HardwareSummary.GPUs.Clear();
+                HardwareSummary.Disks.Clear();
+                HardwareSummary.NetworkAdapters.Clear();
+                HardwareSummary.BIOS.Clear();
+                HardwareSummary.OSInfo.Clear();
 
-            _hwDetailed = specsTree.Nodes.Cast<TreeNode>().ToList();
-            _hwSummarized = BuildHardwareSummaryNodes();
+                foreach (TreeNode node in specsTree.Nodes) node.Nodes.Clear();
 
-            specsTree.ExpandAll();
-            if (specsTree.Nodes.Count > 0) specsTree.Nodes[0].EnsureVisible();
-            specsTree.EndUpdate();
+                GetCPUs(hw);
+                GetRAM(hw);
+                GetGPUs(hw);
+                GetMotherboards(hw);
+                GetStorage(hw);
+                GetNetworkAdapters(hw);
+                GetAudioDevices(hw);
+                GetPeripherals(hw);
+                GetOSInfo();
 
+                _hwDetailed = specsTree.Nodes.Cast<TreeNode>().ToList();
+                _hwSummarized = BuildHardwareSummaryNodes();
+
+                specsTree.ExpandAll();
+                if (specsTree.Nodes.Count > 0) specsTree.Nodes[0].EnsureVisible();
+            }
+            finally
+            {
+                specsTree.EndUpdate();
+            }
         }
 
         private TreeNode[] BuildHardwareSummaryNodes()
@@ -2573,13 +2586,6 @@ namespace Optimizer {
             txtVersion.Text = txtVersion.Text.Replace("{VN}", Program.GetCurrentVersionTostring());
         }
 
-        private void GetFootprint()
-        {
-            ByteSize footprint = CleanHelper.PreviewSizeToBeFreed;
-            if (footprint > ByteSize.FromBytes(0)) lblFootprint.Text = footprint.ToString();
-            else lblFootprint.Text = "-";
-        }
-
         private void PopulateEmbeddedFeed()
         {
             // online feed unavailable: fall back to the copy embedded at build time
@@ -2663,7 +2669,22 @@ namespace Optimizer {
 
         private void PopulateFeed(string feed, Func<string, Stream> openImage)
         {
-            AppsFromFeed = JsonConvert.DeserializeObject<List<AppInfo>>(feed);
+            AppsFromFeed = JsonConvert.DeserializeObject<List<AppInfo>>(feed) ?? new List<AppInfo>();
+            foreach (AppInfo supplemental in SupplementalApps)
+            {
+                if (AppsFromFeed.Any(x => string.Equals(x.Tag, supplemental.Tag, StringComparison.OrdinalIgnoreCase))) continue;
+
+                AppsFromFeed.Add(new AppInfo
+                {
+                    Title = supplemental.Title,
+                    Link64 = supplemental.Link64,
+                    Link = supplemental.Link,
+                    Tag = supplemental.Tag,
+                    Image = supplemental.Image,
+                    Group = supplemental.Group
+                });
+            }
+
             string tmpImageFileName;
 
             AppCard appCard;
@@ -2682,7 +2703,7 @@ namespace Optimizer {
                     appCard.appTitle.Text = x.Title;
                     appCard.appTitle.Name = x.Tag;
                     appCard.appImage.SizeMode = PictureBoxSizeMode.Zoom;
-                    appCard.OwnsImage = openImage != null;
+                    appCard.OwnsImage = false;
 
                     if (openImage == null)
                     {
@@ -2693,9 +2714,20 @@ namespace Optimizer {
                     {
                         tmpImageFileName = x.Image.Substring(x.Image.LastIndexOf("/") + 1, x.Image.Length - (x.Image.LastIndexOf("/") + 1));
                         using (Stream entry = openImage(tmpImageFileName))
-                        using (Image loaded = Image.FromStream(entry))
                         {
-                            appCard.appImage.Image = AppCard.CreateThemeAwareImage(loaded);
+                            if (entry == null)
+                            {
+                                appCard.appImage.Image = PlaceholderAppIcon;
+                                GlyphTint.Apply(appCard.appImage, ThemeManager.Current);
+                            }
+                            else
+                            {
+                                using (Image loaded = Image.FromStream(entry))
+                                {
+                                    appCard.appImage.Image = AppCard.CreateThemeAwareImage(loaded);
+                                    appCard.OwnsImage = true;
+                                }
+                            }
                         }
                     }
 
@@ -2790,94 +2822,103 @@ namespace Optimizer {
             return changeDetected;
         }
 
-        private void LoadAdvancedToggleStates()
+        private static void SetToggleState(ToggleCard toggle, bool value, bool silent)
         {
-            hpetSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableHPET;
-            loginVerboseSw.ToggleChecked = OptionsHelper.CurrentOptions.EnableLoginVerbose;
-            regBackupSw.ToggleChecked = OptionsHelper.CurrentOptions.EnableRegistryBackups;
+            if (silent) toggle.SetToggleCheckedSilently(value);
+            else toggle.ToggleChecked = value;
         }
 
-        private void LoadUniversalToggleStates()
+        private void LoadAdvancedToggleStates(bool silent = false)
         {
-            performanceSw.ToggleChecked = OptionsHelper.CurrentOptions.EnablePerformanceTweaks;
-            allTrayIconsSw.ToggleChecked = OptionsHelper.CurrentOptions.ShowAllTrayIcons;
-            noMenuDelaySw.ToggleChecked = OptionsHelper.CurrentOptions.RemoveMenusDelay;
-            networkSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableNetworkThrottling;
-            systemRestoreSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableSystemRestore;
-            printSw.ToggleChecked = OptionsHelper.CurrentOptions.DisablePrintService;
-            mediaSharingSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableMediaPlayerSharing;
-            reportingSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableErrorReporting;
-            homegroupSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableHomeGroup;
-            superfetchSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableSuperfetch;
-            telemetryTasksSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableTelemetryTasks;
-            defenderTelemetrySw.ToggleChecked = OptionsHelper.CurrentOptions.DisableDefenderTelemetry;
-            officeTelemetrySw.ToggleChecked = OptionsHelper.CurrentOptions.DisableOffice2016Telemetry;
-            compatSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableCompatibilityAssistant;
-            faxSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableFaxService;
-            smartScreenSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableSmartScreen;
-            stickySw.ToggleChecked = OptionsHelper.CurrentOptions.DisableStickyKeys;
-            hibernateSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableHibernation;
-            smb1Sw.ToggleChecked = OptionsHelper.CurrentOptions.DisableSMB1;
-            smb2Sw.ToggleChecked = OptionsHelper.CurrentOptions.DisableSMB2;
-            ntfsStampSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableNTFSTimeStamp;
-            winSearchSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableSearch;
-            ffTelemetrySw.ToggleChecked = OptionsHelper.CurrentOptions.DisableFirefoxTemeletry;
-            vsSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableVisualStudioTelemetry;
-            chromeTelemetrySw.ToggleChecked = OptionsHelper.CurrentOptions.DisableChromeTelemetry;
-            nvidiaTelemetrySw.ToggleChecked = OptionsHelper.CurrentOptions.DisableNVIDIATelemetry;
-            enableUtcSw.ToggleChecked = OptionsHelper.CurrentOptions.EnableUtcTime;
+            SetToggleState(hpetSw, OptionsHelper.CurrentOptions.DisableHPET, silent);
+            SetToggleState(loginVerboseSw, OptionsHelper.CurrentOptions.EnableLoginVerbose, silent);
+            SetToggleState(regBackupSw, OptionsHelper.CurrentOptions.EnableRegistryBackups, silent);
         }
 
-        private void LoadWindows8ToggleStates()
+        private void LoadUniversalToggleStates(bool silent = false)
         {
-            disableOneDriveSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableOneDrive;
+            SetToggleState(performanceSw, OptionsHelper.CurrentOptions.EnablePerformanceTweaks, silent);
+            SetToggleState(allTrayIconsSw, OptionsHelper.CurrentOptions.ShowAllTrayIcons, silent);
+            SetToggleState(noMenuDelaySw, OptionsHelper.CurrentOptions.RemoveMenusDelay, silent);
+            SetToggleState(networkSw, OptionsHelper.CurrentOptions.DisableNetworkThrottling, silent);
+            SetToggleState(systemRestoreSw, OptionsHelper.CurrentOptions.DisableSystemRestore, silent);
+            SetToggleState(printSw, OptionsHelper.CurrentOptions.DisablePrintService, silent);
+            SetToggleState(mediaSharingSw, OptionsHelper.CurrentOptions.DisableMediaPlayerSharing, silent);
+            SetToggleState(reportingSw, OptionsHelper.CurrentOptions.DisableErrorReporting, silent);
+            SetToggleState(homegroupSw, OptionsHelper.CurrentOptions.DisableHomeGroup, silent);
+            SetToggleState(superfetchSw, OptionsHelper.CurrentOptions.DisableSuperfetch, silent);
+            SetToggleState(telemetryTasksSw, OptionsHelper.CurrentOptions.DisableTelemetryTasks, silent);
+            SetToggleState(defenderTelemetrySw, OptionsHelper.CurrentOptions.DisableDefenderTelemetry, silent);
+            SetToggleState(officeTelemetrySw, OptionsHelper.CurrentOptions.DisableOffice2016Telemetry, silent);
+            SetToggleState(compatSw, OptionsHelper.CurrentOptions.DisableCompatibilityAssistant, silent);
+            SetToggleState(faxSw, OptionsHelper.CurrentOptions.DisableFaxService, silent);
+            SetToggleState(smartScreenSw, OptionsHelper.CurrentOptions.DisableSmartScreen, silent);
+            SetToggleState(stickySw, OptionsHelper.CurrentOptions.DisableStickyKeys, silent);
+            SetToggleState(hibernateSw, OptionsHelper.CurrentOptions.DisableHibernation, silent);
+            SetToggleState(smb1Sw, OptionsHelper.CurrentOptions.DisableSMB1, silent);
+            SetToggleState(smb2Sw, OptionsHelper.CurrentOptions.DisableSMB2, silent);
+            SetToggleState(ntfsStampSw, OptionsHelper.CurrentOptions.DisableNTFSTimeStamp, silent);
+            SetToggleState(winSearchSw, OptionsHelper.CurrentOptions.DisableSearch, silent);
+            SetToggleState(ffTelemetrySw, OptionsHelper.CurrentOptions.DisableFirefoxTemeletry, silent);
+            SetToggleState(vsSw, OptionsHelper.CurrentOptions.DisableVisualStudioTelemetry, silent);
+            SetToggleState(chromeTelemetrySw, OptionsHelper.CurrentOptions.DisableChromeTelemetry, silent);
+            SetToggleState(nvidiaTelemetrySw, OptionsHelper.CurrentOptions.DisableNVIDIATelemetry, silent);
+            SetToggleState(enableUtcSw, OptionsHelper.CurrentOptions.EnableUtcTime, silent);
         }
 
-        private void LoadWindows10ToggleStates()
+        private void LoadWindows8ToggleStates(bool silent = false)
         {
-            oldMixerSw.ToggleChecked = OptionsHelper.CurrentOptions.EnableLegacyVolumeSlider;
-            uODSw.ToggleChecked = OptionsHelper.CurrentOptions.UninstallOneDrive;
-            gameBarSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableGameBar;
-            cortanaSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableCortana;
-            edgeTelemetrySw.ToggleChecked = OptionsHelper.CurrentOptions.DisableEdgeTelemetry;
-            edgeAiSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableEdgeDiscoverBar;
-            xboxSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableXboxLive;
-            oldExplorerSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableQuickAccessHistory;
-            sensorSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableSensorServices;
-            privacySw.ToggleChecked = OptionsHelper.CurrentOptions.DisablePrivacyOptions;
-            telemetryServicesSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableTelemetryServices;
-            autoUpdatesSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableAutomaticUpdates;
-            peopleSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableMyPeople;
-            adsSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableStartMenuAds;
-            spellSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableSpellingTyping;
-            inkSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableWindowsInk;
-            driversSw.ToggleChecked = OptionsHelper.CurrentOptions.ExcludeDrivers;
-            insiderSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableInsiderService;
-            storeUpdatesSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableStoreUpdates;
-            ccSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableCloudClipboard;
-            longPathsSw.ToggleChecked = OptionsHelper.CurrentOptions.EnableLongPaths;
-            castSw.ToggleChecked = OptionsHelper.CurrentOptions.RemoveCastToDevice;
-            gameModeSw.ToggleChecked = OptionsHelper.CurrentOptions.EnableGamingMode;
-            tpmSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableTPMCheck;
-            classicPhotoViewerSw.ToggleChecked = OptionsHelper.CurrentOptions.RestoreClassicPhotoViewer;
-            modernStandbySw.ToggleChecked = OptionsHelper.CurrentOptions.DisableModernStandby;
-            hideWeatherSw.ToggleChecked = OptionsHelper.CurrentOptions.HideTaskbarWeather;
-            hideSearchSw.ToggleChecked = OptionsHelper.CurrentOptions.HideTaskbarSearch;
-            newsInterestsSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableNewsInterests;
+            SetToggleState(disableOneDriveSw, OptionsHelper.CurrentOptions.DisableOneDrive, silent);
         }
 
-        private void LoadWindows11ToggleStates()
+        private void LoadWindows10ToggleStates(bool silent = false)
         {
-            leftTaskbarSw.ToggleChecked = OptionsHelper.CurrentOptions.TaskbarToLeft;
-            snapAssistSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableSnapAssist;
-            widgetsSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableWidgets;
-            chatSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableChat;
-            stickersSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableStickers;
-            classicContextSw.ToggleChecked = OptionsHelper.CurrentOptions.ClassicMenu;
-            tpmSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableTPMCheck;
-            compactModeSw.ToggleChecked = OptionsHelper.CurrentOptions.CompactMode;
-            vbsSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableVBS;
-            copilotSw.ToggleChecked = OptionsHelper.CurrentOptions.DisableCoPilotAI;
+            SetToggleState(oldMixerSw, OptionsHelper.CurrentOptions.EnableLegacyVolumeSlider, silent);
+            SetToggleState(uODSw, OptionsHelper.CurrentOptions.UninstallOneDrive, silent);
+            SetToggleState(gameBarSw, OptionsHelper.CurrentOptions.DisableGameBar, silent);
+            SetToggleState(cortanaSw, OptionsHelper.CurrentOptions.DisableCortana, silent);
+            SetToggleState(edgeTelemetrySw, OptionsHelper.CurrentOptions.DisableEdgeTelemetry, silent);
+            SetToggleState(edgeAiSw, OptionsHelper.CurrentOptions.DisableEdgeDiscoverBar, silent);
+            SetToggleState(xboxSw, OptionsHelper.CurrentOptions.DisableXboxLive, silent);
+            SetToggleState(oldExplorerSw, OptionsHelper.CurrentOptions.DisableQuickAccessHistory, silent);
+            SetToggleState(sensorSw, OptionsHelper.CurrentOptions.DisableSensorServices, silent);
+            SetToggleState(privacySw, OptionsHelper.CurrentOptions.DisablePrivacyOptions, silent);
+            SetToggleState(telemetryServicesSw, OptionsHelper.CurrentOptions.DisableTelemetryServices, silent);
+            SetToggleState(autoUpdatesSw, OptionsHelper.CurrentOptions.DisableAutomaticUpdates, silent);
+            SetToggleState(peopleSw, OptionsHelper.CurrentOptions.DisableMyPeople, silent);
+            SetToggleState(adsSw, OptionsHelper.CurrentOptions.DisableStartMenuAds, silent);
+            SetToggleState(spellSw, OptionsHelper.CurrentOptions.DisableSpellingTyping, silent);
+            SetToggleState(inkSw, OptionsHelper.CurrentOptions.DisableWindowsInk, silent);
+            SetToggleState(driversSw, OptionsHelper.CurrentOptions.ExcludeDrivers, silent);
+            SetToggleState(insiderSw, OptionsHelper.CurrentOptions.DisableInsiderService, silent);
+            SetToggleState(storeUpdatesSw, OptionsHelper.CurrentOptions.DisableStoreUpdates, silent);
+            SetToggleState(ccSw, OptionsHelper.CurrentOptions.DisableCloudClipboard, silent);
+            SetToggleState(longPathsSw, OptionsHelper.CurrentOptions.EnableLongPaths, silent);
+            SetToggleState(castSw, OptionsHelper.CurrentOptions.RemoveCastToDevice, silent);
+            SetToggleState(gameModeSw, OptionsHelper.CurrentOptions.EnableGamingMode, silent);
+            SetToggleState(hagsSw, OptionsHelper.CurrentOptions.EnableHAGS, silent);
+            SetToggleState(mouseWheelSw, OptionsHelper.CurrentOptions.ReverseMouseWheel, silent);
+            SetToggleState(tpmSw, OptionsHelper.CurrentOptions.DisableTPMCheck, silent);
+            SetToggleState(classicPhotoViewerSw, OptionsHelper.CurrentOptions.RestoreClassicPhotoViewer, silent);
+            SetToggleState(modernStandbySw, OptionsHelper.CurrentOptions.DisableModernStandby, silent);
+            SetToggleState(hideWeatherSw, OptionsHelper.CurrentOptions.HideTaskbarWeather, silent);
+            SetToggleState(hideSearchSw, OptionsHelper.CurrentOptions.HideTaskbarSearch, silent);
+            SetToggleState(locationServicesSw, OptionsHelper.CurrentOptions.DisableLocationServices, silent);
+            SetToggleState(biometricsSw, OptionsHelper.CurrentOptions.DisableBiometrics, silent);
+            SetToggleState(newsInterestsSw, OptionsHelper.CurrentOptions.DisableNewsInterests, silent);
+        }
+
+        private void LoadWindows11ToggleStates(bool silent = false)
+        {
+            SetToggleState(leftTaskbarSw, OptionsHelper.CurrentOptions.TaskbarToLeft, silent);
+            SetToggleState(snapAssistSw, OptionsHelper.CurrentOptions.DisableSnapAssist, silent);
+            SetToggleState(chatSw, OptionsHelper.CurrentOptions.DisableChat, silent);
+            SetToggleState(stickersSw, OptionsHelper.CurrentOptions.DisableStickers, silent);
+            SetToggleState(classicContextSw, OptionsHelper.CurrentOptions.ClassicMenu, silent);
+            SetToggleState(tpmSw, OptionsHelper.CurrentOptions.DisableTPMCheck, silent);
+            SetToggleState(compactModeSw, OptionsHelper.CurrentOptions.CompactMode, silent);
+            SetToggleState(vbsSw, OptionsHelper.CurrentOptions.DisableVBS, silent);
+            SetToggleState(copilotSw, OptionsHelper.CurrentOptions.DisableCoPilotAI, silent);
         }
 
         private void Main_Load(object sender, EventArgs e)
@@ -2959,6 +3000,8 @@ namespace Optimizer {
             sidebarNav.SetGlyph(registryFixerTab, SidebarNav.Glyph.Wrench);
             sidebarNav.SetGlyph(indiciumTab, SidebarNav.Glyph.Chip);
             sidebarNav.SetGlyph(integratorTab, SidebarNav.Glyph.Puzzle);
+            sidebarNav.SetGlyph(profilesTab, SidebarNav.Glyph.Document);
+            sidebarNav.SetGlyph(activityTab, SidebarNav.Glyph.History);
             sidebarNav.SetGlyph(optionsTab, SidebarNav.Glyph.Options);
 
             foreach (TabPage page in tabCollection.TabPages)
@@ -3475,13 +3518,60 @@ namespace Optimizer {
         /// </summary>
         private void SetStartupEnabled(IEnumerable<StartupCard> cards, bool enabled)
         {
+            List<StartupCard> targets = (cards ?? Enumerable.Empty<StartupCard>())
+                .Where(card => card != null && card.CanToggle && card.Item.Enabled != enabled)
+                .ToList();
+            if (targets.Count == 0) return;
+
+            ActivityLogScope groupScope = targets.Count > 1
+                ? ActivityLogService.BeginGroup(
+                    enabled ? "startup.bulk-enable" : "startup.bulk-disable",
+                    enabled ? "Enable selected startup items" : "Disable selected startup items",
+                    "Bulk startup-item state change. Each item is recorded as an individual child activity.",
+                    "Startup",
+                    "Manual")
+                : null;
+
             int failed = 0;
-            foreach (StartupCard card in cards)
+            foreach (StartupCard card in targets)
             {
-                if (!card.CanToggle || card.Item.Enabled == enabled) continue;
-                if (!StartupApproval.SetEnabled(card.Item, enabled)) failed++;
-                StartupApproval.Refresh(card.Item);
-                card.RefreshState();
+                StartupItem item = card.Item;
+                bool previousState = item.Enabled;
+                string identity = item.GetType().Name + "|" + item.RegistryLocation + "|" + item.StartupType + "|" +
+                    item.Name + "|" + (item is FolderStartupItem ? ((FolderStartupItem)item).Shortcut : item.FileLocation);
+                string itemId = "startup." + CreateStableSlug(identity);
+                ActivityLogScope itemScope = ActivityLogService.BeginToggle(
+                    itemId,
+                    string.IsNullOrWhiteSpace(item.Name) ? item.FileLocation : item.Name,
+                    item.FileLocation ?? string.Empty,
+                    "Startup",
+                    previousState,
+                    enabled,
+                    true);
+
+                bool changed = false;
+                try
+                {
+                    changed = StartupApproval.SetEnabled(item, enabled);
+                    if (!changed)
+                    {
+                        failed++;
+                        ActivityLogService.MarkFailure("Startup item", "Windows did not accept the requested startup state change for " + item.Name + ".");
+                    }
+                }
+                finally
+                {
+                    StartupApproval.Refresh(item);
+                    card.RefreshState();
+                    if (itemScope != null) itemScope.Complete(null, item.Enabled);
+                }
+            }
+
+            if (groupScope != null)
+            {
+                if (failed > 0)
+                    ActivityLogService.MarkFailure("Bulk startup change", failed + " of " + targets.Count + " startup item(s) could not be changed.");
+                groupScope.Complete(failed > 0 ? new InvalidOperationException("One or more startup item changes failed.") : null);
             }
 
             if (cmbStartupStatus.SelectedIndex > 0 || txtStartupSearch.TextLength > 0) ApplyStartupView();
@@ -3859,8 +3949,16 @@ namespace Optimizer {
             }
             else
             {
-                OptionsHelper.CurrentOptions.AppsFolder = txtDownloadFolder.Text;
-                OptionsHelper.SaveSettings();
+                try
+                {
+                    OptionsHelper.CurrentOptions.AppsFolder = txtDownloadFolder.Text;
+                    OptionsHelper.SaveSettings();
+                }
+                finally
+                {
+                    if (!ActivityLogService.Flush(TimeSpan.FromSeconds(5)))
+                        Logger.LogError("MainForm.ActivityHistory", "The activity journal did not finish flushing before shutdown.", null);
+                }
             }
         }
 
@@ -4038,14 +4136,19 @@ namespace Optimizer {
 
         private void button50_Click(object sender, EventArgs e)
         {
-            if (!string.IsNullOrEmpty(txtRunFile.Text) && !string.IsNullOrEmpty(txtRunKeyword.Text))
+            if (string.IsNullOrWhiteSpace(txtRunFile.Text) || string.IsNullOrWhiteSpace(txtRunKeyword.Text))
+                return;
+
+            try
             {
                 IntegratorHelper.CreateCustomCommand(txtRunFile.Text, txtRunKeyword.Text);
-
                 txtRunFile.Clear();
                 txtRunKeyword.Clear();
-
                 GetCustomCommands();
+            }
+            catch (Exception ex)
+            {
+                ShowIntegratorOperationError("MainForm.CreateCustomCommand", ex);
             }
         }
 
@@ -4218,7 +4321,7 @@ namespace Optimizer {
         private void DefineProgramDialog_FileOk(object sender, CancelEventArgs e)
         {
             txtItem.Text = defineProgramDialog.FileName;
-            txtItemName.Text = defineProgramDialog.SafeFileName.Replace(".exe", string.Empty);
+            txtItemName.Text = Path.GetFileNameWithoutExtension(defineProgramDialog.FileName);
         }
 
         private void DefineFileDialog_FileOk(object sender, CancelEventArgs e)
@@ -4306,81 +4409,94 @@ namespace Optimizer {
 
         private void btnAddItem_Click(object sender, EventArgs e)
         {
-            if (!checkDefaultIcon.Checked && (string.IsNullOrEmpty(txtItem.Text) || string.IsNullOrEmpty(txtItemName.Text) || string.IsNullOrEmpty(txtIcon.Text)))
-            {
+            if (!checkDefaultIcon.Checked && (string.IsNullOrWhiteSpace(txtItem.Text) || string.IsNullOrWhiteSpace(txtItemName.Text) || string.IsNullOrWhiteSpace(txtIcon.Text)))
                 return;
-            }
 
-            if (checkDefaultIcon.Checked && (string.IsNullOrEmpty(txtItem.Text) || string.IsNullOrEmpty(txtItemName.Text)))
-            {
+            if (checkDefaultIcon.Checked && (string.IsNullOrWhiteSpace(txtItem.Text) || string.IsNullOrWhiteSpace(txtItemName.Text)))
                 return;
-            }
 
             string icon = string.Empty;
 
-            switch (_desktopItemType)
+            try
             {
-                case DesktopItemType.Program:
-                    if (checkDefaultIcon.Checked)
-                    {
-                        icon = txtItem.Text;
-                    }
-                    else
-                    {
-                        icon = txtIcon.Text;
-                    }
+                switch (_desktopItemType)
+                {
+                    case DesktopItemType.Program:
+                        if (checkDefaultIcon.Checked)
+                        {
+                            icon = txtItem.Text;
+                        }
+                        else
+                        {
+                            icon = txtIcon.Text;
+                        }
 
-                    IntegratorHelper.AddItem(txtItemName.Text, txtItem.Text, icon, _desktopItemPosition, checkShift.Checked, DesktopItemType.Program);
+                        IntegratorHelper.AddItem(txtItemName.Text, txtItem.Text, icon, _desktopItemPosition, checkShift.Checked, DesktopItemType.Program);
 
-                    break;
-                case DesktopItemType.Folder:
-                    if (checkDefaultIcon.Checked)
-                    {
-                        icon = IntegratorHelper.FolderDefaultIcon;
-                    }
-                    else
-                    {
-                        icon = txtIcon.Text;
-                    }
+                        break;
+                    case DesktopItemType.Folder:
+                        if (checkDefaultIcon.Checked)
+                        {
+                            icon = IntegratorHelper.FolderDefaultIcon;
+                        }
+                        else
+                        {
+                            icon = txtIcon.Text;
+                        }
 
-                    IntegratorHelper.AddItem(txtItemName.Text, txtItem.Text, icon, _desktopItemPosition, checkShift.Checked, DesktopItemType.Folder);
+                        IntegratorHelper.AddItem(txtItemName.Text, txtItem.Text, icon, _desktopItemPosition, checkShift.Checked, DesktopItemType.Folder);
 
-                    break;
-                case DesktopItemType.Link:
-                    if (checkDefaultIcon.Checked)
-                    {
-                        icon = IntegratorHelper.DownloadFavicon(txtItem.Text, txtItemName.Text);
-                    }
-                    else
-                    {
-                        icon = txtIcon.Text;
-                    }
+                        break;
+                    case DesktopItemType.Link:
+                        if (checkDefaultIcon.Checked)
+                        {
+                            icon = IntegratorHelper.DownloadFavicon(txtItem.Text, txtItemName.Text);
+                        }
+                        else
+                        {
+                            icon = txtIcon.Text;
+                        }
 
-                    IntegratorHelper.AddItem(txtItemName.Text, txtItem.Text, icon, _desktopItemPosition, checkShift.Checked, DesktopItemType.Link);
+                        IntegratorHelper.AddItem(txtItemName.Text, txtItem.Text, icon, _desktopItemPosition, checkShift.Checked, DesktopItemType.Link);
 
-                    break;
-                case DesktopItemType.File:
-                    if (!checkDefaultIcon.Checked)
-                    {
-                        icon = txtIcon.Text;
-                    }
+                        break;
+                    case DesktopItemType.File:
+                        if (!checkDefaultIcon.Checked)
+                        {
+                            icon = txtIcon.Text;
+                        }
 
-                    IntegratorHelper.AddItem(txtItemName.Text, txtItem.Text, icon, _desktopItemPosition, checkShift.Checked, DesktopItemType.File);
+                        IntegratorHelper.AddItem(txtItemName.Text, txtItem.Text, icon, _desktopItemPosition, checkShift.Checked, DesktopItemType.File);
 
-                    break;
-                case DesktopItemType.Command:
-                    if (!checkDefaultIcon.Checked)
-                    {
-                        icon = txtIcon.Text;
-                    }
+                        break;
+                    case DesktopItemType.Command:
+                        if (!checkDefaultIcon.Checked)
+                        {
+                            icon = txtIcon.Text;
+                        }
 
-                    IntegratorHelper.AddItem(txtItemName.Text, txtItem.Text, icon, _desktopItemPosition, checkShift.Checked, DesktopItemType.Command);
+                        IntegratorHelper.AddItem(txtItemName.Text, txtItem.Text, icon, _desktopItemPosition, checkShift.Checked, DesktopItemType.Command);
 
-                    break;
+                        break;
+                }
+
+                GetDesktopItems();
+                ResetIntegratorForm();
             }
+            catch (Exception ex)
+            {
+                ShowIntegratorOperationError("MainForm.AddDesktopItem", ex);
+            }
+        }
 
-            GetDesktopItems();
-            ResetIntegratorForm();
+        private void ShowIntegratorOperationError(string operation, Exception exception)
+        {
+            Logger.LogError(operation, exception.ToString(), exception.StackTrace ?? string.Empty);
+            FluentMessageBox.Show(
+                OptionsHelper.TranslationList["integratorOperationFailed"].ToString(),
+                "Optimizer",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
         }
 
         private void radioTop_CheckedChanged(object sender, EventArgs e)
@@ -4441,10 +4557,17 @@ namespace Optimizer {
 
         private void button26_Click(object sender, EventArgs e)
         {
-            if (listCustomCommands.SelectedItems.Count == 1)
+            if (listCustomCommands.SelectedItems.Count != 1)
+                return;
+
+            try
             {
                 IntegratorHelper.DeleteCustomCommand(listCustomCommands.SelectedItem.ToString());
                 GetCustomCommands();
+            }
+            catch (Exception ex)
+            {
+                ShowIntegratorOperationError("MainForm.DeleteCustomCommand", ex);
             }
         }
 
@@ -4761,6 +4884,36 @@ namespace Optimizer {
                 t.Start();
             }
             OptionsHelper.CurrentOptions.DisablePrivacyOptions = privacySw.ToggleChecked;
+            ShowRestartNeeded();
+        }
+
+        private void LocationServicesSw_ToggleClicked(object sender, EventArgs e)
+        {
+            if (locationServicesSw.ToggleChecked)
+            {
+                OptimizeHelper.DisableLocationServices();
+            }
+            else
+            {
+                OptimizeHelper.ResetLocationServices();
+            }
+
+            OptionsHelper.CurrentOptions.DisableLocationServices = locationServicesSw.ToggleChecked;
+            ShowRestartNeeded();
+        }
+
+        private void BiometricsSw_ToggleClicked(object sender, EventArgs e)
+        {
+            if (biometricsSw.ToggleChecked)
+            {
+                OptimizeHelper.DisableBiometrics();
+            }
+            else
+            {
+                OptimizeHelper.ResetBiometrics();
+            }
+
+            OptionsHelper.CurrentOptions.DisableBiometrics = biometricsSw.ToggleChecked;
             ShowRestartNeeded();
         }
 
@@ -5571,14 +5724,14 @@ namespace Optimizer {
             if (d.ShowDialog() == DialogResult.OK) File.WriteAllText(d.FileName, GetSpecsToString(specsTree), Encoding.UTF8);
         }
 
-        private string ParseChangelog()
+        private async Task<string> ParseChangelogAsync()
         {
             string changelog;
             try
             {
                 using (WebClient client = new UpdateWebClient { Encoding = Encoding.UTF8 })
                 {
-                    changelog = client.DownloadString(_changelogRawLink);
+                    changelog = await client.DownloadStringTaskAsync(_changelogRawLink);
                 }
             }
             catch (WebException ex)
@@ -5624,156 +5777,7 @@ namespace Optimizer {
 
         private void boxLang_SelectedIndexChanged(object sender, EventArgs e)
         {
-            if (boxLang.Text == Constants.ENGLISH)
-            {
-                picFlag.Image = Properties.Resources.united_kingdom;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.EN;
-            }
-            else if (boxLang.Text == Constants.RUSSIAN)
-            {
-                picFlag.Image = Properties.Resources.russia;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.RU;
-            }
-            else if (boxLang.Text == Constants.HELLENIC)
-            {
-                picFlag.Image = Properties.Resources.greece;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.EL;
-            }
-            else if (boxLang.Text == Constants.GERMAN)
-            {
-                picFlag.Image = Properties.Resources.germany;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.DE;
-            }
-            else if (boxLang.Text == Constants.ITALIAN)
-            {
-                picFlag.Image = Properties.Resources.italy;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.IT;
-            }
-            else if (boxLang.Text == Constants.CZECH)
-            {
-                picFlag.Image = Properties.Resources.czech;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.CZ;
-            }
-            else if (boxLang.Text == Constants.TURKISH)
-            {
-                picFlag.Image = Properties.Resources.turkey;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.TR;
-            }
-            else if (boxLang.Text == Constants.SPANISH)
-            {
-                picFlag.Image = Properties.Resources.spain;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.ES;
-            }
-            else if (boxLang.Text == Constants.PORTUGUESE)
-            {
-                picFlag.Image = Properties.Resources.brazil;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.PT;
-            }
-            else if (boxLang.Text == Constants.FRENCH)
-            {
-                picFlag.Image = Properties.Resources.france;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.FR;
-            }
-            else if (boxLang.Text == Constants.CHINESE)
-            {
-                picFlag.Image = Properties.Resources.china;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.CN;
-            }
-            else if (boxLang.Text == Constants.TAIWANESE)
-            {
-                picFlag.Image = Properties.Resources.china;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.TW;
-            }
-            else if (boxLang.Text == Constants.KOREAN)
-            {
-                picFlag.Image = Properties.Resources.korea;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.KO;
-            }
-            else if (boxLang.Text == Constants.POLISH)
-            {
-                picFlag.Image = Properties.Resources.poland;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.PL;
-            }
-            else if (boxLang.Text == Constants.ARABIC)
-            {
-                picFlag.Image = Properties.Resources.egypt;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.AR;
-            }
-            else if (boxLang.Text == Constants.KURDISH)
-            {
-                picFlag.Image = Properties.Resources.kurdish;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.KU;
-            }
-            else if (boxLang.Text == Constants.HUNGARIAN)
-            {
-                picFlag.Image = Properties.Resources.hungary;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.HU;
-            }
-            else if (boxLang.Text == Constants.ROMANIAN)
-            {
-                picFlag.Image = Properties.Resources.romania;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.RO;
-            }
-            else if (boxLang.Text == Constants.DUTCH)
-            {
-                picFlag.Image = Properties.Resources.dutch;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.NL;
-            }
-            else if (boxLang.Text == Constants.UKRAINIAN)
-            {
-                picFlag.Image = Properties.Resources.ukraine;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.UA;
-            }
-            else if (boxLang.Text == Constants.JAPANESE)
-            {
-                picFlag.Image = Properties.Resources.japan;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.JA;
-            }
-            else if (boxLang.Text == Constants.PERSIAN)
-            {
-                picFlag.Image = Properties.Resources.iran;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.FA;
-            }
-            else if (boxLang.Text == Constants.NEPALI)
-            {
-                picFlag.Image = Properties.Resources.nepal;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.NE;
-            }
-            else if (boxLang.Text == Constants.BULGARIAN)
-            {
-                picFlag.Image = Properties.Resources.bulgaria;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.BG;
-            }
-            else if (boxLang.Text == Constants.VIETNAMESE)
-            {
-                picFlag.Image = Properties.Resources.vietnam;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.VN;
-            }
-            else if (boxLang.Text == Constants.URDU)
-            {
-                picFlag.Image = Properties.Resources.pakistan;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.UR;
-            }
-            else if (boxLang.Text == Constants.INDONESIAN)
-            {
-                picFlag.Image = Properties.Resources.indonesia;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.ID;
-            }
-            else if (boxLang.Text == Constants.CROATIAN)
-            {
-                picFlag.Image = Properties.Resources.indonesia;
-                OptionsHelper.CurrentOptions.LanguageCode = LanguageCode.HR;
-            }
-
-            OptionsHelper.SaveSettings();
-            OptionsHelper.LoadTranslation();
-            Translate();
-
-            FixTabHeaderWidth(tabCollection);
-            FixTabHeaderWidth(synapse);
-            FixTabHeaderWidth(netTools);
-
-            btnUpdate.Focus();
+            // Legacy control is retained in the designer but hidden; language changes use FirstRunForm.
         }
 
         private void cleanDriveB_Click(object sender, EventArgs e)
@@ -5976,6 +5980,7 @@ namespace Optimizer {
 
         private void ShowRestartNeeded()
         {
+            ActivityLogService.MarkRestartRequired();
             restartAndApply.Visible = true;
             picRestartNeeded.Visible = true;
         }
@@ -6041,11 +6046,33 @@ namespace Optimizer {
             TipBubble.Toggle(picLab, null, translationList["lblLab"].ToString());
         }
 
-        private void btnRestoreUwp_Click(object sender, EventArgs e)
+        private async void btnRestoreUwp_Click(object sender, EventArgs e)
         {
-            if (FluentMessageBox.Show(_uwpRestoreMessage, "Optimizer", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            if (FluentMessageBox.Show(_uwpRestoreMessage, "Optimizer", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+            btnRestoreUwp.Enabled = false;
+            try
             {
-                UWPHelper.RestoreAllUWPApps();
+                bool failed = await Task.Run(() => UWPHelper.RestoreAllUWPApps());
+                if (IsDisposed || Disposing) return;
+                if (failed)
+                {
+                    FluentMessageBox.Show(
+                        "Windows reported errors while restoring packaged apps. Some apps may not have been restored; check Optimizer.log and Windows app deployment logs.",
+                        "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("MainForm.RestoreUwpApps", ex.Message, ex.StackTrace);
+                if (!IsDisposed && !Disposing)
+                {
+                    FluentMessageBox.Show(ex.Message, "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            finally
+            {
+                if (!IsDisposed && !Disposing) btnRestoreUwp.Enabled = true;
             }
         }
 

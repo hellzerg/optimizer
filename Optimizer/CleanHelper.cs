@@ -114,71 +114,316 @@ namespace Optimizer {
         };
 
 
-        internal static List<string> PreviewCleanList = new List<string>();
+        internal static readonly object SyncRoot = new object();
+        internal static readonly List<string> PreviewCleanList = new List<string>();
 
-        internal static ByteSize PreviewSizeToBeFreed = new ByteSize(0);
+        static readonly HashSet<string> _previewPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> _previewFailureLocations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        static readonly List<string> _previewFailureDetails = new List<string>();
+        const int MaxPreviewFailureDetails = 20;
+        const int MaxCleanFailureDetails = 20;
 
-        internal static void PreviewFolder(string path)
+        internal sealed class CleanOperationResult
+        {
+            internal readonly List<string> DeletedPaths = new List<string>();
+            internal readonly List<string> Failures = new List<string>();
+            internal int FailureCount { get; private set; }
+            internal int AlreadyMissing;
+
+            internal bool AddFailure(string details)
+            {
+                FailureCount++;
+                if (Failures.Count >= MaxCleanFailureDetails) return false;
+                Failures.Add(details);
+                return true;
+            }
+        }
+
+        struct CleanTarget
+        {
+            internal string Path;
+            internal FileAttributes Attributes;
+            internal int Depth;
+        }
+
+        internal static int PreviewFailureCount
+        {
+            get { lock (SyncRoot) return _previewFailureLocations.Count; }
+        }
+
+        internal static string[] GetPreviewFailureDetails()
+        {
+            lock (SyncRoot) return _previewFailureDetails.ToArray();
+        }
+
+        internal static void ResetPreviewState()
+        {
+            lock (SyncRoot)
+            {
+                PreviewCleanList.Clear();
+                _previewPaths.Clear();
+                _previewFailureLocations.Clear();
+                _previewFailureDetails.Clear();
+            }
+        }
+
+        static void AddPreviewPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            lock (SyncRoot)
+            {
+                if (_previewPaths.Add(path)) PreviewCleanList.Add(path);
+            }
+        }
+
+        internal static void RecordPreviewFailure(string location, Exception ex)
+        {
+            string key = string.IsNullOrWhiteSpace(location) ? "<unknown>" : location;
+            string details = key + ": " + (ex == null ? "The location could not be inspected." : ex.GetType().Name + ": " + ex.Message);
+            lock (SyncRoot)
+            {
+                if (!_previewFailureLocations.Add(key)) return;
+                if (_previewFailureDetails.Count < MaxPreviewFailureDetails)
+                {
+                    _previewFailureDetails.Add(details);
+                }
+            }
+        }
+
+        internal static void TryPreview(string scope, Action preview)
         {
             try
             {
-                if (File.Exists(path))
-                {
-                    PreviewCleanList.Add(path);
-                    return;
-                }
-
-                DirectoryInfo di = new DirectoryInfo(path);
-
-                foreach (FileInfo file in di.GetFiles("*", SearchOption.AllDirectories))
-                {
-                    try
-                    {
-                        PreviewCleanList.Add(file.FullName);
-                    }
-                    catch { }
-                }
-
-                foreach (DirectoryInfo dir in di.GetDirectories("*", SearchOption.AllDirectories))
-                {
-                    try
-                    {
-                        PreviewCleanList.Add(dir.FullName);
-                    }
-                    catch { }
-                }
+                preview();
             }
-            catch { }
+            catch (Exception ex)
+            {
+                RecordPreviewFailure(scope, ex);
+            }
         }
 
-        internal static void Clean()
+        internal static void PreviewFolder(string path)
         {
-            foreach (string x in PreviewCleanList)
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                RecordPreviewFailure("<empty path>", new ArgumentException("The cleanup path is empty."));
+                return;
+            }
+
+            FileAttributes rootAttributes;
+            try
+            {
+                rootAttributes = File.GetAttributes(path);
+            }
+            catch (FileNotFoundException) { return; }
+            catch (DirectoryNotFoundException) { return; }
+            catch (Exception ex)
+            {
+                RecordPreviewFailure(path, ex);
+                return;
+            }
+
+            if ((rootAttributes & FileAttributes.ReparsePoint) != 0)
+            {
+                RecordPreviewFailure(path, new IOException("Skipped a reparse-point target to avoid traversing outside the selected location."));
+                return;
+            }
+
+            if ((rootAttributes & FileAttributes.Directory) == 0)
+            {
+                AddPreviewPath(path);
+                return;
+            }
+
+            // Stream each directory rather than materializing every FileInfo/DirectoryInfo at once.
+            // This keeps memory use bounded for large temporary folders and avoids following junctions.
+            Stack<string> pending = new Stack<string>();
+            pending.Push(path);
+            while (pending.Count > 0)
+            {
+                string current = pending.Pop();
+
+                try
+                {
+                    foreach (string file in Directory.EnumerateFiles(current, "*", SearchOption.TopDirectoryOnly))
+                    {
+                        AddPreviewPath(file);
+                    }
+                }
+                catch (FileNotFoundException) { }
+                catch (DirectoryNotFoundException) { }
+                catch (Exception ex)
+                {
+                    RecordPreviewFailure(current, ex);
+                }
+
+                try
+                {
+                    foreach (string directory in Directory.EnumerateDirectories(current, "*", SearchOption.TopDirectoryOnly))
+                    {
+                        FileAttributes attributes;
+                        try
+                        {
+                            attributes = File.GetAttributes(directory);
+                        }
+                        catch (FileNotFoundException) { continue; }
+                        catch (DirectoryNotFoundException) { continue; }
+                        catch (Exception ex)
+                        {
+                            RecordPreviewFailure(directory, ex);
+                            continue;
+                        }
+
+                        if ((attributes & FileAttributes.ReparsePoint) != 0)
+                        {
+                            RecordPreviewFailure(directory, new IOException("Skipped a reparse-point directory to avoid traversing outside the selected location."));
+                            continue;
+                        }
+
+                        AddPreviewPath(directory);
+                        pending.Push(directory);
+                    }
+                }
+                catch (FileNotFoundException) { }
+                catch (DirectoryNotFoundException) { }
+                catch (Exception ex)
+                {
+                    RecordPreviewFailure(current, ex);
+                }
+            }
+        }
+
+        internal static CleanOperationResult Clean()
+        {
+            string[] targets;
+            lock (SyncRoot) targets = PreviewCleanList.ToArray();
+            return Clean(targets);
+        }
+
+        internal static CleanOperationResult Clean(IEnumerable<string> paths)
+        {
+            CleanOperationResult result = new CleanOperationResult();
+            if (paths == null) return result;
+
+            string[] pathSnapshot;
+            try
+            {
+                pathSnapshot = paths
+                    .Where(x => !string.IsNullOrWhiteSpace(x))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+            }
+            catch (Exception ex)
+            {
+                AddCleanFailure(result, "<cleanup targets>", ex);
+                return result;
+            }
+
+            // Work from an immutable snapshot. The shared preview lock must not be held while
+            // inspecting or deleting files, otherwise a long cleanup blocks unrelated preview work.
+            List<CleanTarget> targets = new List<CleanTarget>();
+            foreach (string path in pathSnapshot)
+            {
+                FileAttributes attributes;
+                try
+                {
+                    attributes = File.GetAttributes(path);
+                }
+                catch (FileNotFoundException) { result.AlreadyMissing++; continue; }
+                catch (DirectoryNotFoundException) { result.AlreadyMissing++; continue; }
+                catch (Exception ex)
+                {
+                    AddCleanFailure(result, path, ex);
+                    continue;
+                }
+
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    AddCleanFailure(result, path, new IOException("Refusing to delete a reparse-point target."));
+                    continue;
+                }
+
+                targets.Add(new CleanTarget
+                {
+                    Path = path,
+                    Attributes = attributes,
+                    Depth = GetPathDepth(path)
+                });
+            }
+
+            // Delete files before directories, then remove child directories before their parents.
+            // Keep this ordering in the shared helper so UI and silent/profile cleanup behave alike.
+            foreach (CleanTarget target in targets
+                .OrderBy(x => (x.Attributes & FileAttributes.Directory) != 0 ? 1 : 0)
+                .ThenByDescending(x => (x.Attributes & FileAttributes.Directory) != 0 ? x.Depth : 0)
+                .ThenBy(x => x.Path, StringComparer.OrdinalIgnoreCase))
             {
                 try
                 {
-                    if (Directory.Exists(x)) Directory.Delete(x);
-                    if (File.Exists(x)) File.Delete(x);
+                    if ((target.Attributes & FileAttributes.Directory) != 0) Directory.Delete(target.Path);
+                    else File.Delete(target.Path);
                 }
-                catch { continue; }
+                catch (FileNotFoundException) { result.AlreadyMissing++; continue; }
+                catch (DirectoryNotFoundException) { result.AlreadyMissing++; continue; }
+                catch (Exception ex)
+                {
+                    AddCleanFailure(result, target.Path, ex);
+                    continue;
+                }
+
+                try
+                {
+                    File.GetAttributes(target.Path);
+                    AddCleanFailure(result, target.Path, new IOException("The target still exists after the delete operation."));
+                }
+                catch (FileNotFoundException) { result.DeletedPaths.Add(target.Path); }
+                catch (DirectoryNotFoundException) { result.DeletedPaths.Add(target.Path); }
+                catch (Exception ex)
+                {
+                    AddCleanFailure(result, target.Path, new IOException("Could not verify whether the target was removed: " + ex.Message, ex));
+                }
+            }
+
+            if (result.FailureCount > result.Failures.Count)
+            {
+                Logger.LogError("CleanHelper.Clean", string.Format("Additional cleanup failures not shown: {0}.", result.FailureCount - result.Failures.Count), string.Empty);
+            }
+            return result;
+        }
+
+        static int GetPathDepth(string path)
+        {
+            int depth = 0;
+            foreach (char character in path)
+            {
+                if (character == '\\' || character == '/') depth++;
+            }
+            return depth;
+        }
+
+        static void AddCleanFailure(CleanOperationResult result, string path, Exception ex)
+        {
+            string details = path + ": " + (ex == null ? "The item could not be removed." : ex.Message);
+            if (result.AddFailure(details))
+            {
+                Logger.LogError("CleanHelper.Clean", details, ex == null ? string.Empty : ex.StackTrace);
             }
         }
 
         internal static void EmptyRecycleBin()
         {
-            SHEmptyRecycleBin(IntPtr.Zero, null, RecycleFlag.SHERB_NOSOUND | RecycleFlag.SHERB_NOCONFIRMATION);
+            int result = SHEmptyRecycleBin(IntPtr.Zero, null, RecycleFlag.SHERB_NOSOUND | RecycleFlag.SHERB_NOCONFIRMATION);
+            if (result < 0) Marshal.ThrowExceptionForHR(result);
         }
 
         internal static void PreviewTemp()
         {
             PreviewFolder(TempFolder);
-            PreviewSizeToBeFreed += CalculateSize(TempFolder);
         }
 
         internal static void PreviewMinidumps()
         {
             PreviewFolder(Path.Combine(OSDriveWindows, "Minidump"));
-            PreviewSizeToBeFreed += CalculateSize(Path.Combine(OSDriveWindows, "Minidump"));
         }
 
         internal static void PreviewErrorReports()
@@ -191,38 +436,6 @@ namespace Optimizer {
             PreviewFolder(Path.Combine(ProgramData, "Microsoft\\Windows\\WER\\ReportQueue"));
             PreviewFolder(Path.Combine(ProgramData, "Microsoft\\Windows\\WER\\Temp"));
             PreviewFolder(Path.Combine(ProgramData, "Microsoft\\Windows\\WER\\ERC"));
-
-            PreviewSizeToBeFreed += CalculateSize(Path.Combine(ProfileAppDataLocal, "Microsoft\\Windows\\WER\\ReportArchive"));
-            PreviewSizeToBeFreed += CalculateSize(Path.Combine(ProfileAppDataLocal, "Microsoft\\Windows\\WER\\ReportQueue"));
-            PreviewSizeToBeFreed += CalculateSize(Path.Combine(ProfileAppDataLocal, "Microsoft\\Windows\\WER\\Temp"));
-            PreviewSizeToBeFreed += CalculateSize(Path.Combine(ProfileAppDataLocal, "Microsoft\\Windows\\WER\\ERC"));
-            PreviewSizeToBeFreed += CalculateSize(Path.Combine(ProgramData, "Microsoft\\Windows\\WER\\ReportArchive"));
-            PreviewSizeToBeFreed += CalculateSize(Path.Combine(ProgramData, "Microsoft\\Windows\\WER\\ReportQueue"));
-            PreviewSizeToBeFreed += CalculateSize(Path.Combine(ProgramData, "Microsoft\\Windows\\WER\\Temp"));
-            PreviewSizeToBeFreed += CalculateSize(Path.Combine(ProgramData, "Microsoft\\Windows\\WER\\ERC"));
-        }
-
-        internal static ByteSize CalculateSize(string fileOrFolder)
-        {
-            ByteSize totalSize = new ByteSize(0);
-            bool isFolder = Directory.Exists(fileOrFolder);
-
-            try
-            {
-                if (isFolder)
-                {
-                    DirectoryInfo dir = new DirectoryInfo(fileOrFolder);
-                    totalSize += totalSize.AddBytes(dir.EnumerateFiles("*", SearchOption.AllDirectories).Sum(file => file.Length));
-                }
-                else
-                {
-                    FileInfo file = new FileInfo(fileOrFolder);
-                    totalSize = totalSize.AddBytes(file.Length);
-                }
-            }
-            catch { }
-
-            return totalSize;
         }
 
         internal static void PreviewEdgeClean(bool cache, bool cookies, bool seachHistory, bool session)
@@ -232,7 +445,6 @@ namespace Optimizer {
                 foreach (string x in edgeCache)
                 {
                     PreviewFolder(x);
-                    PreviewSizeToBeFreed += CalculateSize(x);
                 }
             }
 
@@ -241,14 +453,12 @@ namespace Optimizer {
                 foreach (string x in edgeCookies)
                 {
                     PreviewFolder(x);
-                    PreviewSizeToBeFreed += CalculateSize(x);
                 }
             }
 
             if (seachHistory)
             {
                 PreviewFolder(edgeHistory);
-                PreviewSizeToBeFreed += CalculateSize(edgeHistory);
             }
 
             if (session)
@@ -256,7 +466,6 @@ namespace Optimizer {
                 foreach (string x in edgeSession)
                 {
                     PreviewFolder(x);
-                    PreviewSizeToBeFreed += CalculateSize(x);
                 }
             }
         }
@@ -266,50 +475,88 @@ namespace Optimizer {
             foreach (string x in ieCache)
             {
                 PreviewFolder(x);
-                PreviewSizeToBeFreed += CalculateSize(x);
             }
+        }
+
+        static string[] GetSubdirectoriesIfPresent(string path)
+        {
+            FileAttributes attributes;
+            try
+            {
+                attributes = File.GetAttributes(path);
+            }
+            catch (FileNotFoundException) { return new string[0]; }
+            catch (DirectoryNotFoundException) { return new string[0]; }
+            catch (Exception ex)
+            {
+                RecordPreviewFailure(path, ex);
+                return new string[0];
+            }
+
+            if ((attributes & FileAttributes.Directory) == 0)
+            {
+                RecordPreviewFailure(path, new IOException("Expected a directory while inspecting browser profiles."));
+                return new string[0];
+            }
+
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                RecordPreviewFailure(path, new IOException("Skipped a reparse-point directory to avoid traversing outside the selected location."));
+                return new string[0];
+            }
+
+            List<string> directories = new List<string>();
+            try
+            {
+                foreach (string directory in Directory.EnumerateDirectories(path, "*", SearchOption.TopDirectoryOnly))
+                {
+                    try
+                    {
+                        FileAttributes childAttributes = File.GetAttributes(directory);
+                        if ((childAttributes & FileAttributes.ReparsePoint) != 0)
+                        {
+                            RecordPreviewFailure(directory, new IOException("Skipped a reparse-point browser profile directory."));
+                            continue;
+                        }
+                        directories.Add(directory);
+                    }
+                    catch (FileNotFoundException) { }
+                    catch (DirectoryNotFoundException) { }
+                    catch (Exception ex)
+                    {
+                        RecordPreviewFailure(directory, ex);
+                    }
+                }
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+            catch (Exception ex)
+            {
+                RecordPreviewFailure(path, ex);
+            }
+
+            return directories.ToArray();
         }
 
         internal static void PreviewFireFoxClean(bool cache, bool cookies, bool searchHistory)
         {
-            if (Directory.Exists(firefoxRoaming))
+            foreach (string x in GetSubdirectoriesIfPresent(firefoxRoaming))
             {
-                foreach (string x in Directory.EnumerateDirectories(firefoxRoaming))
+                if (x.IndexOf("release", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
-                    if (x.ToLowerInvariant().Contains("release"))
-                    {
-                        if (cookies)
-                        {
-                            PreviewFolder(Path.Combine(x, "cookies.sqlite"));
-                            PreviewSizeToBeFreed += CalculateSize(Path.Combine(x, "cookies.sqlite"));
-                        }
-
-                        if (searchHistory)
-                        {
-                            PreviewFolder(Path.Combine(x, "places.sqlite"));
-                            PreviewSizeToBeFreed += CalculateSize(Path.Combine(x, "places.sqlite"));
-                        }
-
-                        if (cache)
-                        {
-                            PreviewFolder(Path.Combine(x, "shader-cache"));
-                            PreviewSizeToBeFreed += CalculateSize(Path.Combine(x, "shader-cache"));
-                        }
-                    }
+                    if (cookies) PreviewFolder(Path.Combine(x, "cookies.sqlite"));
+                    if (searchHistory) PreviewFolder(Path.Combine(x, "places.sqlite"));
+                    if (cache) PreviewFolder(Path.Combine(x, "shader-cache"));
                 }
             }
 
             if (cache)
             {
-                if (Directory.Exists(firefoxLocal))
+                foreach (string x in GetSubdirectoriesIfPresent(firefoxLocal))
                 {
-                    foreach (string x in Directory.EnumerateDirectories(firefoxLocal))
+                    if (x.IndexOf("release", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
-                        if (x.ToLowerInvariant().Contains("release"))
-                        {
-                            PreviewFolder(Path.Combine(x, "cache2"));
-                            PreviewSizeToBeFreed += CalculateSize(Path.Combine(x, "cache2"));
-                        }
+                        PreviewFolder(Path.Combine(x, "cache2"));
                     }
                 }
             }
@@ -322,7 +569,6 @@ namespace Optimizer {
                 foreach (string x in braveUserDataCacheDirs)
                 {
                     PreviewFolder(Path.Combine(braveFolder, x));
-                    PreviewSizeToBeFreed += CalculateSize(Path.Combine(braveFolder, x));
                 }
             }
 
@@ -331,7 +577,6 @@ namespace Optimizer {
                 foreach (string x in braveSessionDirs)
                 {
                     PreviewFolder(x);
-                    PreviewSizeToBeFreed += CalculateSize(x);
                 }
             }
 
@@ -340,7 +585,6 @@ namespace Optimizer {
                 foreach (string x in braveCookiesDirs)
                 {
                     PreviewFolder(x);
-                    PreviewSizeToBeFreed += CalculateSize(x);
                 }
             }
 
@@ -349,14 +593,12 @@ namespace Optimizer {
                 foreach (string x in braveHistoryDirs)
                 {
                     PreviewFolder(x);
-                    PreviewSizeToBeFreed += CalculateSize(x);
                 }
             }
 
             if (passwords)
             {
                 PreviewFolder(bravePasswordsDir);
-                PreviewSizeToBeFreed += CalculateSize(bravePasswordsDir);
             }
         }
 
@@ -367,7 +609,6 @@ namespace Optimizer {
                 foreach (string x in chromeUserDataCacheDirs)
                 {
                     PreviewFolder(Path.Combine(chromeFolder, x));
-                    PreviewSizeToBeFreed += CalculateSize(Path.Combine(chromeFolder, x));
                 }
             }
 
@@ -376,7 +617,6 @@ namespace Optimizer {
                 foreach (string x in chromeSessionDirs)
                 {
                     PreviewFolder(x);
-                    PreviewSizeToBeFreed += CalculateSize(x);
                 }
             }
 
@@ -385,7 +625,6 @@ namespace Optimizer {
                 foreach (string x in chromeCookiesDirs)
                 {
                     PreviewFolder(x);
-                    PreviewSizeToBeFreed += CalculateSize(x);
                 }
             }
 
@@ -394,14 +633,12 @@ namespace Optimizer {
                 foreach (string x in chromeHistoryDirs)
                 {
                     PreviewFolder(x);
-                    PreviewSizeToBeFreed += CalculateSize(x);
                 }
             }
 
             if (passwords)
             {
                 PreviewFolder(chromePasswordsDir);
-                PreviewSizeToBeFreed += CalculateSize(chromePasswordsDir);
             }
         }
     }

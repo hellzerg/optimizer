@@ -29,8 +29,8 @@ namespace Optimizer
         /// </summary>
         private void InitializeComponent()
         {
-            this.Label = new System.Windows.Forms.Label();
-            this.Panel = new System.Windows.Forms.Panel();
+            this.Label = new Optimizer.SettingDescriptionLabel();
+            this.Panel = new Optimizer.SettingDescriptionPanel();
             this.Toggle = new Optimizer.MoonToggle();
             this.Panel.SuspendLayout();
             this.SuspendLayout();
@@ -47,9 +47,6 @@ namespace Optimizer
             this.Label.TabIndex = 1;
             this.Label.Text = "label1";
             this.Label.Click += new System.EventHandler(this.Label_Click);
-            this.Label.MouseEnter += new System.EventHandler(this.Label_MouseEnter);
-            this.Label.MouseLeave += new System.EventHandler(this.Label_MouseLeave);
-            this.Label.MouseHover += new System.EventHandler(this.Label_MouseHover);
             // 
             // Panel
             // 
@@ -90,8 +87,8 @@ namespace Optimizer
         }
 
         #endregion
-        private System.Windows.Forms.Panel Panel;
-        internal System.Windows.Forms.Label Label;
+        private Optimizer.SettingDescriptionPanel Panel;
+        internal Optimizer.SettingDescriptionLabel Label;
         internal MoonToggle Toggle;
     }
 }

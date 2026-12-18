@@ -100,7 +100,14 @@ namespace Optimizer {
 
             for (int i = 0; i < scriptItems.Length; i++)
             {
-                if (!File.Exists(scriptItems[i]))
+                string currentContent = File.Exists(scriptItems[i])
+                    ? File.ReadAllText(scriptItems[i], Encoding.UTF8)
+                    : null;
+
+                // Required scripts are application-owned resources. Refresh existing copies
+                // when an Optimizer update ships a corrected script; do not keep stale files
+                // from an earlier version in ProgramData.
+                if (!string.Equals(currentContent, scriptFiles[i], System.StringComparison.Ordinal))
                 {
                     if (scriptItems[i].Contains("OneDrive"))
                     {

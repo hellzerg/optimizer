@@ -1,4 +1,4 @@
-using Microsoft.Win32;
+﻿using Microsoft.Win32;
 using System;
 using System.IO;
 
@@ -108,7 +108,7 @@ namespace Optimizer {
 
             try
             {
-                using (RegistryKey key = hive.CreateSubKey(subKey, true))
+                using (RegistryKey key = ActivityRegistry.CreateSubKey(hive, subKey, true))
                 {
                     if (key == null) return false;
 
@@ -128,7 +128,7 @@ namespace Optimizer {
                         Array.Copy(BitConverter.GetBytes(DateTime.UtcNow.ToFileTimeUtc()), 0, data, 4, 8);
                     }
 
-                    key.SetValue(valueName, data, RegistryValueKind.Binary);
+                    ActivityRegistry.SetValue(key, valueName, data, RegistryValueKind.Binary);
                     return true;
                 }
             }

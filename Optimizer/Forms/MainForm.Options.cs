@@ -23,6 +23,7 @@ namespace Optimizer {
         OptionsSection _optGeneral, _optAppearance, _optLanguage, _optUpdates, _optTrouble, _optAbout;
         CardPanel _optAccentCard, _optLangCard, _optUpdateCard, _optTroubleCard, _optAboutCard;
         FluentLabel _optAccentTitle, _optAccentHint, _optLangTitle, _optLangHint, _optAppName, _optVersion;
+        Button _optLanguageButton;
         AccentSwatches _optSwatches;
         ToggleCard _dpiAwarenessToggle;
         bool _optLayingOut, _updatingDpiAwarenessToggle;
@@ -39,7 +40,7 @@ namespace Optimizer {
                 LabelText = "High-DPI compatibility",
                 ToggleChecked = OptionsHelper.IsPerMonitorV2DpiEnabled()
             };
-            _dpiAwarenessToggle.Label.Tag = "Adds or removes the PerMonitorV2 setting in Optimizer.exe.config. Restart Optimizer to apply the change.";
+            _dpiAwarenessToggle.Description = "Adds or removes the PerMonitorV2 setting in Optimizer.exe.config. Restart Optimizer to apply the change.";
             _dpiAwarenessToggle.ToggleClicked += DpiAwarenessToggle_ToggleClicked;
 
             ToggleCard[] general = { quickAccessToggle, autoStartToggle, autoUpdateToggle, _dpiAwarenessToggle };
@@ -61,9 +62,21 @@ namespace Optimizer {
             _optLangCard = NewCard(optionsTab);
             _optLangTitle = Mirror(languagesL, _optLangCard, 10.5f, Typography.Weight.Semibold, LabelTone.Primary, LayoutOptionsTab);
             _optLangHint = NewLabel(_optLangCard, 9f, Typography.Weight.Regular, LabelTone.Secondary);
-            Reparent(boxLang, _optLangCard);
-            Reparent(picFlag, _optLangCard);
-            boxLang.Font = Typography.Get(10f, Typography.Weight.Regular);
+            _optLanguageButton = new Button
+            {
+                Name = "languagePickerButton",
+                Tag = "themeable",
+                AutoEllipsis = true,
+                Font = Typography.Get(9.5f, Typography.Weight.Semibold),
+                ImageAlign = ContentAlignment.MiddleLeft,
+                TextAlign = ContentAlignment.MiddleLeft,
+                TextImageRelation = TextImageRelation.ImageBeforeText,
+                Padding = new Padding(Draw.SI(10), 0, Draw.SI(8), 0),
+                Cursor = Cursors.Hand,
+                UseVisualStyleBackColor = false
+            };
+            _optLanguageButton.Click += (s, e) => OpenLanguageSelector();
+            _optLangCard.Controls.Add(_optLanguageButton);
             _optMeasure[_optLangCard] = LayoutOptionsLanguage;
 
             // Updates
@@ -182,6 +195,7 @@ namespace Optimizer {
             _optAccentTitle.Text = T("optAccent", "Accent color");
             _optAccentHint.Text = T("optAccentHint", "Pick a preset or fine-tune it on the color wheel.");
             _optLangHint.Text = T("optLangHint", "Changes apply instantly across the app.");
+            UpdateLanguageButton();
             _optVersion.Text = string.Format(T("optVersion", "Version {0}"), Program.GetCurrentVersionTostring());
             foreach (OptionsAction a in _optActions) a.Desc.Text = T(a.DescKey, a.DescFallback);
             LayoutOptionsTab();
@@ -279,11 +293,10 @@ namespace Optimizer {
         int LayoutOptionsLanguage(int w)
         {
             int pad = Draw.SI(16), inner = w - pad * 2;
-            int comboW = Draw.SI(200), flagW = Draw.SI(30), flagH = Draw.SI(20);
-            int ctrlW = comboW + Draw.SI(10) + flagW;
-            int ch = boxLang.Height;
-            bool side = inner - ctrlW - Draw.SI(16) >= Draw.SI(180);
-            int textW = side ? inner - ctrlW - Draw.SI(16) : inner;
+            int buttonW = Math.Min(Draw.SI(300), inner);
+            int buttonH = Draw.SI(42);
+            bool side = inner - buttonW - Draw.SI(16) >= Draw.SI(180);
+            int textW = side ? inner - buttonW - Draw.SI(16) : inner;
 
             int y = pad;
             int th = WrapHeight(_optLangTitle, _optLangTitle.Text, textW);
@@ -293,24 +306,56 @@ namespace Optimizer {
             Place(_optLangHint, pad, y, textW, hh);
             y += hh;
 
-            int cy;
+            int buttonY;
             if (side)
             {
                 int textH = y - pad;
-                int rowH = Math.Max(textH, ch);
-                cy = pad + (rowH - ch) / 2;
+                int rowH = Math.Max(textH, buttonH);
+                buttonY = pad + (rowH - buttonH) / 2;
                 y = pad + rowH;
             }
             else
             {
                 y += Draw.SI(12);
-                cy = y;
-                y += ch;
+                buttonY = y;
+                y += buttonH;
             }
-            int cx = side ? w - pad - ctrlW : pad;
-            Place(picFlag, cx, cy + (ch - flagH) / 2, flagW, flagH);
-            Place(boxLang, cx + flagW + Draw.SI(10), cy, comboW, ch);
+
+            int buttonX = side ? w - pad - buttonW : pad;
+            Place(_optLanguageButton, buttonX, buttonY, buttonW, buttonH);
             return y + pad;
+        }
+
+        void UpdateLanguageButton()
+        {
+            if (_optLanguageButton == null) return;
+
+            LanguageOption language = LanguageCatalog.Get(OptionsHelper.CurrentOptions.LanguageCode);
+            _optLanguageButton.Image = language.Flag;
+            string languageName = string.Equals(language.NativeName, language.EnglishName, StringComparison.CurrentCultureIgnoreCase)
+                ? language.NativeName
+                : language.NativeName + "  ·  " + language.EnglishName;
+            _optLanguageButton.Text = languageName + "   ▾";
+            _optLanguageButton.AccessibleName = "Language: " + language.EnglishName;
+            _optLanguageButton.AccessibleDescription = "Opens the language selector.";
+        }
+
+        void OpenLanguageSelector()
+        {
+            using (FirstRunForm selector = new FirstRunForm(true))
+            {
+                if (selector.ShowDialog(this) != DialogResult.OK) return;
+                if (selector.SelectedLanguageCode == OptionsHelper.CurrentOptions.LanguageCode) return;
+
+                OptionsHelper.CurrentOptions.LanguageCode = selector.SelectedLanguageCode;
+                OptionsHelper.SaveSettings();
+                OptionsHelper.LoadTranslation();
+                Translate();
+                FixTabHeaderWidth(tabCollection);
+                FixTabHeaderWidth(synapse);
+                FixTabHeaderWidth(netTools);
+                _optLanguageButton.Focus();
+            }
         }
 
         int LayoutOptionsUpdate(int w)

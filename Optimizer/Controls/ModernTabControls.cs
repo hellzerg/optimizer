@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
@@ -6,12 +6,17 @@ using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
 namespace Optimizer {
-    internal enum LabelTone { Primary, Secondary, Accent, Danger, Success }
+    internal enum LabelTone { Primary, Secondary, CompatibilitySupported, NotApplicable, Accent, Danger, Success, Warning }
 
     internal static class Tones {
         internal static Color Success(Palette p)
         {
-            return p.IsDark ? Color.FromArgb(108, 203, 95) : Color.FromArgb(15, 123, 15);
+            return p.IsDark ? Color.FromArgb(72, 220, 92) : Color.FromArgb(0, 139, 24);
+        }
+
+        internal static Color CompatibilitySupported(Palette p)
+        {
+            return p.IsDark ? Color.FromArgb(64, 224, 88) : Color.FromArgb(0, 148, 20);
         }
 
         internal static Color Warning(Palette p)
@@ -19,14 +24,22 @@ namespace Optimizer {
             return p.IsDark ? Color.FromArgb(252, 225, 0) : Color.FromArgb(157, 93, 0);
         }
 
+        internal static Color NotApplicable(Palette p)
+        {
+            return p.IsDark ? Color.FromArgb(168, 168, 168) : Color.FromArgb(104, 104, 104);
+        }
+
         internal static Color Of(LabelTone tone, Palette p)
         {
             switch (tone)
             {
                 case LabelTone.Secondary: return p.TextSecondary;
+                case LabelTone.CompatibilitySupported: return CompatibilitySupported(p);
+                case LabelTone.NotApplicable: return NotApplicable(p);
                 case LabelTone.Accent: return p.AccentText;
                 case LabelTone.Danger: return p.Danger;
                 case LabelTone.Success: return Success(p);
+                case LabelTone.Warning: return Warning(p);
                 default: return p.TextPrimary;
             }
         }

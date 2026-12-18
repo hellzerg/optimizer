@@ -168,7 +168,8 @@ namespace Optimizer {
                         client.Headers.Add("Cache-Control", "no-cache");
                         byte[] images = client.DownloadData(_feedImages);
                         string feed = client.DownloadString(_feedLink);
-                        return Tuple.Create(feed, images);
+                        Dictionary<string, byte[]> externalImages = DownloadMissingSupplementalImages(images);
+                        return Tuple.Create(feed, images, externalImages);
                     }
                 }
                 catch (Exception ex)
@@ -178,7 +179,7 @@ namespace Optimizer {
                 }
             }).ContinueWith(t =>
             {
-                Tuple<string, byte[]> online = t.Status == TaskStatus.RanToCompletion ? t.Result : null;
+                Tuple<string, byte[], Dictionary<string, byte[]>> online = t.Status == TaskStatus.RanToCompletion ? t.Result : null;
                 OnUi(() =>
                 {
                     try
@@ -193,15 +194,25 @@ namespace Optimizer {
             }, TaskScheduler.Default);
         }
 
-        void ApplyFeed(Tuple<string, byte[]> online)
+        void ApplyFeed(Tuple<string, byte[], Dictionary<string, byte[]>> online)
         {
             if (online != null)
             {
                 try
                 {
+                    _feedExternalImages = online.Item3 ?? new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
                     using (ZipArchive zip = new ZipArchive(new MemoryStream(online.Item2)))
                     {
-                        PopulateFeed(online.Item1, name => zip.Entries.First(ifn => ifn.Name == name).Open());
+                        PopulateFeed(online.Item1, name =>
+                        {
+                            ZipArchiveEntry entry = zip.Entries.FirstOrDefault(ifn => string.Equals(ifn.Name, name, StringComparison.OrdinalIgnoreCase));
+                            if (entry != null) return entry.Open();
+
+                            byte[] externalImage;
+                            return _feedExternalImages.TryGetValue(name, out externalImage)
+                                ? new MemoryStream(externalImage, false)
+                                : null;
+                        });
                     }
                     return;
                 }
@@ -210,7 +221,81 @@ namespace Optimizer {
                     Logger.LogError("MainForm.GetFeed", ex.ToString(), string.Empty);
                 }
             }
+
+            _feedExternalImages = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
             PopulateEmbeddedFeed();
+        }
+
+        Dictionary<string, byte[]> DownloadMissingSupplementalImages(byte[] imageArchive)
+        {
+            Dictionary<string, byte[]> result = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+
+            try
+            {
+                HashSet<string> archiveEntries;
+                using (ZipArchive zip = new ZipArchive(new MemoryStream(imageArchive)))
+                {
+                    archiveEntries = new HashSet<string>(zip.Entries.Select(x => x.Name), StringComparer.OrdinalIgnoreCase);
+                }
+
+                foreach (AppInfo app in SupplementalApps)
+                {
+                    if (string.IsNullOrWhiteSpace(app.Image)) continue;
+
+                    Uri imageUri;
+                    if (!Uri.TryCreate(app.Image, UriKind.Absolute, out imageUri) || !string.Equals(imageUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string fileName = Path.GetFileName(imageUri.AbsolutePath);
+                    if (string.IsNullOrWhiteSpace(fileName) || archiveEntries.Contains(fileName)) continue;
+
+                    byte[] image = DownloadFeedImage(imageUri);
+                    if (image != null) result[fileName] = image;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("MainForm.GetFeedImages", ex.Message, ex.StackTrace);
+            }
+
+            return result;
+        }
+
+        static byte[] DownloadFeedImage(Uri imageUri)
+        {
+            const int MaxImageBytes = 1024 * 1024;
+
+            try
+            {
+                HttpWebRequest request = WebRequest.CreateHttp(imageUri);
+                request.Timeout = 5000;
+                request.ReadWriteTimeout = 5000;
+                request.UserAgent = "Optimizer";
+
+                using (WebResponse response = request.GetResponse())
+                {
+                    if (response.ContentLength > MaxImageBytes) return null;
+
+                    using (Stream input = response.GetResponseStream())
+                    using (MemoryStream output = new MemoryStream())
+                    {
+                        byte[] buffer = new byte[81920];
+                        int read;
+                        while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                        {
+                            if (output.Length + read > MaxImageBytes) return null;
+                            output.Write(buffer, 0, read);
+                        }
+
+                        return output.ToArray();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("MainForm.GetFeedImage", ex.Message, ex.StackTrace);
+                return null;
+            }
         }
 
         void UpdateAppsOperationButtons()

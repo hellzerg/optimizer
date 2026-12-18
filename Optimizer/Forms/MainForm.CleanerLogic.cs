@@ -20,6 +20,7 @@ namespace Optimizer {
         int[] _cleanItemCat = new int[0];
         long[] _cleanItemSize = new long[0];
         string[] _cleanCatNames = new string[0];
+        int _cleanPreviewFailureCount;
         bool _cleanBusy, _cleanBulk;
 
         string[] CleanCategoryNames()
@@ -56,11 +57,11 @@ namespace Optimizer {
 
         void ResetCleanPreview()
         {
-            CleanHelper.PreviewSizeToBeFreed = new ByteSize(0);
-            CleanHelper.PreviewCleanList.Clear();
+            CleanHelper.ResetPreviewState();
             listCleanPreview.Items.Clear();
             _cleanItemCat = new int[0];
             _cleanItemSize = new long[0];
+            _cleanPreviewFailureCount = 0;
             _cleanBreakdown.SetRows(null);
         }
 
@@ -81,59 +82,144 @@ namespace Optimizer {
 
             Task.Run(() =>
             {
+                string[] items;
+                int[] cats;
+                long[] sizes;
+                int previewFailureCount;
+                string[] previewFailureDetails;
+                BreakdownRow[] breakdownRows;
+
                 try
                 {
-                    if (temp) CleanHelper.PreviewTemp();
-                    if (dumps) CleanHelper.PreviewMinidumps();
-                    if (wer) CleanHelper.PreviewErrorReports();
-                    CleanHelper.PreviewChromeClean(chrome[0], chrome[1], chrome[2], chrome[3], chrome[4]);
-                    CleanHelper.PreviewFireFoxClean(fox[0], fox[1], fox[2]);
-                    CleanHelper.PreviewEdgeClean(edge[0], edge[1], edge[2], edge[3]);
-                    CleanHelper.PreviewBraveClean(brave[0], brave[1], brave[2], brave[3], brave[4]);
-                    if (ie) CleanHelper.PreviewInternetExplorerCache();
+                    lock (CleanHelper.SyncRoot)
+                    {
+                        CleanHelper.ResetPreviewState();
+                        if (temp) CleanHelper.TryPreview("Temporary files", () => CleanHelper.PreviewTemp());
+                        if (dumps) CleanHelper.TryPreview("Minidumps", () => CleanHelper.PreviewMinidumps());
+                        if (wer) CleanHelper.TryPreview("Windows error reports", () => CleanHelper.PreviewErrorReports());
+                        CleanHelper.TryPreview("Google Chrome", () => CleanHelper.PreviewChromeClean(chrome[0], chrome[1], chrome[2], chrome[3], chrome[4]));
+                        CleanHelper.TryPreview("Mozilla Firefox", () => CleanHelper.PreviewFireFoxClean(fox[0], fox[1], fox[2]));
+                        CleanHelper.TryPreview("Microsoft Edge", () => CleanHelper.PreviewEdgeClean(edge[0], edge[1], edge[2], edge[3]));
+                        CleanHelper.TryPreview("Brave", () => CleanHelper.PreviewBraveClean(brave[0], brave[1], brave[2], brave[3], brave[4]));
+                        if (ie) CleanHelper.TryPreview("Internet Explorer cache", () => CleanHelper.PreviewInternetExplorerCache());
+
+                        items = CleanHelper.PreviewCleanList
+                            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+                            .ToArray();
+
+                        cats = new int[items.Length];
+                        sizes = new long[items.Length];
+                        for (int i = 0; i < items.Length; i++)
+                        {
+                            cats[i] = ClassifyCleanPath(items[i]);
+                            try
+                            {
+                                FileAttributes attributes = File.GetAttributes(items[i]);
+                                if ((attributes & FileAttributes.Directory) == 0)
+                                {
+                                    sizes[i] = new FileInfo(items[i]).Length;
+                                }
+                            }
+                            catch (FileNotFoundException) { }
+                            catch (DirectoryNotFoundException) { }
+                            catch (Exception ex)
+                            {
+                                CleanHelper.RecordPreviewFailure(items[i], ex);
+                            }
+                        }
+
+                        previewFailureCount = CleanHelper.PreviewFailureCount;
+                        previewFailureDetails = CleanHelper.GetPreviewFailureDetails();
+                        CleanHelper.ResetPreviewState();
+                    }
+
+                    // Aggregate category totals once off the UI thread, rather than rescanning the
+                    // complete file list for every category while the UI thread is rendering it.
+                    int[] categoryCounts = new int[_cleanCatNames.Length];
+                    long[] categoryBytes = new long[_cleanCatNames.Length];
+                    for (int i = 0; i < cats.Length; i++)
+                    {
+                        int category = cats[i];
+                        if (category < 0 || category >= categoryCounts.Length) continue;
+                        categoryCounts[category]++;
+                        categoryBytes[category] += sizes[i];
+                    }
+
+                    List<BreakdownRow> rows = new List<BreakdownRow>();
+                    for (int category = 0; category < categoryCounts.Length; category++)
+                    {
+                        if (categoryCounts[category] == 0) continue;
+                        rows.Add(new BreakdownRow
+                        {
+                            Name = _cleanCatNames[category],
+                            Items = categoryCounts[category],
+                            Bytes = categoryBytes[category],
+                            State = CheckState.Checked,
+                            Tint = CleanTints[category]
+                        });
+                    }
+                    breakdownRows = rows.ToArray();
                 }
                 catch (Exception ex)
                 {
                     Logger.LogError("MainForm.AnalyzeCleaner", ex.Message, ex.StackTrace);
+                    CleanHelper.ResetPreviewState();
+                    UI(() =>
+                    {
+                        SetCleanBusy(false, T("cleanerPreviewFailed", "Could not complete the preview. See Optimizer.log for details."));
+                        _cleanStatus.Tone = LabelTone.Danger;
+                        UpdateCleanSelection();
+                        LayoutCleanerTab();
+                    });
+                    return;
                 }
 
-                string[] items = CleanHelper.PreviewCleanList.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
-                int[] cats = new int[items.Length];
-                long[] sizes = new long[items.Length];
-                for (int i = 0; i < items.Length; i++)
+                foreach (string detail in previewFailureDetails)
                 {
-                    cats[i] = ClassifyCleanPath(items[i]);
-                    try { if (File.Exists(items[i])) sizes[i] = new FileInfo(items[i]).Length; } catch { }
+                    Logger.LogError("MainForm.AnalyzeCleaner", detail, string.Empty);
+                }
+                if (previewFailureCount > previewFailureDetails.Length)
+                {
+                    Logger.LogError("MainForm.AnalyzeCleaner", string.Format("Additional preview failures not shown: {0}.", previewFailureCount - previewFailureDetails.Length), string.Empty);
                 }
 
                 UI(() =>
                 {
                     _cleanItemCat = cats;
                     _cleanItemSize = sizes;
+                    _cleanPreviewFailureCount = previewFailureCount;
                     _cleanBulk = true;
                     listCleanPreview.BeginUpdate();
-                    listCleanPreview.Items.AddRange(items);
-                    for (int i = 0; i < items.Length; i++) listCleanPreview.SetItemChecked(i, true);
-                    listCleanPreview.EndUpdate();
-                    _cleanBulk = false;
+                    try
+                    {
+                        listCleanPreview.Items.AddRange(items);
+                        for (int i = 0; i < items.Length; i++) listCleanPreview.SetItemChecked(i, true);
+                    }
+                    finally
+                    {
+                        listCleanPreview.EndUpdate();
+                        _cleanBulk = false;
+                    }
 
-                    _cleanBreakdown.SetRows(Enumerable.Range(0, _cleanCatNames.Length)
-                        .Where(c => cats.Contains(c))
-                        .Select(c => new BreakdownRow
-                        {
-                            Name = _cleanCatNames[c],
-                            Items = cats.Count(x => x == c),
-                            Bytes = Enumerable.Range(0, items.Length).Where(i => cats[i] == c).Sum(i => sizes[i]),
-                            State = CheckState.Checked,
-                            Tint = CleanTints[c]
-                        }));
+                    _cleanBreakdown.SetRows(breakdownRows);
 
-                    SetCleanBusy(false, items.Length == 0
-                        ? T("cleanerNothing", "Nothing to clean in the selected locations.")
-                        : string.Format(T("cleanerFound", "{0} items found in {1} categories"), items.Length, _cleanBreakdown.Rows.Count));
+                    string status = previewFailureCount > 0
+                        ? string.Format(T("cleanerPreviewIncomplete", "Preview incomplete: found {0} item(s), but couldn't inspect {1} location(s)."), items.Length, previewFailureCount)
+                        : items.Length == 0
+                            ? T("cleanerNothing", "Nothing to clean in the selected locations.")
+                            : string.Format(T("cleanerFound", "{0} items found in {1} categories"), items.Length, _cleanBreakdown.Rows.Count);
+
+                    SetCleanBusy(false, status);
+                    if (previewFailureCount > 0)
+                    {
+                        _cleanStatus.Tone = items.Length == 0 ? LabelTone.Danger : LabelTone.Accent;
+                    }
                     UpdateCleanSelection();
                     LayoutCleanerTab();
-                    then?.Invoke();
+
+                    // Never auto-delete from an incomplete preview. Let the user inspect it and
+                    // explicitly press Clean after the partial result is displayed.
+                    if (previewFailureCount == 0) then?.Invoke();
                 });
             });
         }
@@ -148,6 +234,14 @@ namespace Optimizer {
             }
 
             List<int> idx = listCleanPreview.CheckedIndices.Cast<int>().ToList();
+            if (idx.Count == 0 && !checkBin.Checked)
+            {
+                _cleanStatus.Tone = LabelTone.Secondary;
+                _cleanStatus.Text = T("cleanerNothingSelected", "No items selected. Select items to clean or enable Recycle Bin cleanup.");
+                return;
+            }
+
+            int previewFailureCount = _cleanPreviewFailureCount;
             if (idx.Count > 0)
             {
                 long total = idx.Sum(i => i < _cleanItemSize.Length ? _cleanItemSize[i] : 0);
@@ -155,39 +249,109 @@ namespace Optimizer {
                 if (FluentMessageBox.Show(this, msg, cleanDriveB.Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             }
 
-            string[] targets = idx.Select(i => listCleanPreview.Items[i].ToString())
-                .OrderBy(x => Directory.Exists(x) ? 1 : 0)
-                .ThenByDescending(x => x.Count(ch => ch == '\\'))
-                .ToArray();
-            long[] sizes = idx.Select(i => i < _cleanItemSize.Length ? _cleanItemSize[i] : 0).ToArray();
+            // Keep path inspection and deletion ordering off the UI thread; CleanHelper orders
+            // files and deepest directories consistently for both UI and silent cleanup.
+            string[] targets = idx.Select(i => listCleanPreview.Items[i].ToString()).ToArray();
             Dictionary<string, long> sizeOf = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-            for (int i = 0; i < idx.Count; i++) sizeOf[listCleanPreview.Items[idx[i]].ToString()] = sizes[i];
+            for (int i = 0; i < idx.Count; i++)
+            {
+                int itemIndex = idx[i];
+                sizeOf[listCleanPreview.Items[itemIndex].ToString()] = itemIndex < _cleanItemSize.Length ? _cleanItemSize[itemIndex] : 0;
+            }
             bool bin = checkBin.Checked;
 
             SetCleanBusy(true, T("cleanerCleaning", "Cleaning…"));
             Thread worker = new Thread(() =>
             {
-                long freed = 0;
+                CleanHelper.CleanOperationResult result = new CleanHelper.CleanOperationResult();
+                Exception recycleBinError = null;
                 try
                 {
-                    if (bin) CleanHelper.EmptyRecycleBin();
-                    CleanHelper.PreviewCleanList.Clear();
-                    CleanHelper.PreviewCleanList.AddRange(targets);
-                    CleanHelper.Clean();
-                    foreach (string t in targets)
-                        if (!File.Exists(t) && !Directory.Exists(t)) freed += sizeOf[t];
+                    if (bin)
+                    {
+                        try { CleanHelper.EmptyRecycleBin(); }
+                        catch (Exception ex)
+                        {
+                            recycleBinError = ex;
+                            Logger.LogError("MainForm.CleanSelected.RecycleBin", ex.Message, ex.StackTrace);
+                        }
+                    }
+
+                    result = CleanHelper.Clean(targets);
                 }
                 catch (Exception ex)
                 {
                     Logger.LogError("MainForm.CleanSelected", ex.Message, ex.StackTrace);
+                    result.AddFailure(ex.Message);
+                }
+
+                long freed = 0;
+                foreach (string deletedPath in result.DeletedPaths)
+                {
+                    long size;
+                    if (sizeOf.TryGetValue(deletedPath, out size)) freed += size;
                 }
 
                 UI(() =>
                 {
                     ResetCleanPreview();
                     SetCleanBusy(false, null);
-                    _cleanStatus.Tone = LabelTone.Success;
-                    _cleanStatus.Text = string.Format(T("cleanerFreed", "Done. Freed {0}"), ByteSize.FromBytes(freed));
+
+                    int deletedCount = result.DeletedPaths.Count;
+                    int failedCount = result.FailureCount;
+                    string status;
+                    if (failedCount == 0 && recycleBinError == null)
+                    {
+                        _cleanStatus.Tone = previewFailureCount > 0 ? LabelTone.Accent : LabelTone.Success;
+                        if (deletedCount == 0 && bin)
+                        {
+                            status = T("cleanerRecycleBinCompleted", "Recycle Bin emptied; its reclaimed space isn't included in the estimate.");
+                        }
+                        else if (deletedCount == 0 && result.AlreadyMissing > 0)
+                        {
+                            status = T("cleanerNothing", "Nothing to clean in the selected locations.");
+                        }
+                        else
+                        {
+                            status = string.Format(T("cleanerFreed", "Done. Estimated space reclaimed: {0}"), ByteSize.FromBytes(freed));
+                            if (bin)
+                            {
+                                status += " " + T("cleanerRecycleBinCompleted", "Recycle Bin emptied; its reclaimed space isn't included in the estimate.");
+                            }
+                        }
+                    }
+                    else if (failedCount > 0)
+                    {
+                        _cleanStatus.Tone = LabelTone.Danger;
+                        status = deletedCount > 0
+                            ? string.Format(T("cleanerCleanupPartial", "Partially completed: removed {0} item(s), estimated space reclaimed {1}; {2} item(s) couldn't be removed."), deletedCount, ByteSize.FromBytes(freed), failedCount)
+                            : string.Format(T("cleanerCleanupFailed", "Cleanup failed: {0} item(s) couldn't be removed."), failedCount);
+                        if (recycleBinError != null)
+                        {
+                            status += " " + T("cleanerRecycleBinFailed", "The Recycle Bin couldn't be emptied.");
+                        }
+                        else if (bin)
+                        {
+                            status += " " + T("cleanerRecycleBinCompleted", "Recycle Bin emptied; its reclaimed space isn't included in the estimate.");
+                        }
+                    }
+                    else
+                    {
+                        _cleanStatus.Tone = LabelTone.Danger;
+                        status = deletedCount > 0
+                            ? string.Format(T("cleanerFreed", "Done. Estimated space reclaimed: {0}"), ByteSize.FromBytes(freed)) + " " + T("cleanerRecycleBinFailed", "The Recycle Bin couldn't be emptied.")
+                            : T("cleanerRecycleBinFailed", "The Recycle Bin couldn't be emptied.");
+                    }
+
+                    if (previewFailureCount > 0)
+                    {
+                        status += " " + string.Format(
+                            T("cleanerCleanupPreviewIncomplete", "{0} location(s) could not be inspected, so some files may remain."),
+                            previewFailureCount);
+                        if (failedCount == 0 && recycleBinError == null) _cleanStatus.Tone = LabelTone.Accent;
+                    }
+
+                    _cleanStatus.Text = status;
                     UpdateCleanSelection();
                     LayoutCleanerTab();
                 });

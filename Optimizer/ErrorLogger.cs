@@ -13,6 +13,8 @@ namespace Optimizer {
 
         private static void LogErrorSilent(string functionName, string errorMessage, string errorStackTrace)
         {
+            if (_silentReportLog == null) return;
+
             _silentReportLog.AppendLine(string.Format("[ERROR] [{0}] in function [{1}]", DateTime.Now.ToString(), functionName));
             _silentReportLog.AppendLine();
             _silentReportLog.AppendLine(errorMessage);
@@ -24,6 +26,8 @@ namespace Optimizer {
 
         internal static void LogInfoSilent(string message)
         {
+            if (_silentReportLog == null) return;
+
             _silentReportLog.AppendLine($"[OK] {message}");
             _silentReportLog.AppendLine();
         }
@@ -49,8 +53,39 @@ namespace Optimizer {
             catch { }
         }
 
+        internal static void LogWarning(string functionName, string warningMessage)
+        {
+            if (Program.SILENT_MODE)
+            {
+                if (_silentReportLog == null) return;
+                _silentReportLog.AppendLine(string.Format("[WARNING] [{0}] in function [{1}]", DateTime.Now.ToString(), functionName));
+                _silentReportLog.AppendLine();
+                _silentReportLog.AppendLine(warningMessage);
+                _silentReportLog.AppendLine();
+                return;
+            }
+
+            try
+            {
+                lock (_logSync)
+                {
+                    EnsureLogHeader();
+
+                    StringBuilder entry = new StringBuilder();
+                    entry.AppendLine(string.Format("[WARNING] [{0}] in function [{1}]", DateTime.Now.ToString(), functionName));
+                    entry.AppendLine();
+                    entry.AppendLine(warningMessage);
+                    entry.AppendLine();
+                    entry.AppendLine();
+                    File.AppendAllText(ErrorLogFile, entry.ToString());
+                }
+            }
+            catch { }
+        }
+
         internal static void LogError(string functionName, string errorMessage, string errorStackTrace)
         {
+            ActivityLogService.MarkFailure(functionName, errorMessage);
             if (Program.SILENT_MODE)
             {
                 LogErrorSilent(functionName, errorMessage, errorStackTrace);

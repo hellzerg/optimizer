@@ -247,6 +247,8 @@ namespace Optimizer {
         public bool? ExcludeDrivers { get; set; }
         public bool? DisableTelemetryServices { get; set; }
         public bool? DisablePrivacyOptions { get; set; }
+        public bool? DisableBiometrics { get; set; }
+        public bool? DisableLocationServices { get; set; }
         public bool? DisableCortana { get; set; }
         public bool? DisableSensorServices { get; set; }
         public bool? DisableWindowsInk { get; set; }
@@ -258,6 +260,8 @@ namespace Optimizer {
         public bool? EnableLongPaths { get; set; }
         public bool? RemoveCastToDevice { get; set; }
         public bool? EnableGamingMode { get; set; }
+        public bool? EnableHAGS { get; set; }
+        public bool? ReverseMouseWheel { get; set; }
         public bool? RestoreClassicPhotoViewer { get; set; }
         public bool? DisableModernStandby { get; set; }
         public bool? HideTaskbarWeather { get; set; }

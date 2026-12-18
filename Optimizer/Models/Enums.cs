@@ -106,6 +106,9 @@
         VN, // vietnamese
         UR, // urdu
         ID, // indonesian
-        HR // croatian
+        HR, // croatian
+        BS, // bosnian
+        SR, // serbian (Latin script)
+        SL  // slovenian
     }
 }

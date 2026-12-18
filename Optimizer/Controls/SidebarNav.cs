@@ -24,7 +24,7 @@ namespace Optimizer {
 
         public enum Glyph {
             Default, Shield, Windows, Gear, Apps, Rocket, Download, Broom, Pulse, Globe, Wrench, Chip, Puzzle, Options,
-            Refresh, Search, Power, Help, Heart, Code, Chat, Document, Bug, Bulb, User, Lock, Eye, Drive
+            Refresh, Search, Power, Help, Heart, Code, Chat, Document, Bug, Bulb, User, Lock, Eye, Drive, History
         }
 
         public SidebarNav()
@@ -502,6 +502,15 @@ namespace Optimizer {
                             new PointF(x + w * 0.62f, y + h * 0.3f), new PointF(x + w * 0.82f, y + h * 0.3f) });
                         g.DrawLine(pen, x + w * 0.33f, y + h * 0.55f, x + w * 0.67f, y + h * 0.55f);
                         g.DrawLine(pen, x + w * 0.33f, y + h * 0.75f, x + w * 0.67f, y + h * 0.75f);
+                        break;
+                    case Glyph.History:
+                        {
+                            RectangleF clock = new RectangleF(x + 2, y + 2, w - 4, h - 4);
+                            g.DrawArc(pen, clock, -42, 314);
+                            g.DrawLine(pen, x + w * 0.5f, y + h * 0.5f, x + w * 0.5f, y + h * 0.25f);
+                            g.DrawLine(pen, x + w * 0.5f, y + h * 0.5f, x + w * 0.72f, y + h * 0.62f);
+                            g.DrawLines(pen, new[] { new PointF(x + w * 0.14f, y + h * 0.16f), new PointF(x + w * 0.14f, y + h * 0.42f), new PointF(x + w * 0.38f, y + h * 0.42f) });
+                        }
                         break;
                     case Glyph.Bug:
                         g.DrawEllipse(pen, x + w * 0.28f, y + h * 0.3f, w * 0.44f, h * 0.62f);

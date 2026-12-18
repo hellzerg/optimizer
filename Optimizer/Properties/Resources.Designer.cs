@@ -204,6 +204,27 @@ namespace Optimizer.Properties {
             }
         }
         
+        internal static System.Drawing.Bitmap bosnia {
+            get {
+                object obj = ResourceManager.GetObject("bosnia", resourceCulture);
+                return ((global::System.Drawing.Bitmap)(obj));
+            }
+        }
+        
+        internal static System.Drawing.Bitmap serbia {
+            get {
+                object obj = ResourceManager.GetObject("serbia", resourceCulture);
+                return ((global::System.Drawing.Bitmap)(obj));
+            }
+        }
+        
+        internal static System.Drawing.Bitmap slovenia {
+            get {
+                object obj = ResourceManager.GetObject("slovenia", resourceCulture);
+                return ((global::System.Drawing.Bitmap)(obj));
+            }
+        }
+        
         /// <summary>
         ///   Looks up a localized string similar to {
         ///	&quot;subSystem&quot;: &quot;Systém&quot;,
@@ -669,6 +690,24 @@ namespace Optimizer.Properties {
         internal static string HR {
             get {
                 return ResourceManager.GetString("HR", resourceCulture);
+            }
+        }
+        
+        internal static string BS {
+            get {
+                return ResourceManager.GetString("BS", resourceCulture);
+            }
+        }
+        
+        internal static string SR {
+            get {
+                return ResourceManager.GetString("SR", resourceCulture);
+            }
+        }
+        
+        internal static string SL {
+            get {
+                return ResourceManager.GetString("SL", resourceCulture);
             }
         }
         
@@ -1306,7 +1345,8 @@ namespace Optimizer.Properties {
         ///	&quot;txtBitness&quot;: &quot;您正在使用 {BITS}&quot;,
         ///	&quot;btnFind&quot;: &quot;尋找&quot;,
         ///	&quot;btnKill&quot;: &quot;結束&quot;,
-        ///	&quot;trayUnlocker&quot;: &quot;檔案控制&quot;,        /// [rest of string was truncated]&quot;;.
+        ///	&quot;trayUnlocker&quot;: &quot;檔案控制&quot;,
+        /// [rest of string was truncated]&quot;;.
         /// </summary>
         internal static string TW {
             get {

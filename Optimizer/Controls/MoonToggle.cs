@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -9,9 +9,15 @@ namespace Optimizer {
     /// Windows 11 style toggle switch.
     /// </summary>
     public sealed class MoonToggle : CheckBox, IThemeable {
+        const int WmContextMenu = 0x007B;
+
         bool solidStyle = true;
         bool _hover;
         bool _pressed;
+        bool _userInputActive;
+
+        internal event EventHandler ContextMenuRequested;
+        internal bool UserInputActive { get { return _userInputActive; } }
 
         [Browsable(true)]
         public override string Text
@@ -53,12 +59,44 @@ namespace Optimizer {
         }
 
         protected override void OnCheckedChanged(EventArgs e) { Invalidate(); base.OnCheckedChanged(e); }
-        protected override void OnMouseEnter(EventArgs eventargs) { _hover = true; Invalidate(); base.OnMouseEnter(eventargs); }
-        protected override void OnMouseLeave(EventArgs eventargs) { _hover = false; _pressed = false; Invalidate(); base.OnMouseLeave(eventargs); }
+
+        internal void NotifyAccessibleMetadataChanged()
+        {
+            if (!IsHandleCreated) return;
+
+            AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
+            AccessibilityNotifyClients(AccessibleEvents.DescriptionChange, -1);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WmContextMenu && ContextMenuRequested != null)
+            {
+                ContextMenuRequested(this, EventArgs.Empty);
+                m.Result = IntPtr.Zero;
+                return;
+            }
+
+            base.WndProc(ref m);
+        }
+
+        internal void SetHovered(bool hovered)
+        {
+            if (_hover == hovered && (hovered || !_pressed)) return;
+
+            _hover = hovered;
+            if (!hovered) _pressed = false;
+            Invalidate();
+        }
 
         protected override void OnMouseDown(MouseEventArgs mevent)
         {
-            if (mevent.Button == MouseButtons.Left) { _pressed = true; Invalidate(); }
+            if (mevent.Button == MouseButtons.Left)
+            {
+                _userInputActive = true;
+                _pressed = true;
+                Invalidate();
+            }
             base.OnMouseDown(mevent);
         }
 
@@ -67,6 +105,21 @@ namespace Optimizer {
             _pressed = false;
             Invalidate();
             base.OnMouseUp(mevent);
+            _userInputActive = false;
+        }
+
+        protected override void OnKeyDown(KeyEventArgs kevent)
+        {
+            if (kevent.KeyCode == Keys.Space || kevent.KeyCode == Keys.Enter)
+                _userInputActive = true;
+            base.OnKeyDown(kevent);
+        }
+
+        protected override void OnKeyUp(KeyEventArgs kevent)
+        {
+            base.OnKeyUp(kevent);
+            if (kevent.KeyCode == Keys.Space || kevent.KeyCode == Keys.Enter)
+                _userInputActive = false;
         }
 
         protected override void OnPaint(PaintEventArgs pevent)

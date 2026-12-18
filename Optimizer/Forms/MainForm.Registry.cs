@@ -4,22 +4,30 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
+using System.Globalization;
 using System.Windows.Forms;
 
 namespace Optimizer {
     public sealed partial class MainForm {
+        enum RegistryDetectionState { Detected, NotDetected, Unknown }
+
         sealed class RegistryItem {
             public MoonCheck Check;
             public RegistryTile Tile;
             public FluentLabel Desc, Badge;
             public string DescKey, DescFallback;
-            public Func<bool> IsBlocked;
+            public Func<RegistryDetectionState> Inspect;
+            public RegistryDetectionState State = RegistryDetectionState.Unknown;
             public bool IsFirewall;
         }
 
         readonly List<RegistryItem> _regItems = new List<RegistryItem>();
-        CardPanel _regItemsCard, _regApplyCard;
+        CardPanel _regItemsCard, _regSvcHostCard, _regApplyCard;
         FluentLabel _regIntro, _regItemsCap, _regDetected, _regRestartHint, _regCount, _regStatus;
+        FluentLabel _regSvcHostTitle, _regSvcHostHint, _regSvcHostStatus;
+        ToggleCard _regSvcHostToggle;
+        ulong _regSvcHostRamKb;
+        bool _regSvcHostRestartPending;
         LinkLabel _regToggleAll, _regSelectDetected;
         bool _regLayingOut;
 
@@ -39,12 +47,33 @@ namespace Optimizer {
             _regToggleAll.LinkClicked += (s, e) =>
             {
                 bool select = _regItems.Any(i => !i.Check.Checked);
-                foreach (RegistryItem i in _regItems) i.Check.Checked = select;
+                bool wasLayingOut = _regLayingOut;
+                _regLayingOut = true;
+                try
+                {
+                    foreach (RegistryItem i in _regItems) i.Check.Checked = select;
+                }
+                finally
+                {
+                    _regLayingOut = wasLayingOut;
+                }
+                UpdateRegistrySelection();
             };
             _regSelectDetected = NewLink(_regItemsCard);
             _regSelectDetected.LinkClicked += (s, e) =>
             {
-                foreach (RegistryItem i in _regItems) i.Check.Checked = i.Badge.Visible;
+                RefreshRegistryState();
+                bool wasLayingOut = _regLayingOut;
+                _regLayingOut = true;
+                try
+                {
+                    foreach (RegistryItem i in _regItems) i.Check.Checked = i.State == RegistryDetectionState.Detected;
+                }
+                finally
+                {
+                    _regLayingOut = wasLayingOut;
+                }
+                UpdateRegistrySelection();
             };
 
             const string explorer = "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer";
@@ -57,6 +86,21 @@ namespace Optimizer {
             AddRegistryItem(checkContextMenu, "regDescContextMenu", "Restores the right-click menu in File Explorer and on the desktop.", () => PolicySet(explorer, "NoViewContextMenu"));
             AddRegistryItem(checkRegistryEditor, "regDescRegistryEditor", "Allows Registry Editor to open again.", () => PolicySet(system, "DisableRegistryTools"));
             AddRegistryItem(checkFirewall, "regDescFirewall", "Turns Windows Firewall back on for the current network profile.", FirewallOff).IsFirewall = true;
+
+            _regSvcHostCard = NewCard(registryFixerTab);
+            _regSvcHostCard.Visible = false;
+            _regSvcHostTitle = NewLabel(_regSvcHostCard, 10.5f, Typography.Weight.Semibold, LabelTone.Primary);
+            _regSvcHostHint = NewLabel(_regSvcHostCard, 9f, Typography.Weight.Regular, LabelTone.Secondary);
+            _regSvcHostToggle = new ToggleCard
+            {
+                Name = "svcHostSplittingToggle",
+                Tag = "themeable",
+                LabelText = "Enable service host splitting"
+            };
+            _regSvcHostToggle.Description = "Separates eligible Windows services into individual svchost.exe processes. This improves isolation and per-service diagnostics but increases memory use. Changes take effect after a Windows restart.";
+            _regSvcHostToggle.ToggleClicked += RegSvcHostSplittingToggle_ToggleClicked;
+            _regSvcHostCard.Controls.Add(_regSvcHostToggle);
+            _regSvcHostStatus = NewLabel(_regSvcHostCard, 9f, Typography.Weight.Semibold, LabelTone.Secondary);
 
             _regApplyCard = NewCard(registryFixerTab);
             Reparent(checkRestartExplorer, _regApplyCard);
@@ -72,22 +116,40 @@ namespace Optimizer {
 
             regFixB.Click += (s, e) =>
             {
-                int restored = _regItems.Count(i => i.Check.Checked);
+                RegistryItem[] selected = _regItems.Where(i => i.Check.Checked).ToArray();
                 RefreshRegistryState();
-                _regStatus.Text = string.Format(T("regDone", "Done. {0} item(s) restored."), restored);
+
+                int stillDetected = selected.Count(i => i.State == RegistryDetectionState.Detected);
+                int unknown = selected.Count(i => i.State == RegistryDetectionState.Unknown);
+                if (stillDetected > 0 || unknown > 0)
+                {
+                    _regStatus.Tone = unknown > 0 ? LabelTone.Accent : LabelTone.Danger;
+                    _regStatus.Text = string.Format(
+                        T("regFixVerification", "Processed {0} selected setting(s). Still detected: {1}; unable to verify: {2}."),
+                        selected.Length,
+                        stillDetected,
+                        unknown);
+                }
+                else
+                {
+                    _regStatus.Tone = LabelTone.Success;
+                    _regStatus.Text = string.Format(T("regDone", "Done. {0} item(s) restored."), selected.Length);
+                }
+
                 _regStatus.Visible = true;
                 LayoutRegistryTab();
             };
 
             registryFixerTab.VisibleChanged += (s, e) => { if (registryFixerTab.Visible) RefreshRegistryState(); };
+            Shown += (s, e) => RefreshRegistryState();
             registryFixerTab.ResumeLayout(false);
             registryFixerTab.Layout += (s, e) => LayoutRegistryTab();
             RefreshRegistryState();
         }
 
-        RegistryItem AddRegistryItem(MoonCheck check, string descKey, string descFallback, Func<bool> isBlocked)
+        RegistryItem AddRegistryItem(MoonCheck check, string descKey, string descFallback, Func<RegistryDetectionState> inspect)
         {
-            RegistryItem item = new RegistryItem { Check = check, DescKey = descKey, DescFallback = descFallback, IsBlocked = isBlocked };
+            RegistryItem item = new RegistryItem { Check = check, DescKey = descKey, DescFallback = descFallback, Inspect = inspect };
             item.Tile = new RegistryTile(check);
             _regItemsCard.Controls.Add(item.Tile);
             Reparent(check, item.Tile);
@@ -112,6 +174,10 @@ namespace Optimizer {
             _regIntro.Text = T("regIntro", "Malware or restrictive policies can lock you out of common Windows tools. Select what to restore, then click Fix.");
             _regItemsCap.Text = T("regItemsCap", "Restore access to");
             _regSelectDetected.Text = T("regSelectDetected", "Select detected");
+            _regSvcHostTitle.Text = T("profilesAdvancedSvchostSplitting", "Service host process splitting");
+            _regSvcHostHint.Text = T("regSvcHostHint", "Windows can run eligible services in separate svchost.exe processes. This improves isolation and per-service diagnostics, but increases memory use. Restart Windows after changing this setting.");
+            _regSvcHostToggle.LabelText = T("profilesPreviewSvchostEnable", "Enable service host process splitting");
+            _regSvcHostToggle.Description = _regSvcHostHint.Text;
             foreach (RegistryItem i in _regItems)
             {
                 i.Desc.Text = T(i.DescKey, i.DescFallback);
@@ -129,61 +195,216 @@ namespace Optimizer {
             LayoutRegistryTab();
         }
 
-        static bool PolicySet(string path, string name)
+        static RegistryDetectionState PolicySet(string path, string name)
         {
             try
             {
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(path))
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(path, false))
                 {
-                    object v = key == null ? null : key.GetValue(name);
-                    return v is int && (int)v != 0;
+                    if (key == null) return RegistryDetectionState.NotDetected;
+
+                    object value = key.GetValue(name, null);
+                    if (value == null) return RegistryDetectionState.NotDetected;
+                    if (!(value is int))
+                    {
+                        Logger.LogError("MainForm.PolicySet", string.Format("Unexpected registry value type for HKCU\\{0}\\{1}: {2}.", path, name, value.GetType().FullName), string.Empty);
+                        return RegistryDetectionState.Unknown;
+                    }
+
+                    return (int)value != 0 ? RegistryDetectionState.Detected : RegistryDetectionState.NotDetected;
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                return false;
+                Logger.LogError("MainForm.PolicySet", ex.Message, ex.StackTrace);
+                return RegistryDetectionState.Unknown;
             }
         }
 
-        static bool FirewallOff()
+        static RegistryDetectionState FirewallOff()
         {
-            try
+            bool inspectionFailed = false;
+            int readableProfiles = 0;
+            foreach (string profile in new[] { "DomainProfile", "StandardProfile", "PublicProfile" })
             {
-                foreach (string profile in new[] { "StandardProfile", "PublicProfile" })
+                string path = @"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\" + profile;
+                try
                 {
-                    using (RegistryKey key = Registry.LocalMachine.OpenSubKey("SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\" + profile))
+                    using (RegistryKey key = Registry.LocalMachine.OpenSubKey(path, false))
                     {
-                        object v = key == null ? null : key.GetValue("EnableFirewall");
-                        if (v is int && (int)v == 0) return true;
+                        if (key == null)
+                        {
+                            inspectionFailed = true;
+                            Logger.LogError("MainForm.FirewallOff", "Firewall profile registry key is missing: " + path, string.Empty);
+                            continue;
+                        }
+
+                        object value = key.GetValue("EnableFirewall", null);
+                        if (value == null)
+                        {
+                            inspectionFailed = true;
+                            Logger.LogError("MainForm.FirewallOff", "EnableFirewall registry value is missing: " + path, string.Empty);
+                            continue;
+                        }
+                        if (!(value is int))
+                        {
+                            inspectionFailed = true;
+                            Logger.LogError("MainForm.FirewallOff", string.Format("Unexpected EnableFirewall registry value type in {0}: {1}.", path, value.GetType().FullName), string.Empty);
+                            continue;
+                        }
+
+                        readableProfiles++;
+                        if ((int)value == 0) return RegistryDetectionState.Detected;
                     }
                 }
+                catch (Exception ex)
+                {
+                    inspectionFailed = true;
+                    Logger.LogError("MainForm.FirewallOff", ex.Message, ex.StackTrace);
+                }
             }
-            catch { }
-            return false;
+
+            // Do not infer a healthy firewall from missing profile keys or from a partial read.
+            return inspectionFailed || readableProfiles != 3
+                ? RegistryDetectionState.Unknown
+                : RegistryDetectionState.NotDetected;
         }
 
         void RefreshRegistryState()
         {
             if (_regItemsCard == null) return;
+
             int detected = 0;
-            foreach (RegistryItem i in _regItems)
+            int unknown = 0;
+            foreach (RegistryItem item in _regItems)
             {
-                bool blocked = i.IsBlocked();
-                i.Badge.Visible = blocked;
-                if (blocked) detected++;
+                item.State = item.Inspect();
+                bool showBadge = item.State != RegistryDetectionState.NotDetected;
+                item.Badge.Visible = showBadge;
+                item.Badge.Text = item.State == RegistryDetectionState.Unknown
+                    ? T("regUnknown", "Unable to inspect")
+                    : item.IsFirewall ? T("regFirewallOff", "Turned off") : T("regBlocked", "Blocked");
+                item.Badge.Tone = item.State == RegistryDetectionState.Unknown ? LabelTone.Accent : LabelTone.Danger;
+
+                if (item.State == RegistryDetectionState.Detected) detected++;
+                else if (item.State == RegistryDetectionState.Unknown) unknown++;
             }
+
             if (detected > 0)
             {
                 _regDetected.Tone = LabelTone.Danger;
                 _regDetected.Text = string.Format(T("regDetected", "{0} restriction(s) detected on this PC"), detected);
+                if (unknown > 0)
+                {
+                    _regDetected.Text += " · " + string.Format(T("regUnknownCount", "{0} setting(s) couldn't be inspected; their status is unknown."), unknown);
+                }
+            }
+            else if (unknown > 0)
+            {
+                _regDetected.Tone = LabelTone.Accent;
+                _regDetected.Text = string.Format(T("regUnknownCount", "{0} setting(s) couldn't be inspected; their status is unknown."), unknown);
             }
             else
             {
                 _regDetected.Tone = LabelTone.Success;
                 _regDetected.Text = T("regNoneDetected", "No restrictions detected");
             }
+
             _regSelectDetected.Visible = detected > 0;
+            RefreshSvcHostSplittingState();
             UpdateRegistrySelection();
+        }
+
+        static bool IsSvcHostSplittingSupported()
+        {
+            return SystemCompatibility.SupportsServiceHostSplitting(SystemProfileDetector.ReadWindowsIdentity());
+        }
+
+        void RefreshSvcHostSplittingState()
+        {
+            if (_regSvcHostCard == null) return;
+
+            bool supported = IsSvcHostSplittingSupported();
+            _regSvcHostCard.Visible = supported;
+            if (!supported)
+            {
+                return;
+            }
+
+            ulong totalMemoryKb;
+            bool splittingEnabled;
+            string error;
+            if (!Utilities.TryGetSvcHostProcessSplittingState(out totalMemoryKb, out splittingEnabled, out error))
+            {
+                _regSvcHostRamKb = 0;
+                _regSvcHostToggle.SetToggleCheckedSilently(false);
+                _regSvcHostToggle.Enabled = false;
+                _regSvcHostStatus.Tone = LabelTone.Danger;
+                _regSvcHostStatus.Text = T("regSvcHostUnavailable", "Unable to detect physical RAM or read the current service-host splitting setting.");
+                _regSvcHostToggle.Description = _regSvcHostHint.Text + " " + _regSvcHostStatus.Text;
+                return;
+            }
+
+            _regSvcHostRamKb = totalMemoryKb;
+            bool canEnable = totalMemoryKb > Utilities.DefaultSvcHostSplitThresholdInKb;
+            _regSvcHostToggle.SetToggleCheckedSilently(splittingEnabled);
+            // Low-memory Windows clients already use grouped service hosts by default. Do not
+            // offer an action that would claim to enable splitting when the standard threshold cannot be met.
+            _regSvcHostToggle.Enabled = splittingEnabled || canEnable;
+
+            string state = splittingEnabled
+                ? T("profilesPreviewEnabled", "Enabled")
+                : T("profilesPreviewDisabled", "Disabled");
+            string ram = (totalMemoryKb / 1024d / 1024d).ToString("0.#", CultureInfo.CurrentCulture);
+            _regSvcHostStatus.Text = string.Format(
+                "{0} · {1}: {2} GiB",
+                state,
+                T("ram", "Memory"),
+                ram);
+            _regSvcHostStatus.Tone = splittingEnabled ? LabelTone.Success : LabelTone.Secondary;
+
+            if (!canEnable && !splittingEnabled)
+            {
+                _regSvcHostStatus.Text += " · " + T("regSvcHostLowMemory", "Windows automatically groups services on systems with 3.5 GiB RAM or less; enabling splitting is unavailable on this PC.");
+            }
+
+            if (_regSvcHostRestartPending)
+            {
+                _regSvcHostStatus.Text += " · " + T("restartAndApply", "Restart to apply changes");
+                _regSvcHostStatus.Tone = LabelTone.Accent;
+            }
+
+            _regSvcHostToggle.Description = _regSvcHostHint.Text + " " + _regSvcHostStatus.Text;
+        }
+
+        void RegSvcHostSplittingToggle_ToggleClicked(object sender, EventArgs e)
+        {
+            bool enable = _regSvcHostToggle.ToggleChecked;
+            if (enable && _regSvcHostRamKb <= Utilities.DefaultSvcHostSplitThresholdInKb)
+            {
+                _regSvcHostToggle.SetToggleCheckedSilently(false);
+                RefreshRegistryState();
+                FluentMessageBox.Show(
+                    string.Format(
+                        T("regSvcHostEnableRequiresMemory", "Windows only uses the standard service-host splitting behavior when physical RAM is greater than 3.5 GiB. This PC has {0} GiB. No registry change was made."),
+                        (_regSvcHostRamKb / 1024d / 1024d).ToString("0.#", CultureInfo.CurrentCulture)),
+                    "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            string error;
+            if (!Utilities.TrySetSvcHostProcessSplitting(enable, out _, out error))
+            {
+                RefreshRegistryState();
+                FluentMessageBox.Show(
+                    T("registryWriteFailed", "Windows denied access or could not update this setting. Check administrator permissions and organization-managed policies.") +
+                    Environment.NewLine + Environment.NewLine + error,
+                    "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            _regSvcHostRestartPending = true;
+            RefreshRegistryState();
         }
 
         void UpdateRegistrySelection()
@@ -217,6 +438,13 @@ namespace Optimizer {
                 Place(_regItemsCard, margin, y, innerW, h1);
                 y += h1 + gap;
 
+                if (LayoutUtil.IsShown(_regSvcHostCard))
+                {
+                    int serviceHostHeight = LayoutRegistrySvcHost(innerW);
+                    Place(_regSvcHostCard, margin, y, innerW, serviceHostHeight);
+                    y += serviceHostHeight + gap;
+                }
+
                 int h2 = LayoutRegistryApply(innerW);
                 Place(_regApplyCard, margin, y, innerW, h2);
                 y += h2;
@@ -247,8 +475,9 @@ namespace Optimizer {
             }
             Place(_regItemsCap, pad, y, Math.Max(0, lx - pad), Draw.SI(24));
             y += Draw.SI(26);
-            Place(_regDetected, pad, y, inner, _regDetected.PreferredHeight);
-            y += _regDetected.PreferredHeight + Draw.SI(12);
+            int detectedHeight = WrapHeight(_regDetected, _regDetected.Text, inner);
+            Place(_regDetected, pad, y, inner, detectedHeight);
+            y += detectedHeight + Draw.SI(12);
 
             int cols = inner >= Draw.SI(620) ? 2 : 1;
             int tg = Draw.SI(8);
@@ -283,6 +512,25 @@ namespace Optimizer {
             int dh = WrapHeight(i.Desc, i.Desc.Text, inner - indent);
             Place(i.Desc, pad + indent, y, inner - indent, dh);
             return y + dh + Draw.SI(12);
+        }
+
+        int LayoutRegistrySvcHost(int w)
+        {
+            int pad = Draw.SI(16), inner = w - pad * 2, y = pad;
+            Place(_regSvcHostTitle, pad, y, inner, Draw.SI(24));
+            y += Draw.SI(26);
+
+            int hintHeight = WrapHeight(_regSvcHostHint, _regSvcHostHint.Text, inner);
+            Place(_regSvcHostHint, pad, y, inner, hintHeight);
+            y += hintHeight + Draw.SI(8);
+
+            int toggleHeight = Math.Max(Draw.SI(40), _regSvcHostToggle.GetPreferredSize(Size.Empty).Height);
+            Place(_regSvcHostToggle, pad, y, inner, toggleHeight);
+            y += toggleHeight + Draw.SI(4);
+
+            int statusHeight = WrapHeight(_regSvcHostStatus, _regSvcHostStatus.Text, inner);
+            Place(_regSvcHostStatus, pad, y, inner, statusHeight);
+            return y + statusHeight + pad;
         }
 
         int LayoutRegistryApply(int w)

@@ -18,6 +18,7 @@ namespace Optimizer {
         FluentButton _fhBrowse, _fhFind, _fhKill;
         MoonCheck _fhSelectAll;
         LockerList _fhList;
+        List<FileHandlesDropTarget> _fhDropTargets;
         bool _fhLayingOut, _fhBusy, _fhSyncAll;
         string _fhLastPath;
 
@@ -31,7 +32,6 @@ namespace Optimizer {
                 Padding = cleanerTab.Padding,
                 UseVisualStyleBackColor = false,
                 AutoScroll = true,
-                AllowDrop = true,
                 Text = T("trayUnlocker", "File Handles")
             };
             fileHandlesTab.SuspendLayout();
@@ -74,13 +74,13 @@ namespace Optimizer {
             _fhList.CheckedChanged += (s, e) => UpdateFileHandlesState();
             _fhList.RowActivated += (s, row) => RevealInExplorer(row.Path);
 
-            // drop anywhere on the page, including over the cards and the text box
-            foreach (Control c in new Control[] { fileHandlesTab, _fhPickCard, _fhListCard, _fhPath, _fhList })
-            {
-                c.AllowDrop = true;
-                c.DragEnter += FileHandles_DragEnter;
-                c.DragDrop += FileHandles_DragDrop;
-            }
+            // When Optimizer is launched elevated, OLE/WinForms IDropTarget drag-and-drop
+            // from Explorer (medium integrity) to Optimizer (high integrity) is blocked
+            // by UIPI. Use the legacy HDROP/WM_DROPFILES path and allow only the two
+            // required shell messages on each File Handles child window.
+            _fhDropTargets = new List<FileHandlesDropTarget>();
+            EnableFileHandlesDropTargets(fileHandlesTab);
+            fileHandlesTab.Disposed += (s, e) => DisposeFileHandlesDropTargets();
 
             // TabPages.Insert is broken before the handle exists, so re-append the pages that follow Cleaner
             int at = tabCollection.TabPages.IndexOf(cleanerTab);
@@ -114,18 +114,158 @@ namespace Optimizer {
             LayoutFileHandlesTab();
         }
 
-        void FileHandles_DragEnter(object sender, DragEventArgs e)
+        void EnableFileHandlesDropTargets(Control control)
         {
-            string[] files = e.Data.GetDataPresent(DataFormats.FileDrop) ? e.Data.GetData(DataFormats.FileDrop) as string[] : null;
-            e.Effect = files != null && files.Length > 0 && File.Exists(files[0]) ? DragDropEffects.Link : DragDropEffects.None;
+            if (control == null) return;
+
+            _fhDropTargets.Add(new FileHandlesDropTarget(control, FileHandles_Dropped));
+            foreach (Control child in control.Controls)
+                EnableFileHandlesDropTargets(child);
         }
 
-        void FileHandles_DragDrop(object sender, DragEventArgs e)
+        void DisposeFileHandlesDropTargets()
         {
-            string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
-            if (files == null || files.Length == 0) return;
-            _fhPath.Text = files[0];
-            FindFileLockers(files[0]);
+            if (_fhDropTargets == null) return;
+            foreach (FileHandlesDropTarget target in _fhDropTargets)
+                target.Dispose();
+            _fhDropTargets.Clear();
+            _fhDropTargets = null;
+        }
+
+        void FileHandles_Dropped(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+
+            _fhPath.Text = path;
+            FindFileLockers(path);
+        }
+
+        private sealed class FileHandlesDropTarget : NativeWindow, IDisposable
+        {
+            const int WM_DROPFILES = 0x0233;
+            const uint WM_COPYGLOBALDATA = 0x0049;
+            const uint MSGFLT_ALLOW = 1;
+
+            readonly Control _control;
+            readonly Action<string> _onDrop;
+            IntPtr _attachedHandle;
+            bool _disposed;
+
+            [DllImport("shell32.dll")]
+            static extern void DragAcceptFiles(IntPtr hWnd, bool accept);
+
+            [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+            static extern uint DragQueryFile(IntPtr drop, uint fileIndex, StringBuilder fileName, uint fileNameCapacity);
+
+            [DllImport("shell32.dll")]
+            static extern void DragFinish(IntPtr drop);
+
+            [DllImport("user32.dll", SetLastError = true)]
+            static extern bool ChangeWindowMessageFilterEx(IntPtr hWnd, uint message, uint action, IntPtr changeFilterStruct);
+
+            internal FileHandlesDropTarget(Control control, Action<string> onDrop)
+            {
+                _control = control ?? throw new ArgumentNullException(nameof(control));
+                _onDrop = onDrop ?? throw new ArgumentNullException(nameof(onDrop));
+                _control.HandleCreated += Control_HandleCreated;
+                _control.HandleDestroyed += Control_HandleDestroyed;
+                _control.Disposed += Control_Disposed;
+                if (_control.IsHandleCreated) Attach();
+            }
+
+            void Control_HandleCreated(object sender, EventArgs e) => Attach();
+
+            void Control_HandleDestroyed(object sender, EventArgs e) => Detach();
+
+            void Control_Disposed(object sender, EventArgs e) => Dispose();
+
+            void Attach()
+            {
+                if (_disposed || !_control.IsHandleCreated) return;
+                IntPtr hwnd = _control.Handle;
+                if (_attachedHandle == hwnd) return;
+
+                Detach();
+
+                // WM_COPYGLOBALDATA (0x0049) is used by Explorer's legacy HDROP
+                // transfer on current Windows versions. Do not allow WM_COPYDATA or
+                // arbitrary OLE messages; the exception is scoped to these controls.
+                if (!ChangeWindowMessageFilterEx(hwnd, WM_DROPFILES, MSGFLT_ALLOW, IntPtr.Zero))
+                    Logger.LogError("FileHandles.DropTarget", "Could not allow WM_DROPFILES for a File Handles control. Error: " + Marshal.GetLastWin32Error(), string.Empty);
+                if (!ChangeWindowMessageFilterEx(hwnd, WM_COPYGLOBALDATA, MSGFLT_ALLOW, IntPtr.Zero))
+                    Logger.LogError("FileHandles.DropTarget", "Could not allow WM_COPYGLOBALDATA for a File Handles control. Error: " + Marshal.GetLastWin32Error(), string.Empty);
+
+                DragAcceptFiles(hwnd, true);
+                AssignHandle(hwnd);
+                _attachedHandle = hwnd;
+            }
+
+            void Detach()
+            {
+                if (_attachedHandle == IntPtr.Zero) return;
+                DragAcceptFiles(_attachedHandle, false);
+                if (Handle != IntPtr.Zero) ReleaseHandle();
+                _attachedHandle = IntPtr.Zero;
+            }
+
+            protected override void WndProc(ref Message message)
+            {
+                if (message.Msg == WM_DROPFILES)
+                {
+                    ProcessDrop(message.WParam);
+                    message.Result = IntPtr.Zero;
+                    return;
+                }
+
+                base.WndProc(ref message);
+            }
+
+            void ProcessDrop(IntPtr drop)
+            {
+                string selectedPath = null;
+                try
+                {
+                    if (drop == IntPtr.Zero) return;
+
+                    const uint allFiles = 0xFFFFFFFF;
+                    uint count = DragQueryFile(drop, allFiles, null, 0);
+                    for (uint i = 0; i < count; i++)
+                    {
+                        uint length = DragQueryFile(drop, i, null, 0);
+                        if (length == 0 || length > 32767) continue;
+
+                        StringBuilder buffer = new StringBuilder(checked((int)length + 1));
+                        if (DragQueryFile(drop, i, buffer, (uint)buffer.Capacity) == 0) continue;
+
+                        string candidate = buffer.ToString();
+                        if (File.Exists(candidate))
+                        {
+                            selectedPath = candidate;
+                            break;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogError("FileHandles.ProcessDrop", ex.Message, ex.StackTrace);
+                }
+                finally
+                {
+                    if (drop != IntPtr.Zero) DragFinish(drop);
+                }
+
+                if (selectedPath != null) _onDrop(selectedPath);
+            }
+
+            public void Dispose()
+            {
+                if (_disposed) return;
+                _disposed = true;
+                _control.HandleCreated -= Control_HandleCreated;
+                _control.HandleDestroyed -= Control_HandleDestroyed;
+                _control.Disposed -= Control_Disposed;
+                Detach();
+            }
         }
 
         void BrowseLockedFile()
