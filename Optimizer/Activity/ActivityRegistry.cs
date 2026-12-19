@@ -4,14 +4,12 @@ using System;
 using System.Globalization;
 using System.Linq;
 
-namespace Optimizer
-{
+namespace Optimizer {
     /// <summary>
     /// Registry mutation facade. Calls are transparent when no audit scope is active; during an
     /// audited operation the previous and applied values are captured for conflict-safe restoration.
     /// </summary>
-    internal static class ActivityRegistry
-    {
+    internal static class ActivityRegistry {
         internal static void SetValue(string keyName, string valueName, object value)
         {
             if (!ActivityLogService.IsRecording)

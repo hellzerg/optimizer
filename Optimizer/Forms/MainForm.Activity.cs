@@ -4,10 +4,8 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace Optimizer
-{
-    public sealed partial class MainForm
-    {
+namespace Optimizer {
+    public sealed partial class MainForm {
         TabPage activityTab;
         ActivityHistoryControl _activityHistory;
         readonly Dictionary<ToggleCard, ActivityLogScope> _toggleActivityScopes = new Dictionary<ToggleCard, ActivityLogScope>();

@@ -21,7 +21,8 @@ namespace Optimizer {
         internal string ComponentName { get; private set; }
 
         internal TweakCompatibilityResult(CompatibilityState state, TweakCompatibilityReason reason = TweakCompatibilityReason.None,
-            int? minimumBuild = null, string componentName = null) {
+            int? minimumBuild = null, string componentName = null)
+        {
             State = state;
             Reason = reason;
             MinimumBuild = minimumBuild;
@@ -54,13 +55,15 @@ namespace Optimizer {
             "leftTaskbarSw", "chatSw", "stickersSw", "snapAssistSw", "classicContextSw", "compactModeSw", "copilotSw"
         };
 
-        internal static IEnumerable<string> GetSettingNames() {
+        internal static IEnumerable<string> GetSettingNames()
+        {
             foreach (string name in GeneralSettings) yield return name;
             foreach (string name in Windows10And11Settings) yield return name;
             foreach (string name in Windows11Settings) yield return name;
         }
 
-        internal static TweakCompatibilityResult Evaluate(string settingName, SystemProfile profile) {
+        internal static TweakCompatibilityResult Evaluate(string settingName, SystemProfile profile)
+        {
             if (string.IsNullOrWhiteSpace(settingName))
                 return new TweakCompatibilityResult(CompatibilityState.Unknown);
 
@@ -77,13 +80,15 @@ namespace Optimizer {
             if (GeneralSettings.Contains(settingName))
                 return EvaluateGeneral(settingName, profile, windows, isWindows10, isWindows11);
 
-            if (Windows10And11Settings.Contains(settingName)) {
+            if (Windows10And11Settings.Contains(settingName))
+            {
                 if (!isWindows10 && !isWindows11)
                     return new TweakCompatibilityResult(CompatibilityState.NotApplicable, TweakCompatibilityReason.Windows10Or11);
                 return EvaluateWindows10And11(settingName, profile, windows, isWindows10, isWindows11);
             }
 
-            if (Windows11Settings.Contains(settingName)) {
+            if (Windows11Settings.Contains(settingName))
+            {
                 if (!isWindows11)
                     return new TweakCompatibilityResult(CompatibilityState.NotApplicable, TweakCompatibilityReason.Windows11);
                 return EvaluateWindows11(settingName, windows);
@@ -93,12 +98,15 @@ namespace Optimizer {
         }
 
         static TweakCompatibilityResult EvaluateGeneral(string name, SystemProfile profile, WindowsIdentityInfo windows,
-            bool isWindows10, bool isWindows11) {
-            switch (name) {
+            bool isWindows10, bool isWindows11)
+        {
+            switch (name)
+            {
                 case "homegroupSw":
                     if (windows.OptimizerVersion == WindowsVersion.Windows7 || windows.OptimizerVersion == WindowsVersion.Windows8)
                         return Supported();
-                    if (isWindows10) {
+                    if (isWindows10)
+                    {
                         if (!windows.Build.HasValue) return Unknown();
                         return windows.Build.Value >= 17134 ? NotApplicable(TweakCompatibilityReason.WindowsVersion) : Supported();
                     }
@@ -130,8 +138,10 @@ namespace Optimizer {
         }
 
         static TweakCompatibilityResult EvaluateWindows10And11(string name, SystemProfile profile,
-            WindowsIdentityInfo windows, bool isWindows10, bool isWindows11) {
-            switch (name) {
+            WindowsIdentityInfo windows, bool isWindows10, bool isWindows11)
+        {
+            switch (name)
+            {
                 case "hideWeatherSw":
                     return RequireWindows10Build(windows, isWindows10, 19043);
 
@@ -198,8 +208,10 @@ namespace Optimizer {
             }
         }
 
-        static TweakCompatibilityResult EvaluateWindows11(string name, WindowsIdentityInfo windows) {
-            switch (name) {
+        static TweakCompatibilityResult EvaluateWindows11(string name, WindowsIdentityInfo windows)
+        {
+            switch (name)
+            {
                 case "stickersSw":
                 case "copilotSw":
                     return RequireWindows11Build(windows, 22621);
@@ -214,25 +226,29 @@ namespace Optimizer {
             }
         }
 
-        static bool IsNewsInterestsEdition(string edition) {
+        static bool IsNewsInterestsEdition(string edition)
+        {
             return edition.StartsWith("Pro", StringComparison.OrdinalIgnoreCase) ||
                 edition.StartsWith("Professional", StringComparison.OrdinalIgnoreCase) ||
                 edition.StartsWith("Enterprise", StringComparison.OrdinalIgnoreCase) ||
                 edition.StartsWith("Education", StringComparison.OrdinalIgnoreCase);
         }
 
-        static TweakCompatibilityResult RequireService(SystemProfile profile, string serviceName) {
+        static TweakCompatibilityResult RequireService(SystemProfile profile, string serviceName)
+        {
             if (profile == null || !profile.ServiceInventoryAvailable || profile.ServiceNames == null)
                 return Unknown();
             return profile.ServiceNames.Contains(serviceName)
                 ? Supported() : NotApplicable(TweakCompatibilityReason.Component, null, serviceName);
         }
 
-        static TweakCompatibilityResult RequireAnyService(SystemProfile profile, params string[] serviceNames) {
+        static TweakCompatibilityResult RequireAnyService(SystemProfile profile, params string[] serviceNames)
+        {
             if (profile == null || !profile.ServiceInventoryAvailable || profile.ServiceNames == null)
                 return Unknown();
 
-            for (int i = 0; i < serviceNames.Length; i++) {
+            for (int i = 0; i < serviceNames.Length; i++)
+            {
                 if (profile.ServiceNames.Contains(serviceNames[i]))
                     return Supported();
             }
@@ -240,34 +256,40 @@ namespace Optimizer {
             return NotApplicable(TweakCompatibilityReason.Component, null, string.Join(" / ", serviceNames));
         }
 
-        static TweakCompatibilityResult EvaluateCapability(bool? capability, TweakCompatibilityReason reason) {
+        static TweakCompatibilityResult EvaluateCapability(bool? capability, TweakCompatibilityReason reason)
+        {
             if (!capability.HasValue) return Unknown();
             return capability.Value ? Supported() : NotApplicable(reason);
         }
 
-        static TweakCompatibilityResult RequireWindows10Build(WindowsIdentityInfo windows, bool isWindows10, int minimumBuild) {
+        static TweakCompatibilityResult RequireWindows10Build(WindowsIdentityInfo windows, bool isWindows10, int minimumBuild)
+        {
             if (!isWindows10) return NotApplicable(TweakCompatibilityReason.WindowsVersion);
             if (!windows.Build.HasValue) return Unknown();
             return windows.Build.Value >= minimumBuild
                 ? Supported() : NotApplicable(TweakCompatibilityReason.MinimumBuild, minimumBuild);
         }
 
-        static TweakCompatibilityResult RequireWindows11Build(WindowsIdentityInfo windows, int minimumBuild) {
+        static TweakCompatibilityResult RequireWindows11Build(WindowsIdentityInfo windows, int minimumBuild)
+        {
             if (!windows.Build.HasValue) return Unknown();
             return windows.Build.Value >= minimumBuild
                 ? Supported() : NotApplicable(TweakCompatibilityReason.MinimumBuild, minimumBuild);
         }
 
-        static TweakCompatibilityResult Supported() {
+        static TweakCompatibilityResult Supported()
+        {
             return new TweakCompatibilityResult(CompatibilityState.Supported);
         }
 
-        static TweakCompatibilityResult Unknown() {
+        static TweakCompatibilityResult Unknown()
+        {
             return new TweakCompatibilityResult(CompatibilityState.Unknown);
         }
 
         static TweakCompatibilityResult NotApplicable(TweakCompatibilityReason reason, int? minimumBuild = null,
-            string componentName = null) {
+            string componentName = null)
+        {
             return new TweakCompatibilityResult(CompatibilityState.NotApplicable, reason, minimumBuild, componentName);
         }
     }

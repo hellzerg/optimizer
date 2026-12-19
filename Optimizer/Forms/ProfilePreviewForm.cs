@@ -218,7 +218,8 @@ namespace Optimizer {
 
         FluentButton CreateButton(string text, ButtonKind kind)
         {
-            return new FluentButton {
+            return new FluentButton
+            {
                 Text = text,
                 Kind = kind,
                 Font = Typography.Get(9f, Typography.Weight.Semibold),
@@ -241,7 +242,8 @@ namespace Optimizer {
 
             for (int i = 0; i < _metrics.Length; i++)
             {
-                MetricView metric = new MetricView {
+                MetricView metric = new MetricView
+                {
                     Card = new CardPanel(),
                     Count = CreateLabel(16f, Typography.Weight.Semibold, tones[i]),
                     Caption = CreateLabel(8.5f, Typography.Weight.Regular, LabelTone.Secondary)
@@ -284,7 +286,8 @@ namespace Optimizer {
             List<ProfilePreviewItem> items = _plan.Items.Where(item => item.Status == status).ToList();
             if (items.Count == 0) return;
 
-            SectionView section = new SectionView {
+            SectionView section = new SectionView
+            {
                 Card = new CardPanel(),
                 Heading = CreateLabel(10f, Typography.Weight.Semibold, tone),
                 Rows = new List<RowView>()
@@ -309,7 +312,8 @@ namespace Optimizer {
                 && !string.IsNullOrEmpty(item.ReasonKey);
             bool isAction = item.Status == ProfilePreviewStatus.Action;
             int height = hasReason ? Draw.SI(82) : (isAction ? Draw.SI(70) : Draw.SI(56));
-            RowView row = new RowView {
+            RowView row = new RowView
+            {
                 Surface = new PreviewRowSurface(),
                 Name = CreateLabel(9f, Typography.Weight.Semibold, LabelTone.Primary),
                 Details = CreateLabel(8.25f, Typography.Weight.Regular, LabelTone.Secondary),

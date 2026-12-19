@@ -77,12 +77,14 @@ namespace Optimizer {
             [In] ref Guid interfaceId,
             [Out, MarshalAs(UnmanagedType.Interface)] out IShellItem item);
 
-        internal static string ShowDialog(IWin32Window owner, string title, string initialPath = null) {
+        internal static string ShowDialog(IWin32Window owner, string title, string initialPath = null)
+        {
             IFileOpenDialog dialog = null;
             IShellItem initialFolder = null;
             IShellItem selectedFolder = null;
 
-            try {
+            try
+            {
                 dialog = (IFileOpenDialog)new FileOpenDialog();
 
                 FileOpenOptions options;
@@ -93,13 +95,16 @@ namespace Optimizer {
                 if (!string.IsNullOrWhiteSpace(title)) dialog.SetTitle(title);
 
                 string path = string.IsNullOrWhiteSpace(initialPath) ? null : initialPath.Trim().Trim('"');
-                if (!string.IsNullOrEmpty(path) && Directory.Exists(path)) {
-                    try {
+                if (!string.IsNullOrEmpty(path) && Directory.Exists(path))
+                {
+                    try
+                    {
                         Guid shellItemId = typeof(IShellItem).GUID;
                         SHCreateItemFromParsingName(path, IntPtr.Zero, ref shellItemId, out initialFolder);
                         dialog.SetFolder(initialFolder);
                     }
-                    catch (COMException) {
+                    catch (COMException)
+                    {
                         // A stale or inaccessible initial path should not prevent folder selection.
                     }
                 }
@@ -111,15 +116,18 @@ namespace Optimizer {
 
                 dialog.GetResult(out selectedFolder);
                 IntPtr displayName = IntPtr.Zero;
-                try {
+                try
+                {
                     selectedFolder.GetDisplayName(SigdnFileSystemPath, out displayName);
                     return Marshal.PtrToStringUni(displayName);
                 }
-                finally {
+                finally
+                {
                     if (displayName != IntPtr.Zero) Marshal.FreeCoTaskMem(displayName);
                 }
             }
-            finally {
+            finally
+            {
                 if (selectedFolder != null && Marshal.IsComObject(selectedFolder)) Marshal.ReleaseComObject(selectedFolder);
                 if (initialFolder != null && Marshal.IsComObject(initialFolder)) Marshal.ReleaseComObject(initialFolder);
                 if (dialog != null && Marshal.IsComObject(dialog)) Marshal.ReleaseComObject(dialog);

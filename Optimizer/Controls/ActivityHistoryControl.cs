@@ -7,17 +7,15 @@ using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace Optimizer
-{
+namespace Optimizer {
     /// <summary>Searchable, themed view of Optimizer's append-only activity journal.</summary>
-    internal sealed class ActivityHistoryControl : UserControl, IThemeable
-    {
+    internal sealed class ActivityHistoryControl : UserControl, IThemeable {
         readonly TableLayoutPanel _layout;
         readonly Label _title;
         readonly Label _subtitle;
@@ -70,8 +68,7 @@ namespace Optimizer
         static extern IntPtr SendMessage(IntPtr handle, int message, IntPtr wParam, string lParam);
         bool _stringsReady;
 
-        sealed class FilterChoice
-        {
+        sealed class FilterChoice {
             internal readonly string Value;
             internal string Label;
 
@@ -519,8 +516,7 @@ namespace Optimizer
             };
         }
 
-        sealed class ActivityRowActionPopup : Form
-        {
+        sealed class ActivityRowActionPopup : Form {
             internal ActivityRowActionPopup(Point screenLocation, string command, Action onClick)
             {
                 Palette palette = ThemeManager.Current;
@@ -594,8 +590,7 @@ namespace Optimizer
             }
         }
 
-        sealed class ActivityCopyButton : Button, IThemeable
-        {
+        sealed class ActivityCopyButton : Button, IThemeable {
             bool _hover;
             bool _pressed;
 
@@ -708,8 +703,7 @@ namespace Optimizer
             }
         }
 
-        sealed class ActivityChoicePopup : Form
-        {
+        sealed class ActivityChoicePopup : Form {
             internal ActivityChoicePopup(Control anchor, IList<FilterChoice> choices, string selectedValue, Action<FilterChoice> onSelected)
             {
                 Palette palette = ThemeManager.Current;

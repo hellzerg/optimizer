@@ -1,7 +1,7 @@
 using System;
 using System.Diagnostics;
-using System.IO;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -12,7 +12,7 @@ namespace Optimizer {
         /// <summary>
         /// Version properties. Do NOT leave them empty
         /// </summary>
-        internal readonly static float Major = 17;
+        internal readonly static float Major = 18;
         internal readonly static float Minor = 0;
         internal readonly static bool EXPERIMENTAL_BUILD = false;
 

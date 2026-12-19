@@ -69,7 +69,8 @@ namespace Optimizer {
         internal ProfileImportMode ImportMode { get; set; }
         internal List<ProfilePreviewItem> Items { get; private set; }
 
-        internal ProfileApplyPlan() {
+        internal ProfileApplyPlan()
+        {
             Items = new List<ProfilePreviewItem>();
         }
 
@@ -187,7 +188,8 @@ namespace Optimizer {
             FilterForSourceVersion(tweaks, (int)Utilities.CurrentWindowsVersion);
 
             AdvancedTweaks advanced = null;
-            if (Program.UNSAFE_MODE) {
+            if (Program.UNSAFE_MODE)
+            {
                 advanced = new AdvancedTweaks
                 {
                     DisableHPET = OptionsHelper.CurrentOptions.DisableHPET,
@@ -229,14 +231,16 @@ namespace Optimizer {
             });
 
             if (profile == null || !string.Equals(profile.Format, ProfileFormat, StringComparison.Ordinal) ||
-                profile.Version != ProfileVersion || profile.Tweaks == null) {
+                profile.Version != ProfileVersion || profile.Tweaks == null)
+            {
                 throw new InvalidDataException("The selected file is not a supported Optimizer profile.");
             }
 
             if (profile.SourceWindowsVersion != (int)WindowsVersion.Windows7 &&
                 profile.SourceWindowsVersion != (int)WindowsVersion.Windows8 &&
                 profile.SourceWindowsVersion != (int)WindowsVersion.Windows10 &&
-                profile.SourceWindowsVersion != (int)WindowsVersion.Windows11) {
+                profile.SourceWindowsVersion != (int)WindowsVersion.Windows11)
+            {
                 throw new InvalidDataException("The profile contains an unsupported source Windows version.");
             }
 
@@ -258,13 +262,15 @@ namespace Optimizer {
             Directory.CreateDirectory(directory);
 
             string temporaryFile = Path.Combine(directory, Path.GetFileName(fullPath) + "." + Guid.NewGuid().ToString("N") + ".tmp");
-            try {
+            try
+            {
                 string json = JsonConvert.SerializeObject(profile, Formatting.Indented, new JsonSerializerSettings
                 {
                     NullValueHandling = NullValueHandling.Ignore
                 });
                 byte[] contents = new UTF8Encoding(false).GetBytes(json);
-                using (FileStream stream = new FileStream(temporaryFile, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough)) {
+                using (FileStream stream = new FileStream(temporaryFile, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+                {
                     stream.Write(contents, 0, contents.Length);
                     stream.Flush(true);
                 }
@@ -274,7 +280,8 @@ namespace Optimizer {
                 else
                     File.Move(temporaryFile, fullPath);
             }
-            finally {
+            finally
+            {
                 if (File.Exists(temporaryFile)) File.Delete(temporaryFile);
             }
         }
@@ -624,8 +631,10 @@ namespace Optimizer {
                 AdvancedTweaks = plan.TargetAdvancedTweaks ?? new AdvancedTweaks { SvchostProcessSplitting = new SvchostProcessSplitting() }
             };
 
-            try {
-                switch (plan.TargetWindowsVersion) {
+            try
+            {
+                switch (plan.TargetWindowsVersion)
+                {
                     case WindowsVersion.Windows7:
                         SilentOps.ProcessTweaksGeneral();
                         break;
@@ -644,7 +653,8 @@ namespace Optimizer {
                         break;
                 }
 
-                if (plan.IncludeAdvanced) {
+                if (plan.IncludeAdvanced)
+                {
                     SilentOps.ProcessAdvancedTweaks();
                     if (plan.TargetAdvancedTweaks != null && plan.TargetAdvancedTweaks.EnableRegistryBackups.HasValue)
                         OptionsHelper.CurrentOptions.EnableRegistryBackups = plan.TargetAdvancedTweaks.EnableRegistryBackups.Value;
@@ -652,18 +662,21 @@ namespace Optimizer {
 
                 OptionsHelper.SaveSettings();
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 activityFailure = ex;
                 ActivityLogService.MarkFailure("Profile import", ex.Message);
                 // The existing processors update CurrentOptions as each operation succeeds.
                 // Preserve that partial state so the UI stays consistent after an error.
                 try { OptionsHelper.SaveSettings(); }
-                catch (Exception saveException) {
+                catch (Exception saveException)
+                {
                     Logger.LogError("ProfileHelper.Apply.SavePartialSettings", saveException.Message, saveException.StackTrace);
                 }
                 throw;
             }
-            finally {
+            finally
+            {
                 SilentOps.CurrentSilentConfig = previousConfig;
                 if (activityScope != null) activityScope.Complete(activityFailure);
             }
@@ -672,7 +685,8 @@ namespace Optimizer {
         private static void CopyOptionsToTweaks(Options source, Tweaks target)
         {
             PropertyInfo[] targetProperties = typeof(Tweaks).GetProperties(BindingFlags.Instance | BindingFlags.Public);
-            foreach (PropertyInfo targetProperty in targetProperties) {
+            foreach (PropertyInfo targetProperty in targetProperties)
+            {
                 if (targetProperty.PropertyType != typeof(bool?)) continue;
 
                 string sourceName = targetProperty.Name == "DisableVirtualizationBasedTechnology"
@@ -719,7 +733,8 @@ namespace Optimizer {
 
         private static void ClearProperties(Tweaks tweaks, params string[] names)
         {
-            foreach (string name in names) {
+            foreach (string name in names)
+            {
                 PropertyInfo property = typeof(Tweaks).GetProperty(name, BindingFlags.Instance | BindingFlags.Public);
                 if (property != null && property.PropertyType == typeof(bool?))
                     property.SetValue(tweaks, null, null);

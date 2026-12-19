@@ -140,8 +140,7 @@ namespace Optimizer {
             FindFileLockers(path);
         }
 
-        private sealed class FileHandlesDropTarget : NativeWindow, IDisposable
-        {
+        private sealed class FileHandlesDropTarget : NativeWindow, IDisposable {
             const int WM_DROPFILES = 0x0233;
             const uint WM_COPYGLOBALDATA = 0x0049;
             const uint MSGFLT_ALLOW = 1;

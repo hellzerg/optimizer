@@ -1,8 +1,8 @@
 ﻿using System;
-using System.Globalization;
-using System.Linq;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -30,10 +30,12 @@ namespace Optimizer {
         bool _systemProfileDetectionFailed;
         bool _systemProfileLayingOut;
 
-        void InitSystemProfileUi() {
+        void InitSystemProfileUi()
+        {
             if (universalTab == null || universalTabLayout == null) return;
 
-            _systemProfileSection = new StackPanel {
+            _systemProfileSection = new StackPanel
+            {
                 Dock = DockStyle.Top,
                 Padding = new Padding(Draw.SI(12), Draw.SI(8), Draw.SI(12), Draw.SI(16)),
                 Margin = Padding.Empty,
@@ -57,13 +59,16 @@ namespace Optimizer {
             _systemProfileLegendWarning = CreateLegendItem(LabelTone.Warning);
             _systemProfileLegendUnknown = CreateLegendItem(LabelTone.Accent);
 
-            _systemProfileCopy = new SystemProfileGlyphButton(SystemProfileGlyph.Copy) {
+            _systemProfileCopy = new SystemProfileGlyphButton(SystemProfileGlyph.Copy)
+            {
                 Size = new Size(Draw.SI(28), Draw.SI(24))
             };
-            _systemProfileHardware = new SystemProfileGlyphButton(SystemProfileGlyph.ChevronRight) {
+            _systemProfileHardware = new SystemProfileGlyphButton(SystemProfileGlyph.ChevronRight)
+            {
                 Size = new Size(Draw.SI(28), Draw.SI(24))
             };
-            _systemProfileFaq = new SystemProfileGlyphButton(SystemProfileGlyph.Faq) {
+            _systemProfileFaq = new SystemProfileGlyphButton(SystemProfileGlyph.Faq)
+            {
                 Size = new Size(Draw.SI(28), Draw.SI(24))
             };
             _systemProfileCard.Controls.Add(_systemProfileCopy);
@@ -93,13 +98,15 @@ namespace Optimizer {
             LoadSystemProfileAsync();
         }
 
-        SystemProfileLegendBubble CreateLegendItem(LabelTone tone) {
+        SystemProfileLegendBubble CreateLegendItem(LabelTone tone)
+        {
             SystemProfileLegendBubble bubble = new SystemProfileLegendBubble(tone);
             _systemProfileCard.Controls.Add(bubble);
             return bubble;
         }
 
-        FluentLabel CreateProfileLine() {
+        FluentLabel CreateProfileLine()
+        {
             FluentLabel label = NewLabel(_systemProfileCard, 9.5f, Typography.Weight.Regular, LabelTone.Secondary);
             label.AutoEllipsis = false;
             label.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
@@ -108,7 +115,8 @@ namespace Optimizer {
             return label;
         }
 
-        void RefreshSystemProfileStrings() {
+        void RefreshSystemProfileStrings()
+        {
             if (_systemProfileTitle == null) return;
 
             _systemProfileTitle.Text = T("sysProfileTitle", "System profile");
@@ -133,17 +141,20 @@ namespace Optimizer {
             _systemProfileLegendUnknown.Text = T("regUnknown", "Unable to inspect");
             _systemProfileLegendUnknown.Description = T("sysProfileUnknownMeaning", "Optimizer could not verify this setting with the available system information.");
 
-            if (_systemProfileLoading) {
+            if (_systemProfileLoading)
+            {
                 _systemProfileStatus.Visible = true;
                 SetSystemProfileLine(_systemProfileStatus, T("hwLoading", "Inspecting hardware…"));
                 _systemProfileStatus.Tone = LabelTone.Secondary;
             }
-            else if (_systemProfileDetectionFailed) {
+            else if (_systemProfileDetectionFailed)
+            {
                 _systemProfileStatus.Visible = true;
                 SetSystemProfileLine(_systemProfileStatus, T("regUnknown", "Unable to inspect"));
                 _systemProfileStatus.Tone = LabelTone.Accent;
             }
-            else if (_systemProfileCopyFailed) {
+            else if (_systemProfileCopyFailed)
+            {
                 _systemProfileStatus.Visible = true;
                 SetSystemProfileLine(_systemProfileStatus, T("sysProfileCopyFailed", "Could not copy system information to the clipboard."));
                 _systemProfileStatus.Tone = LabelTone.Danger;
@@ -152,30 +163,35 @@ namespace Optimizer {
             LayoutSystemProfileCard();
         }
 
-        async void LoadSystemProfileAsync() {
+        async void LoadSystemProfileAsync()
+        {
             if (_systemProfileLoading || IsDisposed) return;
 
             _systemProfileLoading = true;
             _systemProfileCopyFailed = false;
             _systemProfileDetectionFailed = false;
             if (_systemProfileCopy != null) _systemProfileCopy.Enabled = false;
-            if (_systemProfileStatus != null) {
+            if (_systemProfileStatus != null)
+            {
                 _systemProfileStatus.Visible = true;
                 SetSystemProfileLine(_systemProfileStatus, T("hwLoading", "Inspecting hardware…"));
                 _systemProfileStatus.Tone = LabelTone.Secondary;
             }
             LayoutSystemProfileCard();
 
-            try {
+            try
+            {
                 SystemProfile profile = await Task.Run(() => SystemProfileDetector.Detect());
                 if (IsDisposed || Disposing) return;
                 _systemProfile = profile;
                 _systemProfileDetectionFailed = false;
                 RenderSystemProfile();
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("MainForm.LoadSystemProfile", ex.Message, ex.StackTrace);
-                if (!IsDisposed && !Disposing) {
+                if (!IsDisposed && !Disposing)
+                {
                     _systemProfile = null;
                     _systemProfileDetectionFailed = true;
                     _systemProfileStatus.Visible = true;
@@ -184,9 +200,11 @@ namespace Optimizer {
                     RenderSystemProfile();
                 }
             }
-            finally {
+            finally
+            {
                 _systemProfileLoading = false;
-                if (!IsDisposed && !Disposing) {
+                if (!IsDisposed && !Disposing)
+                {
                     if (_systemProfileCopy != null) _systemProfileCopy.Enabled = _systemProfile != null;
                     if (_systemProfileStatus != null && _systemProfile != null) _systemProfileStatus.Visible = false;
                     LayoutSystemProfileCard();
@@ -194,9 +212,11 @@ namespace Optimizer {
             }
         }
 
-        void RenderSystemProfile() {
+        void RenderSystemProfile()
+        {
             if (_systemProfileWindows == null) return;
-            if (_systemProfile == null) {
+            if (_systemProfile == null)
+            {
                 string unavailable = T("regUnknown", "Unable to inspect");
                 SetSystemProfileLine(_systemProfileWindows, T("os", "Operating System") + ": " + unavailable);
                 SetSystemProfileLine(_systemProfileDevice, T("sysProfileDevice", "Device") + ": " + unavailable);
@@ -226,7 +246,8 @@ namespace Optimizer {
             SetSystemProfileLine(_systemProfileDevice, T("sysProfileDevice", "Device") + ": " + device);
 
             string cpuName = string.IsNullOrWhiteSpace(_systemProfile.CpuName) ? unknown : _systemProfile.CpuName;
-            if (_systemProfile.CpuCores.HasValue || _systemProfile.CpuThreads.HasValue) {
+            if (_systemProfile.CpuCores.HasValue || _systemProfile.CpuThreads.HasValue)
+            {
                 string cores = _systemProfile.CpuCores.HasValue ? _systemProfile.CpuCores.Value.ToString(CultureInfo.CurrentCulture) : unknown;
                 string threads = _systemProfile.CpuThreads.HasValue ? _systemProfile.CpuThreads.Value.ToString(CultureInfo.CurrentCulture) : unknown;
                 cpuName += " · " + string.Format(CultureInfo.CurrentCulture,
@@ -246,8 +267,10 @@ namespace Optimizer {
             LayoutSystemProfileCard();
         }
 
-        void RefreshTweakCompatibility(SystemProfile profile) {
-            foreach (string settingName in TweakCompatibility.GetSettingNames()) {
+        void RefreshTweakCompatibility(SystemProfile profile)
+        {
+            foreach (string settingName in TweakCompatibility.GetSettingNames())
+            {
                 Control[] matches = Controls.Find(settingName, true);
                 ToggleCard card = matches.OfType<ToggleCard>().FirstOrDefault();
                 if (card == null || card.IsDisposed) continue;
@@ -257,15 +280,18 @@ namespace Optimizer {
             }
         }
 
-        static void SetSystemProfileLine(FluentLabel label, string value) {
+        static void SetSystemProfileLine(FluentLabel label, string value)
+        {
             label.Text = value ?? string.Empty;
             label.AccessibleName = label.Text;
             label.AccessibleDescription = label.Text;
             label.AccessibleRole = AccessibleRole.StaticText;
         }
 
-        string GetDeviceTypeText(DeviceFormFactor deviceType) {
-            switch (deviceType) {
+        string GetDeviceTypeText(DeviceFormFactor deviceType)
+        {
+            switch (deviceType)
+            {
                 case DeviceFormFactor.Desktop: return T("sysProfileDesktop", "Desktop");
                 case DeviceFormFactor.Laptop: return T("sysProfileLaptop", "Laptop");
                 case DeviceFormFactor.Mobile: return T("sysProfileMobile", "Mobile device");
@@ -278,23 +304,27 @@ namespace Optimizer {
             }
         }
 
-        static string JoinHardwareDetails(string manufacturer, string model) {
+        static string JoinHardwareDetails(string manufacturer, string model)
+        {
             if (string.IsNullOrWhiteSpace(manufacturer)) return model ?? string.Empty;
             if (string.IsNullOrWhiteSpace(model)) return manufacturer;
             if (string.Equals(manufacturer, model, StringComparison.OrdinalIgnoreCase)) return manufacturer;
             return manufacturer + " " + model;
         }
 
-        static string FormatMemory(ulong? bytes, string unknown) {
+        static string FormatMemory(ulong? bytes, string unknown)
+        {
             if (!bytes.HasValue) return unknown;
             double gibibytes = bytes.Value / (1024d * 1024d * 1024d);
             return gibibytes.ToString("0.##", CultureInfo.CurrentCulture) + " GiB";
         }
 
-        void LayoutSystemProfileCard() {
+        void LayoutSystemProfileCard()
+        {
             if (_systemProfileCard == null || _systemProfileCard.IsDisposed || _systemProfileLayingOut) return;
             _systemProfileLayingOut = true;
-            try {
+            try
+            {
                 int padding = Draw.SI(12);
                 int innerWidth = Math.Max(1, _systemProfileCard.ClientSize.Width - padding * 2);
                 int gap = Draw.SI(5);
@@ -311,7 +341,8 @@ namespace Optimizer {
                 LayoutSystemProfileLines(padding, innerWidth, ref y);
                 LayoutCompatibilityLegend(padding, innerWidth, gap, ref y);
 
-                if (LayoutUtil.IsShown(_systemProfileStatus)) {
+                if (LayoutUtil.IsShown(_systemProfileStatus))
+                {
                     int statusHeight = MeasureProfileLine(_systemProfileStatus, innerWidth);
                     Place(_systemProfileStatus, padding, y, innerWidth, statusHeight);
                     y += statusHeight + gap;
@@ -322,12 +353,14 @@ namespace Optimizer {
                     _systemProfileCard.Height = requiredHeight;
                 if (_systemProfileSection != null) _systemProfileSection.PerformLayout();
             }
-            finally {
+            finally
+            {
                 _systemProfileLayingOut = false;
             }
         }
 
-        void LayoutSystemProfileLines(int padding, int innerWidth, ref int y) {
+        void LayoutSystemProfileLines(int padding, int innerWidth, ref int y)
+        {
             FluentLabel[] lines = {
                 _systemProfileWindows, _systemProfileDevice, _systemProfileCpu,
                 _systemProfileMemory
@@ -336,10 +369,12 @@ namespace Optimizer {
 
             // Use two columns on normal-width windows to keep the profile compact without
             // truncating long device or processor names. Fall back to one column when narrow.
-            if (innerWidth >= Draw.SI(600)) {
+            if (innerWidth >= Draw.SI(600))
+            {
                 int columnGap = Draw.SI(20);
                 int columnWidth = Math.Max(1, (innerWidth - columnGap) / 2);
-                for (int i = 0; i < lines.Length; i += 2) {
+                for (int i = 0; i < lines.Length; i += 2)
+                {
                     FluentLabel left = lines[i];
                     FluentLabel right = lines[i + 1];
                     int leftHeight = LayoutUtil.IsShown(left) ? MeasureProfileLine(left, columnWidth) : 0;
@@ -353,7 +388,8 @@ namespace Optimizer {
                 return;
             }
 
-            foreach (FluentLabel line in lines) {
+            foreach (FluentLabel line in lines)
+            {
                 if (!LayoutUtil.IsShown(line)) continue;
                 int height = MeasureProfileLine(line, innerWidth);
                 Place(line, padding, y, innerWidth, height);
@@ -361,13 +397,15 @@ namespace Optimizer {
             }
         }
 
-        static int MeasureProfileLine(FluentLabel line, int width) {
+        static int MeasureProfileLine(FluentLabel line, int width)
+        {
             int measured = TextRenderer.MeasureText(line.Text, line.Font,
                 new Size(Math.Max(1, width), 0), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + Draw.SI(2);
             return Math.Max(Draw.SI(18), measured);
         }
 
-        void LayoutCompatibilityLegend(int padding, int innerWidth, int gap, ref int y) {
+        void LayoutCompatibilityLegend(int padding, int innerWidth, int gap, ref int y)
+        {
             SystemProfileLegendBubble[] items = {
                 _systemProfileLegendSupported, _systemProfileLegendNotApplicable,
                 _systemProfileLegendWarning, _systemProfileLegendUnknown
@@ -377,11 +415,13 @@ namespace Optimizer {
             int rowY = y;
             int rowHeight = 0;
             int itemGap = Draw.SI(7);
-            foreach (SystemProfileLegendBubble item in items) {
+            foreach (SystemProfileLegendBubble item in items)
+            {
                 Size preferred = item.GetPreferredSize(new Size(innerWidth, 0));
                 int width = Math.Min(innerWidth, preferred.Width);
                 int height = preferred.Height;
-                if (x > padding && x + width > right) {
+                if (x > padding && x + width > right)
+                {
                     x = padding;
                     rowY += rowHeight + Draw.SI(2);
                     rowHeight = 0;
@@ -395,24 +435,30 @@ namespace Optimizer {
             y = rowY + rowHeight + gap;
         }
 
-        void NavigateToHardwareTab() {
+        void NavigateToHardwareTab()
+        {
             if (tabCollection == null || indiciumTab == null || !tabCollection.TabPages.Contains(indiciumTab)) return;
             tabCollection.SelectedTab = indiciumTab;
         }
 
-        void OpenSystemProfileFaq() {
+        void OpenSystemProfileFaq()
+        {
             if (string.IsNullOrWhiteSpace(_faqSectionLink)) return;
-            try {
+            try
+            {
                 System.Diagnostics.Process.Start(_faqSectionLink);
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("MainForm.OpenSystemProfileFaq", ex.Message, ex.StackTrace);
             }
         }
 
-        void CopySystemProfile() {
+        void CopySystemProfile()
+        {
             if (_systemProfile == null) return;
-            try {
+            try
+            {
                 StringBuilder text = new StringBuilder();
                 text.AppendLine(T("sysProfileTitle", "System profile"));
                 text.AppendLine(_systemProfileWindows.Text);
@@ -424,7 +470,8 @@ namespace Optimizer {
                 _systemProfileStatus.Visible = false;
                 LayoutSystemProfileCard();
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("MainForm.CopySystemProfile", ex.Message, ex.StackTrace);
                 _systemProfileCopyFailed = true;
                 SetSystemProfileLine(_systemProfileStatus, T("sysProfileCopyFailed", "Could not copy system information to the clipboard."));
@@ -445,7 +492,8 @@ namespace Optimizer {
             bool _hover;
             bool _pressed;
 
-            public SystemProfileLegendBubble(LabelTone tone) {
+            public SystemProfileLegendBubble(LabelTone tone)
+            {
                 _tone = tone;
                 SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
@@ -456,21 +504,25 @@ namespace Optimizer {
                 Size = GetPreferredSize(Size.Empty);
             }
 
-            public string Description {
+            public string Description
+            {
                 get { return _description; }
-                set {
+                set
+                {
                     _description = value ?? string.Empty;
                     AccessibleDescription = _description;
                 }
             }
 
-            public void ApplyTheme(Palette palette) {
+            public void ApplyTheme(Palette palette)
+            {
                 Font = Typography.Get(8.5f, Typography.Weight.Semibold);
                 BackColor = Parent != null ? Parent.BackColor : palette.Layer1;
                 Invalidate();
             }
 
-            public override Size GetPreferredSize(Size proposedSize) {
+            public override Size GetPreferredSize(Size proposedSize)
+            {
                 Font font = Font ?? Typography.Get(8.5f, Typography.Weight.Semibold);
                 int horizontalPadding = Draw.SI(36);
                 int maxTextWidth = proposedSize.Width > 0
@@ -484,56 +536,66 @@ namespace Optimizer {
                 return new Size(width, Math.Max(Draw.SI(24), textSize.Height + Draw.SI(4)));
             }
 
-            protected override void OnTextChanged(EventArgs e) {
+            protected override void OnTextChanged(EventArgs e)
+            {
                 AccessibleName = Text;
                 Invalidate();
                 base.OnTextChanged(e);
             }
 
-            protected override void OnParentChanged(EventArgs e) {
+            protected override void OnParentChanged(EventArgs e)
+            {
                 base.OnParentChanged(e);
                 if (Parent != null) BackColor = Parent.BackColor;
                 Invalidate();
             }
 
-            protected override void OnMouseEnter(EventArgs e) {
+            protected override void OnMouseEnter(EventArgs e)
+            {
                 _hover = true;
                 Invalidate();
                 base.OnMouseEnter(e);
             }
 
-            protected override void OnMouseLeave(EventArgs e) {
+            protected override void OnMouseLeave(EventArgs e)
+            {
                 _hover = false;
                 _pressed = false;
                 Invalidate();
                 base.OnMouseLeave(e);
             }
 
-            protected override void OnMouseDown(MouseEventArgs e) {
+            protected override void OnMouseDown(MouseEventArgs e)
+            {
                 if (e.Button == MouseButtons.Left) _pressed = true;
                 Invalidate();
                 base.OnMouseDown(e);
             }
 
-            protected override void OnMouseUp(MouseEventArgs e) {
+            protected override void OnMouseUp(MouseEventArgs e)
+            {
                 _pressed = false;
                 Invalidate();
                 base.OnMouseUp(e);
             }
 
-            protected override void OnClick(EventArgs e) {
+            protected override void OnClick(EventArgs e)
+            {
                 if (!string.IsNullOrWhiteSpace(_description))
                     TipBubble.Toggle(this, Text, _description);
                 base.OnClick(e);
             }
 
-            protected override bool IsInputKey(Keys keyData) {
+            protected override bool IsInputKey(Keys keyData)
+            {
                 Keys key = keyData & Keys.KeyCode;
                 return key == Keys.Space || key == Keys.Enter || base.IsInputKey(keyData);
             }
 
-            protected override void OnKeyDown(KeyEventArgs e) {
-                if (!e.Handled && (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter)) {
+            protected override void OnKeyDown(KeyEventArgs e)
+            {
+                if (!e.Handled && (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter))
+                {
                     e.Handled = true;
                     e.SuppressKeyPress = true;
                     if (!string.IsNullOrWhiteSpace(_description))
@@ -542,13 +604,15 @@ namespace Optimizer {
                 base.OnKeyDown(e);
             }
 
-            protected override void OnPaintBackground(PaintEventArgs e) {
+            protected override void OnPaintBackground(PaintEventArgs e)
+            {
                 Color surface = Parent != null ? Parent.BackColor : ThemeManager.Current.Layer1;
                 using (SolidBrush brush = new SolidBrush(surface))
                     e.Graphics.FillRectangle(brush, ClientRectangle);
             }
 
-            protected override void OnPaint(PaintEventArgs e) {
+            protected override void OnPaint(PaintEventArgs e)
+            {
                 Palette palette = ThemeManager.Current;
                 Graphics g = e.Graphics;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -562,7 +626,8 @@ namespace Optimizer {
                 Color borderColor = ColorMath.Blend(fillColor, toneColor, _hover || _pressed ? 0.68 : 0.48);
 
                 RectangleF bounds = new RectangleF(0.5f, 0.5f, Math.Max(0, Width - 1f), Math.Max(0, Height - 1f));
-                using (GraphicsPath path = Draw.RoundedRect(bounds, bounds.Height / 2f)) {
+                using (GraphicsPath path = Draw.RoundedRect(bounds, bounds.Height / 2f))
+                {
                     using (SolidBrush fill = new SolidBrush(fillColor)) g.FillPath(fill, path);
                     using (Pen border = new Pen(borderColor, Draw.S(0.8f))) g.DrawPath(border, path);
                 }
@@ -592,7 +657,8 @@ namespace Optimizer {
             bool _hover;
             bool _pressed;
 
-            public SystemProfileGlyphButton(SystemProfileGlyph glyph) {
+            public SystemProfileGlyphButton(SystemProfileGlyph glyph)
+            {
                 _glyph = glyph;
                 SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
@@ -605,47 +671,55 @@ namespace Optimizer {
                 Text = string.Empty;
             }
 
-            public void ApplyTheme(Palette palette) {
+            public void ApplyTheme(Palette palette)
+            {
                 BackColor = Parent != null ? Parent.BackColor : palette.Layer1;
                 Invalidate();
             }
 
-            protected override void OnParentBackColorChanged(EventArgs e) {
+            protected override void OnParentBackColorChanged(EventArgs e)
+            {
                 if (Parent != null) BackColor = Parent.BackColor;
                 base.OnParentBackColorChanged(e);
             }
 
-            protected override void OnMouseEnter(EventArgs e) {
+            protected override void OnMouseEnter(EventArgs e)
+            {
                 _hover = true;
                 Invalidate();
                 base.OnMouseEnter(e);
             }
 
-            protected override void OnMouseLeave(EventArgs e) {
+            protected override void OnMouseLeave(EventArgs e)
+            {
                 _hover = false;
                 _pressed = false;
                 Invalidate();
                 base.OnMouseLeave(e);
             }
 
-            protected override void OnMouseDown(MouseEventArgs e) {
+            protected override void OnMouseDown(MouseEventArgs e)
+            {
                 if (e.Button == MouseButtons.Left) _pressed = true;
                 Invalidate();
                 base.OnMouseDown(e);
             }
 
-            protected override void OnMouseUp(MouseEventArgs e) {
+            protected override void OnMouseUp(MouseEventArgs e)
+            {
                 _pressed = false;
                 Invalidate();
                 base.OnMouseUp(e);
             }
 
-            protected override void OnEnabledChanged(EventArgs e) {
+            protected override void OnEnabledChanged(EventArgs e)
+            {
                 Invalidate();
                 base.OnEnabledChanged(e);
             }
 
-            protected override void OnPaint(PaintEventArgs e) {
+            protected override void OnPaint(PaintEventArgs e)
+            {
                 Palette palette = ThemeManager.Current;
                 Graphics g = e.Graphics;
                 Color surface = Parent != null ? Parent.BackColor : palette.Layer1;
@@ -653,38 +727,45 @@ namespace Optimizer {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
 
                 RectangleF bounds = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
-                if (_hover || _pressed) {
+                if (_hover || _pressed)
+                {
                     using (GraphicsPath background = Draw.RoundedRect(bounds, Draw.S(4f)))
                     using (SolidBrush fill = new SolidBrush(_pressed ? palette.ControlPressed : palette.ControlHover))
                         g.FillPath(fill, background);
                 }
 
                 Color glyphColor = !Enabled ? palette.TextDisabled : (_hover ? palette.TextPrimary : palette.TextSecondary);
-                using (Pen glyphPen = new Pen(glyphColor, Draw.S(1.5f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round }) {
+                using (Pen glyphPen = new Pen(glyphColor, Draw.S(1.5f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                {
                     float cx = Width / 2f;
                     float cy = Height / 2f;
-                    if (_glyph == SystemProfileGlyph.Copy) {
+                    if (_glyph == SystemProfileGlyph.Copy)
+                    {
                         RectangleF rear = new RectangleF(cx - Draw.S(1f), cy - Draw.S(7f), Draw.S(9f), Draw.S(11f));
                         RectangleF front = new RectangleF(cx - Draw.S(6f), cy - Draw.S(2f), Draw.S(9f), Draw.S(11f));
 
                         using (GraphicsPath rearPath = Draw.RoundedRect(rear, Draw.S(1.5f)))
                             g.DrawPath(glyphPen, rearPath);
-                        using (GraphicsPath frontPath = Draw.RoundedRect(front, Draw.S(1.5f))) {
+                        using (GraphicsPath frontPath = Draw.RoundedRect(front, Draw.S(1.5f)))
+                        {
                             Color buttonSurface = _pressed ? palette.ControlPressed : (_hover ? palette.ControlHover : surface);
                             using (SolidBrush cover = new SolidBrush(buttonSurface)) g.FillPath(cover, frontPath);
                             g.DrawPath(glyphPen, frontPath);
                         }
                     }
-                    else if (_glyph == SystemProfileGlyph.ChevronRight) {
+                    else if (_glyph == SystemProfileGlyph.ChevronRight)
+                    {
                         float span = Draw.S(4.5f);
                         g.DrawLine(glyphPen, cx - span / 2f, cy - span, cx + span / 2f, cy);
                         g.DrawLine(glyphPen, cx + span / 2f, cy, cx - span / 2f, cy + span);
                     }
-                    else {
+                    else
+                    {
                         float radius = Draw.S(6.5f);
                         g.DrawEllipse(glyphPen, cx - radius, cy - radius, radius * 2f, radius * 2f);
 
-                        using (GraphicsPath question = new GraphicsPath()) {
+                        using (GraphicsPath question = new GraphicsPath())
+                        {
                             float side = Draw.S(2.3f);
                             question.AddBezier(cx - side, cy - Draw.S(1.8f),
                                 cx - side, cy - Draw.S(4.1f),
@@ -703,7 +784,8 @@ namespace Optimizer {
                     }
                 }
 
-                if (Focused && ShowFocusCues) {
+                if (Focused && ShowFocusCues)
+                {
                     RectangleF focusBounds = new RectangleF(2f, 2f, Width - 4f, Height - 4f);
                     using (GraphicsPath focusPath = Draw.RoundedRect(focusBounds, Draw.S(3f)))
                     using (Pen focus = new Pen(palette.Accent, Draw.S(1f)))

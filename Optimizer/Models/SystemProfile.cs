@@ -32,8 +32,10 @@ namespace Optimizer {
         internal bool IsKnown { get; set; }
         internal WindowsVersion OptimizerVersion { get; set; }
 
-        internal string BuildDisplay {
-            get {
+        internal string BuildDisplay
+        {
+            get
+            {
                 if (!Build.HasValue) return string.Empty;
                 return Revision.HasValue
                     ? Build.Value.ToString() + "." + Revision.Value.ToString()

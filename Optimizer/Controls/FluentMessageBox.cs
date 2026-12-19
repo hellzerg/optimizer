@@ -1,10 +1,10 @@
+using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Windows.Forms;
-using Newtonsoft.Json.Linq;
 
 namespace Optimizer {
     internal static class FluentMessageBox {
@@ -126,7 +126,8 @@ namespace Optimizer {
                 RightToLeft = rightToLeft ? RightToLeft.Yes : RightToLeft.No;
                 RightToLeftLayout = rightToLeft;
 
-                Panel messagePanel = new Panel {
+                Panel messagePanel = new Panel
+                {
                     AutoScroll = textHeight > messageHeight,
                     BackColor = palette.WindowBg,
                     Location = new Point(padding, padding),
@@ -138,7 +139,8 @@ namespace Optimizer {
                 int textX = 0;
                 if (iconSize > 0)
                 {
-                    FluentMessageIcon iconView = new FluentMessageIcon(icon) {
+                    FluentMessageIcon iconView = new FluentMessageIcon(icon)
+                    {
                         Location = new Point(0, Math.Max(0, (messageHeight - iconSize) / 2)),
                         Size = new Size(iconSize, iconSize)
                     };
@@ -148,7 +150,8 @@ namespace Optimizer {
 
                 int scrollbarWidth = messagePanel.AutoScroll ? SystemInformation.VerticalScrollBarWidth : 0;
                 int availableTextWidth = Math.Max(Draw.SI(80), messagePanel.ClientSize.Width - textX - scrollbarWidth);
-                Label messageLabel = new Label {
+                Label messageLabel = new Label
+                {
                     AutoSize = true,
                     BackColor = palette.WindowBg,
                     Font = messageFont,
@@ -167,7 +170,8 @@ namespace Optimizer {
                 for (int i = specs.Count - 1; i >= 0; i--)
                 {
                     ButtonSpec spec = specs[i];
-                    FluentButton button = new FluentButton {
+                    FluentButton button = new FluentButton
+                    {
                         DialogResult = spec.Result,
                         Font = buttonFont,
                         Kind = spec.Result == DialogResult.No || spec.Result == DialogResult.Cancel ? ButtonKind.Standard : ButtonKind.Primary,

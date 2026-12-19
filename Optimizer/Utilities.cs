@@ -1,12 +1,12 @@
 ﻿using Microsoft.Win32;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
-using System.ComponentModel;
-using System.Runtime.InteropServices;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.ServiceProcess;
@@ -1010,8 +1010,7 @@ namespace Optimizer {
         const string SvcHostSplitThresholdValueName = "SvcHostSplitThresholdInKB";
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
-        struct MemoryStatusEx
-        {
+        struct MemoryStatusEx {
             public uint Length;
             public uint MemoryLoad;
             public ulong TotalPhys;

@@ -15,34 +15,44 @@ namespace Optimizer {
         public static List<Keyboard> Keyboards = new List<Keyboard>();
         public static List<PointingDevice> PointingDevices = new List<PointingDevice>();
 
-        public static List<CPU> GetCPUs() {
+        public static List<CPU> GetCPUs()
+        {
             List<CPU> CPUs = new List<CPU>();
             string dep = "-";
             bool? hypervisorPresent = GetHypervisorPresent();
 
-            try {
+            try
+            {
                 using (ManagementObjectSearcher osSearcher = new ManagementObjectSearcher(
                     "SELECT DataExecutionPrevention_Available FROM Win32_OperatingSystem"))
-                using (ManagementObjectCollection osResults = osSearcher.Get()) {
-                    foreach (ManagementObject mo in osResults) {
-                        using (mo) {
+                using (ManagementObjectCollection osResults = osSearcher.Get())
+                {
+                    foreach (ManagementObject mo in osResults)
+                    {
+                        using (mo)
+                        {
                             dep = GetBoolean(mo, "DataExecutionPrevention_Available") ? "Yes" : "No";
                             break;
                         }
                     }
                 }
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("IndiciumHelper.GetCPUs.OS", ex.Message, ex.StackTrace);
             }
 
-            try {
+            try
+            {
                 using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
                     "SELECT Name, L2CacheSize, L3CacheSize, NumberOfCores, NumberOfLogicalProcessors, ThreadCount, " +
                     "VirtualizationFirmwareEnabled, Stepping, Revision FROM Win32_Processor"))
-                using (ManagementObjectCollection results = searcher.Get()) {
-                    foreach (ManagementObject mo in results) {
-                        using (mo) {
+                using (ManagementObjectCollection results = searcher.Get())
+                {
+                    foreach (ManagementObject mo in results)
+                    {
+                        using (mo)
+                        {
                             CPU cpu = new CPU();
                             cpu.Name = GetHardwareString(mo, "Name");
                             cpu.L2CacheSize = ByteSize.FromKiloBytes(GetHardwareDouble(mo, "L2CacheSize"));
@@ -53,22 +63,27 @@ namespace Optimizer {
                             uint threads = GetHardwareUInt32(mo, "ThreadCount");
                             cpu.Threads = threads > 0 ? threads : cpu.LogicalCpus;
 
-                            if (Utilities.CurrentWindowsVersion != WindowsVersion.Windows7) {
+                            if (Utilities.CurrentWindowsVersion != WindowsVersion.Windows7)
+                            {
                                 bool? firmwareEnabled = GetNullableBoolean(mo, "VirtualizationFirmwareEnabled");
 
                                 // Windows can mask the firmware virtualization flags when a hypervisor is running.
                                 // In that case, HypervisorPresent is the authoritative signal that virtualization is active.
-                                if (hypervisorPresent == true || firmwareEnabled == true) {
+                                if (hypervisorPresent == true || firmwareEnabled == true)
+                                {
                                     cpu.Virtualization = "Yes";
                                 }
-                                else if (hypervisorPresent == false && firmwareEnabled == false) {
+                                else if (hypervisorPresent == false && firmwareEnabled == false)
+                                {
                                     cpu.Virtualization = "No";
                                 }
-                                else {
+                                else
+                                {
                                     cpu.Virtualization = "-";
                                 }
                             }
-                            else {
+                            else
+                            {
                                 cpu.Virtualization = "-";
                             }
 
@@ -82,7 +97,8 @@ namespace Optimizer {
                     }
                 }
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("IndiciumHelper.GetCPUs", ex.Message, ex.StackTrace);
             }
 
@@ -97,15 +113,20 @@ namespace Optimizer {
             }
         }
 
-        public static VirtualMemory GetVM() {
+        public static VirtualMemory GetVM()
+        {
             VirtualMemory vm = new VirtualMemory();
 
-            try {
+            try
+            {
                 using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
                     "SELECT TotalVirtualMemorySize, FreeVirtualMemory FROM Win32_OperatingSystem"))
-                using (ManagementObjectCollection results = searcher.Get()) {
-                    foreach (ManagementObject mo in results) {
-                        using (mo) {
+                using (ManagementObjectCollection results = searcher.Get())
+                {
+                    foreach (ManagementObject mo in results)
+                    {
+                        using (mo)
+                        {
                             vm.TotalVirtualMemory = ByteSize.FromKiloBytes(GetHardwareUInt64(mo, "TotalVirtualMemorySize"));
                             vm.AvailableVirtualMemory = ByteSize.FromKiloBytes(GetHardwareUInt64(mo, "FreeVirtualMemory"));
                             vm.UsedVirtualMemory = vm.TotalVirtualMemory.Subtract(vm.AvailableVirtualMemory);
@@ -114,22 +135,28 @@ namespace Optimizer {
                     }
                 }
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("IndiciumHelper.GetVM", ex.Message, ex.StackTrace);
             }
 
             return vm;
         }
 
-        public static List<RAM> GetRAM() {
+        public static List<RAM> GetRAM()
+        {
             List<RAM> modules = new List<RAM>();
 
-            try {
+            try
+            {
                 using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
                     "SELECT BankLabel, Capacity, Manufacturer, Speed, ConfiguredClockSpeed, MemoryType, SMBIOSMemoryType, FormFactor FROM Win32_PhysicalMemory"))
-                using (ManagementObjectCollection results = searcher.Get()) {
-                    foreach (ManagementObject mo in results) {
-                        using (mo) {
+                using (ManagementObjectCollection results = searcher.Get())
+                {
+                    foreach (ManagementObject mo in results)
+                    {
+                        using (mo)
+                        {
                             RAM module = new RAM();
                             module.BankLabel = GetHardwareString(mo, "BankLabel");
                             module.Capacity = ByteSize.FromBytes(GetHardwareDouble(mo, "Capacity"));
@@ -150,14 +177,16 @@ namespace Optimizer {
                     }
                 }
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("IndiciumHelper.GetRAM", ex.Message, ex.StackTrace);
             }
 
             return modules;
         }
 
-        public static List<Motherboard> GetMotherboards() {
+        public static List<Motherboard> GetMotherboards()
+        {
             List<Motherboard> mobos = new List<Motherboard>();
             string systemModel = string.Empty;
             string chipset = string.Empty;
@@ -167,13 +196,18 @@ namespace Optimizer {
             string biosVersion = string.Empty;
             string biosBuildNumber = string.Empty;
 
-            try {
+            try
+            {
                 using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
                     "SELECT Model, Manufacturer, Product, Version FROM Win32_BaseBoard"))
-                using (ManagementObjectCollection results = searcher.Get()) {
-                    foreach (ManagementObject mo in results) {
-                        using (mo) {
-                            mobos.Add(new Motherboard {
+                using (ManagementObjectCollection results = searcher.Get())
+                {
+                    foreach (ManagementObject mo in results)
+                    {
+                        using (mo)
+                        {
+                            mobos.Add(new Motherboard
+                            {
                                 Model = GetHardwareString(mo, "Model"),
                                 Manufacturer = GetHardwareString(mo, "Manufacturer"),
                                 Product = GetHardwareString(mo, "Product"),
@@ -183,31 +217,40 @@ namespace Optimizer {
                     }
                 }
 
-                try {
+                try
+                {
                     using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
                         "SELECT Model FROM Win32_ComputerSystem"))
-                    using (ManagementObjectCollection results = searcher.Get()) {
-                        foreach (ManagementObject mo in results) {
-                            using (mo) {
+                    using (ManagementObjectCollection results = searcher.Get())
+                    {
+                        foreach (ManagementObject mo in results)
+                        {
+                            using (mo)
+                            {
                                 systemModel = GetHardwareString(mo, "Model");
                                 break;
                             }
                         }
                     }
                 }
-                catch (Exception ex) {
+                catch (Exception ex)
+                {
                     Logger.LogError("IndiciumHelper.GetMotherboards.ComputerSystem", ex.Message, ex.StackTrace);
                 }
 
-                try {
+                try
+                {
                     // Win32_IDEController does not expose RevisionNumber consistently across
                     // Windows/provider versions. Query stable properties only and treat this
                     // optional inventory as unavailable when the WMI provider rejects it.
                     using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
                         "SELECT Name, Manufacturer FROM Win32_IDEController"))
-                    using (ManagementObjectCollection results = searcher.Get()) {
-                        foreach (ManagementObject mo in results) {
-                            using (mo) {
+                    using (ManagementObjectCollection results = searcher.Get())
+                    {
+                        foreach (ManagementObject mo in results)
+                        {
+                            using (mo)
+                            {
                                 string name = GetHardwareString(mo, "Name");
                                 string manufacturer = GetHardwareString(mo, "Manufacturer");
                                 if (!string.IsNullOrEmpty(name)) chipset = name;
@@ -216,16 +259,21 @@ namespace Optimizer {
                         }
                     }
                 }
-                catch (Exception ex) {
+                catch (Exception ex)
+                {
                     Logger.LogError("IndiciumHelper.GetMotherboards.IDEController", ex.Message, ex.StackTrace);
                 }
 
-                try {
+                try
+                {
                     using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
                         "SELECT Name, Manufacturer, Version, BuildNumber FROM Win32_BIOS"))
-                    using (ManagementObjectCollection results = searcher.Get()) {
-                        foreach (ManagementObject mo in results) {
-                            using (mo) {
+                    using (ManagementObjectCollection results = searcher.Get())
+                    {
+                        foreach (ManagementObject mo in results)
+                        {
+                            using (mo)
+                            {
                                 biosName = GetHardwareString(mo, "Name");
                                 biosManufacturer = GetHardwareString(mo, "Manufacturer");
                                 biosVersion = GetHardwareString(mo, "Version");
@@ -235,11 +283,13 @@ namespace Optimizer {
                         }
                     }
                 }
-                catch (Exception ex) {
+                catch (Exception ex)
+                {
                     Logger.LogError("IndiciumHelper.GetMotherboards.BIOS", ex.Message, ex.StackTrace);
                 }
 
-                foreach (Motherboard mobo in mobos) {
+                foreach (Motherboard mobo in mobos)
+                {
                     mobo.SystemModel = systemModel;
                     mobo.Chipset = chipset;
                     mobo.Revision = revision;
@@ -249,22 +299,28 @@ namespace Optimizer {
                     mobo.BIOSBuildNumber = biosBuildNumber;
                 }
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("IndiciumHelper.GetMotherboards", ex.Message, ex.StackTrace);
             }
 
             return mobos;
         }
 
-        public static List<Disk> GetDisks() {
+        public static List<Disk> GetDisks()
+        {
             List<Disk> disks = new List<Disk>();
 
-            try {
+            try
+            {
                 using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
                     "SELECT Model, BytesPerSector, FirmwareRevision, MediaType, Size FROM Win32_DiskDrive"))
-                using (ManagementObjectCollection results = searcher.Get()) {
-                    foreach (ManagementObject mo in results) {
-                        using (mo) {
+                using (ManagementObjectCollection results = searcher.Get())
+                {
+                    foreach (ManagementObject mo in results)
+                    {
+                        using (mo)
+                        {
                             Disk disk = new Disk();
                             disk.Model = GetHardwareString(mo, "Model");
                             disk.BytesPerSector = GetHardwareUInt32(mo, "BytesPerSector");
@@ -277,24 +333,30 @@ namespace Optimizer {
                     }
                 }
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("IndiciumHelper.GetDisks", ex.Message, ex.StackTrace);
             }
 
             return disks;
         }
 
-        public static void GetVolumes() {
+        public static void GetVolumes()
+        {
             Volumes.Clear();
             Opticals.Clear();
             Removables.Clear();
 
-            try {
+            try
+            {
                 using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
                     "SELECT BlockSize, Capacity, Compressed, DriveLetter, DriveType, FileSystem, FreeSpace, IndexingEnabled, Label FROM Win32_Volume"))
-                using (ManagementObjectCollection results = searcher.Get()) {
-                    foreach (ManagementObject mo in results) {
-                        using (mo) {
+                using (ManagementObjectCollection results = searcher.Get())
+                {
+                    foreach (ManagementObject mo in results)
+                    {
+                        using (mo)
+                        {
                             Volume volume = new Volume();
                             volume.BlockSize = GetHardwareUInt64(mo, "BlockSize");
                             volume.Capacity = ByteSize.FromBytes(GetHardwareDouble(mo, "Capacity"));
@@ -315,21 +377,27 @@ namespace Optimizer {
                     }
                 }
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("IndiciumHelper.GetVolumes", ex.Message, ex.StackTrace);
             }
         }
 
-        public static void GetPeripherals() {
+        public static void GetPeripherals()
+        {
             Keyboards.Clear();
             PointingDevices.Clear();
 
-            try {
+            try
+            {
                 using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
                     "SELECT Description, Layout, Status, NumberOfFunctionKeys, IsLocked FROM Win32_Keyboard"))
-                using (ManagementObjectCollection results = searcher.Get()) {
-                    foreach (ManagementObject mo in results) {
-                        using (mo) {
+                using (ManagementObjectCollection results = searcher.Get())
+                {
+                    foreach (ManagementObject mo in results)
+                    {
+                        using (mo)
+                        {
                             Keyboard keyboard = new Keyboard();
                             keyboard.Name = GetHardwareString(mo, "Description");
                             keyboard.Layout = GetHardwareString(mo, "Layout");
@@ -341,16 +409,21 @@ namespace Optimizer {
                     }
                 }
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("IndiciumHelper.GetKeyboards", ex.Message, ex.StackTrace);
             }
 
-            try {
+            try
+            {
                 using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
                     "SELECT Description, Manufacturer, Status, NumberOfButtons, IsLocked, HardwareType, PointingType, DeviceInterface FROM Win32_PointingDevice"))
-                using (ManagementObjectCollection results = searcher.Get()) {
-                    foreach (ManagementObject mo in results) {
-                        using (mo) {
+                using (ManagementObjectCollection results = searcher.Get())
+                {
+                    foreach (ManagementObject mo in results)
+                    {
+                        using (mo)
+                        {
                             PointingDevice pointingDevice = new PointingDevice();
                             pointingDevice.Name = GetHardwareString(mo, "Description");
                             pointingDevice.Manufacturer = GetHardwareString(mo, "Manufacturer");
@@ -365,23 +438,30 @@ namespace Optimizer {
                     }
                 }
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("IndiciumHelper.GetPointingDevices", ex.Message, ex.StackTrace);
             }
         }
 
-        public static List<GPU> GetGPUs() {
+        public static List<GPU> GetGPUs()
+        {
             List<GPU> GPUs = new List<GPU>();
             List<DxgiAdapterInfo> dxgiAdapters = DxgiHelper.GetAdapters();
             HashSet<int> usedDxgiAdapters = new HashSet<int>();
 
-            try {
+            try
+            {
                 ManagementObjectSearcher searcher = new ManagementObjectSearcher(
                     "SELECT Name, AdapterRAM, CurrentHorizontalResolution, CurrentVerticalResolution, CurrentRefreshRate, AdapterDACType, VideoMemoryType FROM Win32_VideoController");
-                using (searcher) {
-                    using (ManagementObjectCollection results = searcher.Get()) {
-                        foreach (ManagementObject mo in results) {
-                            using (mo) {
+                using (searcher)
+                {
+                    using (ManagementObjectCollection results = searcher.Get())
+                    {
+                        foreach (ManagementObject mo in results)
+                        {
+                            using (mo)
+                            {
                                 GPU gpu = new GPU();
                                 gpu.Name = GetHardwareString(mo, "Name");
                                 gpu.Memory = ByteSize.FromBytes(GetHardwareDouble(mo, "AdapterRAM"));
@@ -392,7 +472,8 @@ namespace Optimizer {
                                 gpu.VideoMemoryType = SanitizeVideoMemoryType(GetHardwareUInt16(mo, "VideoMemoryType"));
 
                                 int dxgiIndex = FindDxgiAdapter(dxgiAdapters, usedDxgiAdapters, gpu.Name);
-                                if (dxgiIndex >= 0) {
+                                if (dxgiIndex >= 0)
+                                {
                                     gpu.Memory = ByteSize.FromBytes(dxgiAdapters[dxgiIndex].DedicatedVideoMemory);
                                     usedDxgiAdapters.Add(dxgiIndex);
                                 }
@@ -403,16 +484,19 @@ namespace Optimizer {
                     }
                 }
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("IndiciumHelper.GetGPUs", ex.Message, ex.StackTrace);
             }
 
             // DXGI can see local display adapters that WMI does not expose.
-            for (int i = 0; i < dxgiAdapters.Count; i++) {
+            for (int i = 0; i < dxgiAdapters.Count; i++)
+            {
                 if (usedDxgiAdapters.Contains(i)) continue;
                 if (dxgiAdapters[i].DedicatedVideoMemory == 0 || string.IsNullOrEmpty(dxgiAdapters[i].Name)) continue;
 
-                GPUs.Add(new GPU {
+                GPUs.Add(new GPU
+                {
                     Name = dxgiAdapters[i].Name,
                     Memory = ByteSize.FromBytes(dxgiAdapters[i].DedicatedVideoMemory),
                     VideoMemoryType = "VRAM"
@@ -423,16 +507,19 @@ namespace Optimizer {
             return GPUs;
         }
 
-        private static int FindDxgiAdapter(List<DxgiAdapterInfo> adapters, HashSet<int> used, string name) {
+        private static int FindDxgiAdapter(List<DxgiAdapterInfo> adapters, HashSet<int> used, string name)
+        {
             if (string.IsNullOrEmpty(name)) return -1;
 
             string normalized = NormalizeAdapterName(name);
-            for (int i = 0; i < adapters.Count; i++) {
+            for (int i = 0; i < adapters.Count; i++)
+            {
                 if (used.Contains(i)) continue;
                 if (string.Equals(normalized, NormalizeAdapterName(adapters[i].Name), StringComparison.OrdinalIgnoreCase)) return i;
             }
 
-            for (int i = 0; i < adapters.Count; i++) {
+            for (int i = 0; i < adapters.Count; i++)
+            {
                 if (used.Contains(i)) continue;
                 string candidate = NormalizeAdapterName(adapters[i].Name);
                 if (candidate.Contains(normalized) || normalized.Contains(candidate)) return i;
@@ -442,136 +529,172 @@ namespace Optimizer {
             return -1;
         }
 
-        private static string NormalizeAdapterName(string name) {
+        private static string NormalizeAdapterName(string name)
+        {
             if (string.IsNullOrEmpty(name)) return string.Empty;
             string normalized = name.Trim();
             while (normalized.Contains("  ")) normalized = normalized.Replace("  ", " ");
             return normalized.TrimEnd('.');
         }
 
-        private static object GetHardwareValue(ManagementBaseObject mo, string propertyName) {
-            try {
+        private static object GetHardwareValue(ManagementBaseObject mo, string propertyName)
+        {
+            try
+            {
                 PropertyData property = mo.Properties[propertyName];
                 return property == null ? null : property.Value;
             }
-            catch {
+            catch
+            {
                 return null;
             }
         }
 
-        private static string GetHardwareString(ManagementBaseObject mo, string propertyName) {
+        private static string GetHardwareString(ManagementBaseObject mo, string propertyName)
+        {
             object value = GetHardwareValue(mo, propertyName);
             if (value == null) return string.Empty;
 
-            try {
+            try
+            {
                 return Convert.ToString(value);
             }
-            catch {
+            catch
+            {
                 return string.Empty;
             }
         }
 
-        private static bool GetBoolean(ManagementBaseObject mo, string propertyName) {
+        private static bool GetBoolean(ManagementBaseObject mo, string propertyName)
+        {
             object value = GetHardwareValue(mo, propertyName);
             if (value == null) return false;
 
-            try {
+            try
+            {
                 return Convert.ToBoolean(value);
             }
-            catch {
+            catch
+            {
                 return false;
             }
         }
 
-        private static bool? GetNullableBoolean(ManagementBaseObject mo, string propertyName) {
+        private static bool? GetNullableBoolean(ManagementBaseObject mo, string propertyName)
+        {
             object value = GetHardwareValue(mo, propertyName);
             if (value == null || value == DBNull.Value) return null;
 
-            try {
+            try
+            {
                 return Convert.ToBoolean(value);
             }
-            catch {
+            catch
+            {
                 return null;
             }
         }
 
-        private static bool? GetHypervisorPresent() {
-            try {
+        private static bool? GetHypervisorPresent()
+        {
+            try
+            {
                 using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
                     "SELECT HypervisorPresent FROM Win32_ComputerSystem"))
-                using (ManagementObjectCollection results = searcher.Get()) {
-                    foreach (ManagementObject mo in results) {
-                        using (mo) {
+                using (ManagementObjectCollection results = searcher.Get())
+                {
+                    foreach (ManagementObject mo in results)
+                    {
+                        using (mo)
+                        {
                             return GetNullableBoolean(mo, "HypervisorPresent");
                         }
                     }
                 }
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("IndiciumHelper.GetHypervisorPresent", ex.Message, ex.StackTrace);
             }
 
             return null;
         }
 
-        private static ushort GetHardwareUInt16(ManagementBaseObject mo, string propertyName) {
+        private static ushort GetHardwareUInt16(ManagementBaseObject mo, string propertyName)
+        {
             object value = GetHardwareValue(mo, propertyName);
             if (value == null) return 0;
 
-            try {
+            try
+            {
                 return Convert.ToUInt16(value);
             }
-            catch {
+            catch
+            {
                 return 0;
             }
         }
 
-        private static uint GetHardwareUInt32(ManagementBaseObject mo, string propertyName) {
+        private static uint GetHardwareUInt32(ManagementBaseObject mo, string propertyName)
+        {
             object value = GetHardwareValue(mo, propertyName);
             if (value == null) return 0u;
 
-            try {
+            try
+            {
                 return Convert.ToUInt32(value);
             }
-            catch {
+            catch
+            {
                 return 0u;
             }
         }
 
-        private static ulong GetHardwareUInt64(ManagementBaseObject mo, string propertyName) {
+        private static ulong GetHardwareUInt64(ManagementBaseObject mo, string propertyName)
+        {
             object value = GetHardwareValue(mo, propertyName);
             if (value == null) return 0UL;
 
-            try {
+            try
+            {
                 return Convert.ToUInt64(value);
             }
-            catch {
+            catch
+            {
                 return 0UL;
             }
         }
 
-        private static double GetHardwareDouble(ManagementBaseObject mo, string propertyName) {
+        private static double GetHardwareDouble(ManagementBaseObject mo, string propertyName)
+        {
             object value = GetHardwareValue(mo, propertyName);
             if (value == null) return 0d;
 
-            try {
+            try
+            {
                 return Convert.ToDouble(value);
             }
-            catch {
+            catch
+            {
                 return 0d;
             }
         }
 
-        public static void GetNetworkAdapters() {
+        public static void GetNetworkAdapters()
+        {
             PhysicalAdapters.Clear();
             VirtualAdapters.Clear();
 
-            try {
+            try
+            {
                 using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
                     "SELECT AdapterType, Manufacturer, ProductName, PhysicalAdapter, MacAddress, ServiceName FROM Win32_NetworkAdapter"))
-                using (ManagementObjectCollection results = searcher.Get()) {
-                    foreach (ManagementObject mo in results) {
-                        using (mo) {
+                using (ManagementObjectCollection results = searcher.Get())
+                {
+                    foreach (ManagementObject mo in results)
+                    {
+                        using (mo)
+                        {
                             NetworkDevice adapter = new NetworkDevice();
                             adapter.AdapterType = GetHardwareString(mo, "AdapterType");
                             adapter.Manufacturer = GetHardwareString(mo, "Manufacturer");
@@ -587,20 +710,26 @@ namespace Optimizer {
                     }
                 }
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("IndiciumHelper.GetNetworkAdapters", ex.Message, ex.StackTrace);
             }
         }
 
-        public static List<AudioDevice> GetAudioDevices() {
+        public static List<AudioDevice> GetAudioDevices()
+        {
             List<AudioDevice> audioDevices = new List<AudioDevice>();
 
-            try {
+            try
+            {
                 using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
                     "SELECT ProductName, Manufacturer, Status FROM Win32_SoundDevice"))
-                using (ManagementObjectCollection results = searcher.Get()) {
-                    foreach (ManagementObject mo in results) {
-                        using (mo) {
+                using (ManagementObjectCollection results = searcher.Get())
+                {
+                    foreach (ManagementObject mo in results)
+                    {
+                        using (mo)
+                        {
                             AudioDevice device = new AudioDevice();
                             device.ProductName = GetHardwareString(mo, "ProductName");
                             device.Manufacturer = GetHardwareString(mo, "Manufacturer");
@@ -610,7 +739,8 @@ namespace Optimizer {
                     }
                 }
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("IndiciumHelper.GetAudioDevices", ex.Message, ex.StackTrace);
             }
 
@@ -782,8 +912,10 @@ namespace Optimizer {
             return result;
         }
 
-        private static string SanitizeSmbiosMemoryType(UInt32 i) {
-            switch (i) {
+        private static string SanitizeSmbiosMemoryType(UInt32 i)
+        {
+            switch (i)
+            {
                 case 0: return "Unknown";
                 case 1: return "Other";
                 case 2: return "DRAM";

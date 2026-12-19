@@ -5,21 +5,18 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
-using System.Threading;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Text;
+using System.Threading;
 
-namespace Optimizer
-{
+namespace Optimizer {
     /// <summary>
     /// Append-only, local audit journal for Optimizer actions. Resource mutations are recorded
     /// by ActivityRegistry and the service helpers while an action scope is active.
     /// </summary>
-    internal static class ActivityLogService
-    {
-        internal sealed class ActivitySession
-        {
+    internal static class ActivityLogService {
+        internal sealed class ActivitySession {
             internal ActivityRecord Record;
             internal ActivitySession Previous;
             internal readonly object Sync = new object();
@@ -267,8 +264,8 @@ namespace Optimizer
             if (session == null) return;
 
             lock (RecordsSync)
-            lock (session.Sync)
-                session.Record.RestartRequired = true;
+                lock (session.Sync)
+                    session.Record.RestartRequired = true;
 
             Enqueue(new ActivityJournalEvent
             {
@@ -287,17 +284,17 @@ namespace Optimizer
             if (session == null) return;
 
             lock (RecordsSync)
-            lock (session.Sync)
-            {
-                string summary = string.IsNullOrWhiteSpace(operation) ? message : operation + ": " + message;
-                if (string.IsNullOrWhiteSpace(session.Record.FailureSummary))
-                    session.Record.FailureSummary = summary;
-                else
-                    session.Record.FailureSummary += Environment.NewLine + summary;
+                lock (session.Sync)
+                {
+                    string summary = string.IsNullOrWhiteSpace(operation) ? message : operation + ": " + message;
+                    if (string.IsNullOrWhiteSpace(session.Record.FailureSummary))
+                        session.Record.FailureSummary = summary;
+                    else
+                        session.Record.FailureSummary += Environment.NewLine + summary;
 
-                if (session.Record.CompletedAtUtc.HasValue)
-                    session.Record.Outcome = session.Record.ResourceChanges.Count > 0 ? ActivityOutcome.Partial : ActivityOutcome.Failed;
-            }
+                    if (session.Record.CompletedAtUtc.HasValue)
+                        session.Record.Outcome = session.Record.ResourceChanges.Count > 0 ? ActivityOutcome.Partial : ActivityOutcome.Failed;
+                }
 
             Enqueue(new ActivityJournalEvent
             {
@@ -313,20 +310,20 @@ namespace Optimizer
         static void AddResourceChange(ActivitySession session, ActivityResourceChange change)
         {
             lock (RecordsSync)
-            lock (session.Sync)
-            {
-                if (session.Record.ResourceChanges == null)
-                    session.Record.ResourceChanges = new List<ActivityResourceChange>();
-                session.Record.ResourceChanges.Add(change);
-                session.Record.CanRestore = session.Record.ResourceChanges.Count > 0 &&
-                    session.Record.ResourceChanges.All(item => item.CanRestore);
-                if (session.Record.CompletedAtUtc.HasValue)
+                lock (session.Sync)
                 {
-                    session.Record.Outcome = string.IsNullOrWhiteSpace(session.Record.FailureSummary)
-                        ? ActivityOutcome.Applied
-                        : ActivityOutcome.Partial;
+                    if (session.Record.ResourceChanges == null)
+                        session.Record.ResourceChanges = new List<ActivityResourceChange>();
+                    session.Record.ResourceChanges.Add(change);
+                    session.Record.CanRestore = session.Record.ResourceChanges.Count > 0 &&
+                        session.Record.ResourceChanges.All(item => item.CanRestore);
+                    if (session.Record.CompletedAtUtc.HasValue)
+                    {
+                        session.Record.Outcome = string.IsNullOrWhiteSpace(session.Record.FailureSummary)
+                            ? ActivityOutcome.Applied
+                            : ActivityOutcome.Partial;
+                    }
                 }
-            }
 
             Enqueue(new ActivityJournalEvent
             {
@@ -346,29 +343,29 @@ namespace Optimizer
             ActivityRecord record = session.Record;
 
             lock (RecordsSync)
-            lock (session.Sync)
-            {
-                if (record.ResourceChanges == null)
-                    record.ResourceChanges = new List<ActivityResourceChange>();
-                record.CompletedAtUtc = DateTime.UtcNow;
-                record.ResultingToggleState = resultingToggleState;
-                if (exception != null)
+                lock (session.Sync)
                 {
-                    string summary = exception.GetType().Name + ": " + exception.Message;
-                    if (string.IsNullOrWhiteSpace(record.FailureSummary)) record.FailureSummary = summary;
-                    record.Outcome = record.ResourceChanges.Count > 0 ? ActivityOutcome.Partial : ActivityOutcome.Failed;
-                }
-                else if (!string.IsNullOrWhiteSpace(record.FailureSummary))
-                {
-                    record.Outcome = record.ResourceChanges.Count > 0 ? ActivityOutcome.Partial : ActivityOutcome.Failed;
-                }
-                else
-                {
-                    record.Outcome = record.ResourceChanges.Count > 0 ? ActivityOutcome.Applied : ActivityOutcome.Completed;
-                }
+                    if (record.ResourceChanges == null)
+                        record.ResourceChanges = new List<ActivityResourceChange>();
+                    record.CompletedAtUtc = DateTime.UtcNow;
+                    record.ResultingToggleState = resultingToggleState;
+                    if (exception != null)
+                    {
+                        string summary = exception.GetType().Name + ": " + exception.Message;
+                        if (string.IsNullOrWhiteSpace(record.FailureSummary)) record.FailureSummary = summary;
+                        record.Outcome = record.ResourceChanges.Count > 0 ? ActivityOutcome.Partial : ActivityOutcome.Failed;
+                    }
+                    else if (!string.IsNullOrWhiteSpace(record.FailureSummary))
+                    {
+                        record.Outcome = record.ResourceChanges.Count > 0 ? ActivityOutcome.Partial : ActivityOutcome.Failed;
+                    }
+                    else
+                    {
+                        record.Outcome = record.ResourceChanges.Count > 0 ? ActivityOutcome.Applied : ActivityOutcome.Completed;
+                    }
 
-                record.CanRestore = record.ResourceChanges.Count > 0 && record.ResourceChanges.All(item => item.CanRestore);
-            }
+                    record.CanRestore = record.ResourceChanges.Count > 0 && record.ResourceChanges.All(item => item.CanRestore);
+                }
 
             Enqueue(new ActivityJournalEvent
             {
@@ -931,8 +928,7 @@ namespace Optimizer
         }
     }
 
-    internal sealed class ActivityLogScope
-    {
+    internal sealed class ActivityLogScope {
         internal readonly ActivityLogService.ActivitySession Session;
         internal ActivityLogScope(ActivityLogService.ActivitySession session) { Session = session; }
 

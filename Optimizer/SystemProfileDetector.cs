@@ -2,8 +2,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Management;
 using System.Linq;
+using System.Management;
 using System.Runtime.InteropServices;
 
 namespace Optimizer {
@@ -71,8 +71,10 @@ namespace Optimizer {
             public ushort ProcessorRevision;
         }
 
-        internal static SystemProfile Detect() {
-            SystemProfile profile = new SystemProfile {
+        internal static SystemProfile Detect()
+        {
+            SystemProfile profile = new SystemProfile
+            {
                 Windows = ReadWindowsIdentity(),
                 DeviceType = DeviceFormFactor.Unknown,
                 ServiceNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase),
@@ -91,16 +93,20 @@ namespace Optimizer {
         }
 
         /// <summary>Reads version information synchronously so existing startup tab gating and the profile use the same OS identity.</summary>
-        internal static WindowsIdentityInfo ReadWindowsIdentity() {
-            lock (WindowsIdentitySync) {
+        internal static WindowsIdentityInfo ReadWindowsIdentity()
+        {
+            lock (WindowsIdentitySync)
+            {
                 if (_windowsIdentityCache == null)
                     _windowsIdentityCache = ReadWindowsIdentityCore();
                 return _windowsIdentityCache;
             }
         }
 
-        static WindowsIdentityInfo ReadWindowsIdentityCore() {
-            WindowsIdentityInfo info = new WindowsIdentityInfo {
+        static WindowsIdentityInfo ReadWindowsIdentityCore()
+        {
+            WindowsIdentityInfo info = new WindowsIdentityInfo
+            {
                 ProductName = string.Empty,
                 Edition = string.Empty,
                 DisplayVersion = string.Empty,
@@ -109,9 +115,11 @@ namespace Optimizer {
                 OptimizerVersion = WindowsVersion.Unsupported
             };
 
-            try {
-                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(CurrentVersionKey, false)) {
-                if (key == null) return info;
+            try
+            {
+                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(CurrentVersionKey, false))
+                {
+                    if (key == null) return info;
 
                     info.ProductName = ReadRegistryString(key, "ProductName");
                     info.Edition = GetFriendlyEdition(ReadRegistryString(key, "EditionID"));
@@ -124,7 +132,8 @@ namespace Optimizer {
                     info.Revision = ReadRegistryInt(key, "UBR");
                 }
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("SystemProfileDetector.ReadWindowsIdentity", ex.Message, ex.StackTrace);
             }
 
@@ -137,13 +146,16 @@ namespace Optimizer {
             return info;
         }
 
-        static WindowsVersion ClassifyWindowsVersion(WindowsIdentityInfo info) {
+        static WindowsVersion ClassifyWindowsVersion(WindowsIdentityInfo info)
+        {
             if (!info.IsKnown && string.IsNullOrWhiteSpace(info.ProductName)) return WindowsVersion.Unsupported;
 
-            if (info.IsServer) {
+            if (info.IsServer)
+            {
                 // Identify the Server generation independently of /unsafe. The OS identity is
                 // cached before Program parses command-line switches, so policy must not affect detection.
-                if (info.Build.HasValue) {
+                if (info.Build.HasValue)
+                {
                     if (info.Build.Value >= 14393) return WindowsVersion.Windows10;
                     if (info.Build.Value >= 9200) return WindowsVersion.Windows8;
                     if (info.Build.Value >= 6001) return WindowsVersion.Windows7;
@@ -156,7 +168,8 @@ namespace Optimizer {
                 return WindowsVersion.Unsupported;
             }
 
-            if (info.Build.HasValue) {
+            if (info.Build.HasValue)
+            {
                 if (info.Build.Value >= 22000) return WindowsVersion.Windows11;
                 if (info.Build.Value >= 10240) return WindowsVersion.Windows10;
                 if (info.Build.Value >= 9600) return WindowsVersion.Windows8;
@@ -170,16 +183,19 @@ namespace Optimizer {
             return WindowsVersion.Unsupported;
         }
 
-        static string NormalizeProductName(string productName, int? build, bool isServer) {
+        static string NormalizeProductName(string productName, int? build, bool isServer)
+        {
             if (string.IsNullOrWhiteSpace(productName)) return productName ?? string.Empty;
             if (!isServer && build.HasValue && build.Value >= 22000 && productName.StartsWith("Windows 10", StringComparison.OrdinalIgnoreCase))
                 return "Windows 11" + productName.Substring("Windows 10".Length);
             return productName.Trim();
         }
 
-        static string GetFriendlyEdition(string editionId) {
+        static string GetFriendlyEdition(string editionId)
+        {
             if (string.IsNullOrWhiteSpace(editionId)) return string.Empty;
-            switch (editionId.Trim()) {
+            switch (editionId.Trim())
+            {
                 case "Core": return "Home";
                 case "CoreN": return "Home N";
                 case "CoreSingleLanguage": return "Home Single Language";
@@ -222,55 +238,68 @@ namespace Optimizer {
             }
         }
 
-        static string GetArchitecture() {
+        static string GetArchitecture()
+        {
             // IsWow64Process2 reports the native machine even when this AnyCPU application
             // is running under x86/x64 emulation (notably on ARM64 Windows).
-            try {
+            try
+            {
                 ushort processMachine;
                 ushort nativeMachine;
-                if (IsWow64Process2(GetCurrentProcess(), out processMachine, out nativeMachine)) {
+                if (IsWow64Process2(GetCurrentProcess(), out processMachine, out nativeMachine))
+                {
                     string architecture = MapMachineArchitecture(nativeMachine);
                     if (!string.IsNullOrEmpty(architecture)) return architecture;
                 }
             }
-            catch (EntryPointNotFoundException) {
+            catch (EntryPointNotFoundException)
+            {
                 // Windows versions predating IsWow64Process2 use the native system-info fallback.
             }
-            catch (DllNotFoundException) {
+            catch (DllNotFoundException)
+            {
                 // Kernel32 is always present on supported Windows; retain a safe fallback regardless.
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("SystemProfileDetector.GetArchitecture.IsWow64Process2", ex.Message, ex.StackTrace);
             }
 
-            try {
+            try
+            {
                 NativeSystemInfo systemInfo;
                 GetNativeSystemInfo(out systemInfo);
                 string architecture = MapProcessorArchitecture(systemInfo.ProcessorArchitecture);
                 if (!string.IsNullOrEmpty(architecture)) return architecture;
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("SystemProfileDetector.GetArchitecture.GetNativeSystemInfo", ex.Message, ex.StackTrace);
             }
 
             // The machine environment key is not affected by the process bitness.
-            try {
+            try
+            {
                 using (RegistryKey key = Registry.LocalMachine.OpenSubKey(
-                    @"SYSTEM\CurrentControlSet\Control\Session Manager\Environment", false)) {
+                    @"SYSTEM\CurrentControlSet\Control\Session Manager\Environment", false))
+                {
                     string architecture = key == null ? null : key.GetValue("PROCESSOR_ARCHITECTURE") as string;
                     architecture = MapEnvironmentArchitecture(architecture);
                     if (!string.IsNullOrEmpty(architecture)) return architecture;
                 }
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("SystemProfileDetector.GetArchitecture.Registry", ex.Message, ex.StackTrace);
             }
 
             return Environment.Is64BitOperatingSystem ? "64-bit" : "32-bit";
         }
 
-        static string MapMachineArchitecture(ushort machine) {
-            switch (machine) {
+        static string MapMachineArchitecture(ushort machine)
+        {
+            switch (machine)
+            {
                 case 0x014c: return "x86";   // IMAGE_FILE_MACHINE_I386
                 case 0x01c0:
                 case 0x01c2:
@@ -282,8 +311,10 @@ namespace Optimizer {
             }
         }
 
-        static string MapProcessorArchitecture(ushort architecture) {
-            switch (architecture) {
+        static string MapProcessorArchitecture(ushort architecture)
+        {
+            switch (architecture)
+            {
                 case 0: return "x86";
                 case 5: return "ARM";
                 case 6: return "Itanium";
@@ -293,9 +324,11 @@ namespace Optimizer {
             }
         }
 
-        static string MapEnvironmentArchitecture(string architecture) {
+        static string MapEnvironmentArchitecture(string architecture)
+        {
             if (string.IsNullOrWhiteSpace(architecture)) return null;
-            switch (architecture.Trim().ToUpperInvariant()) {
+            switch (architecture.Trim().ToUpperInvariant())
+            {
                 case "X86":
                 case "I386": return "x86";
                 case "AMD64": return "x64";
@@ -307,41 +340,52 @@ namespace Optimizer {
             }
         }
 
-        static void ReadMemory(SystemProfile profile) {
-            try {
+        static void ReadMemory(SystemProfile profile)
+        {
+            try
+            {
                 ulong installedKb;
                 if (GetPhysicallyInstalledSystemMemory(out installedKb) && installedKb > 0 && installedKb <= ulong.MaxValue / 1024UL)
                     profile.InstalledMemoryBytes = installedKb * 1024UL;
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("SystemProfileDetector.ReadInstalledMemory", ex.Message, ex.StackTrace);
             }
 
-            try {
+            try
+            {
                 MemoryStatusEx status = new MemoryStatusEx();
                 status.Length = (uint)Marshal.SizeOf(typeof(MemoryStatusEx));
-                if (GlobalMemoryStatusEx(ref status)) {
+                if (GlobalMemoryStatusEx(ref status))
+                {
                     if (status.TotalPhys > 0) profile.UsableMemoryBytes = status.TotalPhys;
                     profile.AvailableMemoryBytes = status.AvailPhys;
                 }
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("SystemProfileDetector.ReadUsableMemory", ex.Message, ex.StackTrace);
             }
         }
 
-        static void ReadComputerSystem(SystemProfile profile) {
+        static void ReadComputerSystem(SystemProfile profile)
+        {
             bool supportsExtendedSystemType = profile.Windows != null &&
                 profile.Windows.Build.HasValue && profile.Windows.Build.Value >= 9600;
 
-            try {
+            try
+            {
                 string query = supportsExtendedSystemType
                     ? "SELECT Manufacturer, Model, PCSystemType, PCSystemTypeEx FROM Win32_ComputerSystem"
                     : "SELECT Manufacturer, Model, PCSystemType FROM Win32_ComputerSystem";
                 using (ManagementObjectSearcher searcher = CreateSearcher(query))
-                using (ManagementObjectCollection results = searcher.Get()) {
-                    foreach (ManagementObject item in results) {
-                        using (item) {
+                using (ManagementObjectCollection results = searcher.Get())
+                {
+                    foreach (ManagementObject item in results)
+                    {
+                        using (item)
+                        {
                             profile.DeviceManufacturer = CleanHardwareValue(ReadString(item, "Manufacturer"));
                             profile.DeviceModel = CleanHardwareValue(ReadString(item, "Model"));
                             ushort? pcType = ReadUInt16(item, "PCSystemType");
@@ -352,17 +396,23 @@ namespace Optimizer {
                     }
                 }
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("SystemProfileDetector.ReadComputerSystem", ex.Message, ex.StackTrace);
-                if (supportsExtendedSystemType) {
+                if (supportsExtendedSystemType)
+                {
                     // Older or customized WMI providers can omit PCSystemTypeEx despite the OS build.
                     // Retry the portable PCSystemType query before falling back to chassis data.
-                    try {
+                    try
+                    {
                         using (ManagementObjectSearcher searcher = CreateSearcher(
                             "SELECT Manufacturer, Model, PCSystemType FROM Win32_ComputerSystem"))
-                        using (ManagementObjectCollection results = searcher.Get()) {
-                            foreach (ManagementObject item in results) {
-                                using (item) {
+                        using (ManagementObjectCollection results = searcher.Get())
+                        {
+                            foreach (ManagementObject item in results)
+                            {
+                                using (item)
+                                {
                                     if (string.IsNullOrWhiteSpace(profile.DeviceManufacturer))
                                         profile.DeviceManufacturer = CleanHardwareValue(ReadString(item, "Manufacturer"));
                                     if (string.IsNullOrWhiteSpace(profile.DeviceModel))
@@ -373,13 +423,15 @@ namespace Optimizer {
                             }
                         }
                     }
-                    catch (Exception fallbackException) {
+                    catch (Exception fallbackException)
+                    {
                         Logger.LogError("SystemProfileDetector.ReadComputerSystemFallback", fallbackException.Message, fallbackException.StackTrace);
                     }
                 }
             }
 
-            if (IsVirtualMachine(profile.DeviceManufacturer, profile.DeviceModel)) {
+            if (IsVirtualMachine(profile.DeviceManufacturer, profile.DeviceModel))
+            {
                 profile.DeviceType = DeviceFormFactor.VirtualMachine;
                 return;
             }
@@ -387,27 +439,35 @@ namespace Optimizer {
             // PCSystemTypeEx reports only a broad Mobile category. Refine it using the SMBIOS
             // chassis type so laptops can be distinguished from handheld/mobile devices.
             // Chassis information is also a fallback when WMI does not report a system type.
-            if (profile.DeviceType == DeviceFormFactor.Unknown || profile.DeviceType == DeviceFormFactor.Mobile) {
+            if (profile.DeviceType == DeviceFormFactor.Unknown || profile.DeviceType == DeviceFormFactor.Mobile)
+            {
                 DeviceFormFactor chassisType = ReadChassisType();
                 if (profile.DeviceType == DeviceFormFactor.Unknown ||
                     chassisType == DeviceFormFactor.Laptop || chassisType == DeviceFormFactor.Tablet ||
-                    chassisType == DeviceFormFactor.Mobile) {
+                    chassisType == DeviceFormFactor.Mobile)
+                {
                     if (chassisType != DeviceFormFactor.Unknown)
                         profile.DeviceType = chassisType;
                 }
             }
         }
 
-        static DeviceFormFactor ReadChassisType() {
-            try {
+        static DeviceFormFactor ReadChassisType()
+        {
+            try
+            {
                 List<ushort> chassisTypes = new List<ushort>();
                 using (ManagementObjectSearcher searcher = CreateSearcher("SELECT ChassisTypes FROM Win32_SystemEnclosure"))
-                using (ManagementObjectCollection results = searcher.Get()) {
-                    foreach (ManagementObject item in results) {
-                        using (item) {
+                using (ManagementObjectCollection results = searcher.Get())
+                {
+                    foreach (ManagementObject item in results)
+                    {
+                        using (item)
+                        {
                             Array values = ReadValue(item, "ChassisTypes") as Array;
                             if (values == null) continue;
-                            foreach (object chassis in values) {
+                            foreach (object chassis in values)
+                            {
                                 ushort parsed;
                                 if (chassis != null && ushort.TryParse(Convert.ToString(chassis, CultureInfo.InvariantCulture),
                                     NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed))
@@ -418,13 +478,15 @@ namespace Optimizer {
                 }
                 return ClassifyChassis(chassisTypes);
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("SystemProfileDetector.ReadChassis", ex.Message, ex.StackTrace);
                 return DeviceFormFactor.Unknown;
             }
         }
 
-        static bool IsVirtualMachine(string manufacturer, string model) {
+        static bool IsVirtualMachine(string manufacturer, string model)
+        {
             string identity = ((manufacturer ?? string.Empty) + " " + (model ?? string.Empty)).Trim();
             string[] indicators = {
                 "Virtual Machine", "VMware", "VirtualBox", "innotek", "QEMU", "KVM",
@@ -435,8 +497,10 @@ namespace Optimizer {
             return false;
         }
 
-        static void ReadProcessor(SystemProfile profile) {
-            try {
+        static void ReadProcessor(SystemProfile profile)
+        {
+            try
+            {
                 List<string> names = new List<string>();
                 List<string> manufacturers = new List<string>();
                 int cores = 0;
@@ -446,9 +510,12 @@ namespace Optimizer {
 
                 using (ManagementObjectSearcher searcher = CreateSearcher(
                     "SELECT Name, Manufacturer, NumberOfCores, NumberOfLogicalProcessors FROM Win32_Processor"))
-                using (ManagementObjectCollection results = searcher.Get()) {
-                    foreach (ManagementObject item in results) {
-                        using (item) {
+                using (ManagementObjectCollection results = searcher.Get())
+                {
+                    foreach (ManagementObject item in results)
+                    {
+                        using (item)
+                        {
                             string name = CleanHardwareValue(ReadString(item, "Name"));
                             string manufacturer = CleanHardwareValue(ReadString(item, "Manufacturer"));
                             if (!string.IsNullOrWhiteSpace(name) && !names.Contains(name, StringComparer.OrdinalIgnoreCase)) names.Add(name);
@@ -467,15 +534,18 @@ namespace Optimizer {
                 profile.CpuCores = hasCores && cores > 0 ? (int?)cores : null;
                 profile.CpuThreads = hasThreads && threads > 0 ? (int?)threads : null;
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("SystemProfileDetector.ReadProcessor", ex.Message, ex.StackTrace);
             }
         }
 
 
-        static void ReadPowerCapabilities(SystemProfile profile) {
+        static void ReadPowerCapabilities(SystemProfile profile)
+        {
             IntPtr capabilities = IntPtr.Zero;
-            try {
+            try
+            {
                 // SYSTEM_POWER_CAPABILITIES is OS-version-dependent at its tail. Allocate a
                 // generously sized native buffer and read the stable leading BOOLEAN fields:
                 // SystemS4 is offset 6; AoAc is offset 25 in the documented structure.
@@ -487,34 +557,44 @@ namespace Optimizer {
                 profile.SupportsHibernate = Marshal.ReadByte(capabilities, SystemS4Offset) != 0;
                 profile.SupportsModernStandby = Marshal.ReadByte(capabilities, AlwaysOnAlwaysConnectedOffset) != 0;
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("SystemProfileDetector.ReadPowerCapabilities", ex.Message, ex.StackTrace);
             }
-            finally {
+            finally
+            {
                 if (capabilities != IntPtr.Zero) Marshal.FreeHGlobal(capabilities);
             }
         }
 
-        static void ReadMouseWheelCapability(SystemProfile profile) {
-            try {
+        static void ReadMouseWheelCapability(SystemProfile profile)
+        {
+            try
+            {
                 profile.HasWheelMouseDevice = System.Windows.Forms.SystemInformation.MouseWheelPresent;
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("SystemProfileDetector.ReadMouseWheelCapability", ex.Message, ex.StackTrace);
             }
         }
 
-        static void ReadGraphicsAdapters(SystemProfile profile) {
+        static void ReadGraphicsAdapters(SystemProfile profile)
+        {
             bool hasAdapter = false;
             bool hasNvidia = false;
             bool allAdaptersIdentified = true;
 
-            try {
+            try
+            {
                 using (ManagementObjectSearcher searcher = CreateSearcher(
                     "SELECT Name, AdapterCompatibility, PNPDeviceID FROM Win32_VideoController"))
-                using (ManagementObjectCollection results = searcher.Get()) {
-                    foreach (ManagementObject item in results) {
-                        using (item) {
+                using (ManagementObjectCollection results = searcher.Get())
+                {
+                    foreach (ManagementObject item in results)
+                    {
+                        using (item)
+                        {
                             hasAdapter = true;
                             string name = ReadString(item, "Name");
                             string manufacturer = ReadString(item, "AdapterCompatibility");
@@ -538,20 +618,26 @@ namespace Optimizer {
                 else
                     profile.HasNvidiaGpu = null;
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 // A failed WMI query is not evidence that the machine has no graphics hardware.
                 Logger.LogError("SystemProfileDetector.ReadGraphicsAdapters", ex.Message, ex.StackTrace);
             }
         }
 
-        static void ReadSensorDevices(SystemProfile profile) {
-            try {
+        static void ReadSensorDevices(SystemProfile profile)
+        {
+            try
+            {
                 bool hasSensors = false;
                 using (ManagementObjectSearcher searcher = CreateSearcher(
                     "SELECT PNPClass FROM Win32_PnPEntity WHERE PNPClass = 'Sensor'"))
-                using (ManagementObjectCollection results = searcher.Get()) {
-                    foreach (ManagementObject item in results) {
-                        using (item) {
+                using (ManagementObjectCollection results = searcher.Get())
+                {
+                    foreach (ManagementObject item in results)
+                    {
+                        using (item)
+                        {
                             hasSensors = true;
                             break;
                         }
@@ -560,20 +646,26 @@ namespace Optimizer {
 
                 profile.HasSensorDevices = hasSensors;
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 // Older providers, virtual machines, or restrictive WMI configurations may not
                 // expose the PnP class. Leave this capability unknown in that case.
                 Logger.LogError("SystemProfileDetector.ReadSensorDevices", ex.Message, ex.StackTrace);
             }
         }
 
-        static void ReadServiceInventory(SystemProfile profile) {
+        static void ReadServiceInventory(SystemProfile profile)
+        {
             HashSet<string> serviceNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            try {
+            try
+            {
                 using (ManagementObjectSearcher searcher = CreateSearcher("SELECT Name FROM Win32_Service"))
-                using (ManagementObjectCollection results = searcher.Get()) {
-                    foreach (ManagementObject item in results) {
-                        using (item) {
+                using (ManagementObjectCollection results = searcher.Get())
+                {
+                    foreach (ManagementObject item in results)
+                    {
+                        using (item)
+                        {
                             string name = ReadString(item, "Name");
                             if (!string.IsNullOrWhiteSpace(name)) serviceNames.Add(name);
                         }
@@ -584,15 +676,18 @@ namespace Optimizer {
                 profile.ServiceNames = serviceNames;
                 profile.ServiceInventoryAvailable = true;
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 profile.ServiceNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 profile.ServiceInventoryAvailable = false;
                 Logger.LogError("SystemProfileDetector.ReadServiceInventory", ex.Message, ex.StackTrace);
             }
         }
 
-        static ManagementObjectSearcher CreateSearcher(string query) {
-            EnumerationOptions options = new EnumerationOptions {
+        static ManagementObjectSearcher CreateSearcher(string query)
+        {
+            EnumerationOptions options = new EnumerationOptions
+            {
                 ReturnImmediately = true,
                 Rewindable = false,
                 Timeout = WmiTimeout
@@ -600,11 +695,13 @@ namespace Optimizer {
             return new ManagementObjectSearcher("root\\CIMV2", query, options);
         }
 
-        static DeviceFormFactor ClassifyDevice(ushort? pcType, ushort? pcTypeEx, DeviceFormFactor current) {
+        static DeviceFormFactor ClassifyDevice(ushort? pcType, ushort? pcTypeEx, DeviceFormFactor current)
+        {
             ushort? type = pcTypeEx.HasValue && pcTypeEx.Value >= 1 && pcTypeEx.Value <= 8
                 ? pcTypeEx : pcType;
             if (!type.HasValue || type.Value == 0) return current;
-            switch (type.Value) {
+            switch (type.Value)
+            {
                 case 1: return DeviceFormFactor.Desktop;
                 case 2: return DeviceFormFactor.Mobile;
                 case 3: return DeviceFormFactor.Workstation;
@@ -617,7 +714,8 @@ namespace Optimizer {
             }
         }
 
-        static DeviceFormFactor ClassifyChassis(List<ushort> chassisTypes) {
+        static DeviceFormFactor ClassifyChassis(List<ushort> chassisTypes)
+        {
             if (chassisTypes == null || chassisTypes.Count == 0) return DeviceFormFactor.Unknown;
             if (chassisTypes.Contains((ushort)30)) return DeviceFormFactor.Tablet;
             if (chassisTypes.Contains((ushort)31) || chassisTypes.Contains((ushort)32)) return DeviceFormFactor.Tablet;
@@ -635,43 +733,50 @@ namespace Optimizer {
             return DeviceFormFactor.Unknown;
         }
 
-        static string ReadRegistryString(RegistryKey key, string name) {
+        static string ReadRegistryString(RegistryKey key, string name)
+        {
             object value = key.GetValue(name, null);
             return value == null ? string.Empty : Convert.ToString(value, CultureInfo.InvariantCulture).Trim();
         }
 
-        static int? ReadRegistryInt(RegistryKey key, string name) {
+        static int? ReadRegistryInt(RegistryKey key, string name)
+        {
             object value = key.GetValue(name, null);
             int parsed;
             return value != null && int.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Integer,
                 CultureInfo.InvariantCulture, out parsed) ? (int?)parsed : null;
         }
 
-        static object ReadValue(ManagementBaseObject item, string name) {
+        static object ReadValue(ManagementBaseObject item, string name)
+        {
             try { return item.Properties[name] == null ? null : item[name]; }
             catch { return null; }
         }
 
-        static string ReadString(ManagementBaseObject item, string name) {
+        static string ReadString(ManagementBaseObject item, string name)
+        {
             object value = ReadValue(item, name);
             return value == null ? null : Convert.ToString(value, CultureInfo.InvariantCulture).Trim();
         }
 
-        static ushort? ReadUInt16(ManagementBaseObject item, string name) {
+        static ushort? ReadUInt16(ManagementBaseObject item, string name)
+        {
             object value = ReadValue(item, name);
             ushort parsed;
             return value != null && ushort.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Integer,
                 CultureInfo.InvariantCulture, out parsed) ? (ushort?)parsed : null;
         }
 
-        static uint? ReadUInt32(ManagementBaseObject item, string name) {
+        static uint? ReadUInt32(ManagementBaseObject item, string name)
+        {
             object value = ReadValue(item, name);
             uint parsed;
             return value != null && uint.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Integer,
                 CultureInfo.InvariantCulture, out parsed) ? (uint?)parsed : null;
         }
 
-        static string CleanHardwareValue(string value) {
+        static string CleanHardwareValue(string value)
+        {
             if (string.IsNullOrWhiteSpace(value)) return null;
             string normalized = value.Trim();
             string[] placeholders = { "To Be Filled By O.E.M.", "Default string", "System Manufacturer", "System Product Name", "Unknown" };
@@ -680,7 +785,8 @@ namespace Optimizer {
             return normalized;
         }
 
-        static bool Contains(string value, string search) {
+        static bool Contains(string value, string search)
+        {
             return !string.IsNullOrEmpty(value) && value.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0;
         }
     }

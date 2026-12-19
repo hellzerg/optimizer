@@ -269,7 +269,8 @@ namespace Optimizer {
         internal LanguageOption Language { get { return _language; } }
         internal bool MatchesFilter { get; set; }
 
-        internal bool Selected {
+        internal bool Selected
+        {
             get { return _selected; }
             set
             {

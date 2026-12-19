@@ -1,4 +1,4 @@
-﻿﻿using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
@@ -19,22 +19,27 @@ namespace Optimizer {
         [DllImport("dxgi.dll", ExactSpelling = true)]
         private static extern int CreateDXGIFactory1(ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IDXGIFactory1 factory);
 
-        internal static List<DxgiAdapterInfo> GetAdapters() {
+        internal static List<DxgiAdapterInfo> GetAdapters()
+        {
             List<DxgiAdapterInfo> adapters = new List<DxgiAdapterInfo>();
             IDXGIFactory1 factory = null;
 
-            try {
+            try
+            {
                 // P/Invoke requires ref, but a static readonly Guid cannot be passed by reference.
                 Guid factoryIid = IDXGIFactory1Guid;
                 int hr = CreateDXGIFactory1(ref factoryIid, out factory);
                 if (hr != S_OK || factory == null) return adapters;
 
-                for (uint index = 0; ; index++) {
+                for (uint index = 0; ; index++)
+                {
                     IDXGIAdapter1 adapter = null;
-                    try {
+                    try
+                    {
                         int enumHr = factory.EnumAdapters1(index, out adapter);
                         if (enumHr == DXGI_ERROR_NOT_FOUND) break;
-                        if (enumHr != S_OK || adapter == null) {
+                        if (enumHr != S_OK || adapter == null)
+                        {
                             if (enumHr != S_OK) continue;
                             break;
                         }
@@ -48,24 +53,30 @@ namespace Optimizer {
                         ulong memory = desc.DedicatedVideoMemory.ToUInt64();
                         if (name.Length == 0 || memory == 0) continue;
 
-                        adapters.Add(new DxgiAdapterInfo {
+                        adapters.Add(new DxgiAdapterInfo
+                        {
                             Name = name,
                             DedicatedVideoMemory = memory
                         });
                     }
-                    finally {
-                        if (adapter != null) {
+                    finally
+                    {
+                        if (adapter != null)
+                        {
                             try { Marshal.ReleaseComObject(adapter); }
                             catch { }
                         }
                     }
                 }
             }
-            catch (Exception ex) {
+            catch (Exception ex)
+            {
                 Logger.LogError("DxgiHelper.GetAdapters", ex.Message, ex.StackTrace);
             }
-            finally {
-                if (factory != null) {
+            finally
+            {
+                if (factory != null)
+                {
                     try { Marshal.ReleaseComObject(factory); }
                     catch { }
                 }

@@ -4,14 +4,12 @@ using System.Collections.Generic;
 using System.Linq;
 using System.ServiceProcess;
 
-namespace Optimizer
-{
+namespace Optimizer {
     /// <summary>
     /// Performs conservative restoration from a recorded snapshot. A restore is refused if any
     /// affected resource has changed since Optimizer recorded the original applied state.
     /// </summary>
-    internal static class ActivityRestoreService
-    {
+    internal static class ActivityRestoreService {
         static readonly object RestoreSync = new object();
 
         internal static ActivityRestoreResult TryRestore(string activityId)

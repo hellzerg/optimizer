@@ -1,10 +1,8 @@
 using System;
 using System.Collections.Generic;
 
-namespace Optimizer
-{
-    internal sealed class ActivityTweakDefinition
-    {
+namespace Optimizer {
+    internal sealed class ActivityTweakDefinition {
         internal string Id { get; set; }
         internal string DisplayName { get; set; }
         internal string Description { get; set; }
@@ -12,8 +10,7 @@ namespace Optimizer
     }
 
     /// <summary>In-memory registry of stable tweak IDs, independent of translated control text.</summary>
-    internal static class ActivityTweakRegistry
-    {
+    internal static class ActivityTweakRegistry {
         static readonly object Sync = new object();
         static readonly Dictionary<string, ActivityTweakDefinition> Definitions =
             new Dictionary<string, ActivityTweakDefinition>(StringComparer.OrdinalIgnoreCase);

@@ -123,8 +123,7 @@ namespace Optimizer {
         const int MaxPreviewFailureDetails = 20;
         const int MaxCleanFailureDetails = 20;
 
-        internal sealed class CleanOperationResult
-        {
+        internal sealed class CleanOperationResult {
             internal readonly List<string> DeletedPaths = new List<string>();
             internal readonly List<string> Failures = new List<string>();
             internal int FailureCount { get; private set; }
@@ -139,8 +138,7 @@ namespace Optimizer {
             }
         }
 
-        struct CleanTarget
-        {
+        struct CleanTarget {
             internal string Path;
             internal FileAttributes Attributes;
             internal int Depth;

@@ -355,7 +355,7 @@ namespace Optimizer {
         internal static void DisableSystemRestore()
         {
             if (ActivityLogService.IsRecording)
-                ActivityLogService.MarkNonRestorable("Delete restore points", "Volume Shadow Copy", 
+                ActivityLogService.MarkNonRestorable("Delete restore points", "Volume Shadow Copy",
                     "Existing restore points are deleted by this action. That destructive operation cannot be reconstructed by Optimizer.");
             try
             {
