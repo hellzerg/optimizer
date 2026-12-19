@@ -1,3 +1,20 @@
+## [18.0] - 2026-12-19
+- New: System profiling and compatibility indicators
+- New: Profiles tool can export/import current configurations
+- New: Activity Logs keeps history of each tweak for auditability
+- New: UI/UX polishing
+- New: Updater form is now reworked
+- New: Registry tool now supports Service Host process splitting option
+- New: Bosnian, Croatian, Serbian and Slovenian translations
+- New: Hardware-accelerated GPU scheduling is now a separate option
+- New: Biometrics is now a separate option
+- New: Location Services is now a separate option
+- Updated: FAQ now is more accurate
+- Improved: Hardware inspection is now more accurate with many bugs fixed
+- Improved: Bugs are resolved regarding Integrator tool
+- Improved: Updated Edge and Chrome AI-related policy controls
+- Removed: Obsolete tweaks that are no longer work
+
 ## [17.5] - 2026-12-14
 - Fixed: Minor issue with the updater
 - Improved: Performance upgrades

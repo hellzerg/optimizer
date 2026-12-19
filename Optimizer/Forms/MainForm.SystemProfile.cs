@@ -21,7 +21,9 @@ namespace Optimizer {
         SystemProfileLegendBubble _systemProfileLegendNotApplicable;
         SystemProfileLegendBubble _systemProfileLegendWarning;
         SystemProfileLegendBubble _systemProfileLegendUnknown;
-        SystemProfileCopyButton _systemProfileCopy;
+        SystemProfileGlyphButton _systemProfileCopy;
+        SystemProfileGlyphButton _systemProfileHardware;
+        SystemProfileGlyphButton _systemProfileFaq;
         SystemProfile _systemProfile;
         bool _systemProfileLoading;
         bool _systemProfileCopyFailed;
@@ -55,11 +57,21 @@ namespace Optimizer {
             _systemProfileLegendWarning = CreateLegendItem(LabelTone.Warning);
             _systemProfileLegendUnknown = CreateLegendItem(LabelTone.Accent);
 
-            _systemProfileCopy = new SystemProfileCopyButton {
+            _systemProfileCopy = new SystemProfileGlyphButton(SystemProfileGlyph.Copy) {
+                Size = new Size(Draw.SI(28), Draw.SI(24))
+            };
+            _systemProfileHardware = new SystemProfileGlyphButton(SystemProfileGlyph.ChevronRight) {
+                Size = new Size(Draw.SI(28), Draw.SI(24))
+            };
+            _systemProfileFaq = new SystemProfileGlyphButton(SystemProfileGlyph.Faq) {
                 Size = new Size(Draw.SI(28), Draw.SI(24))
             };
             _systemProfileCard.Controls.Add(_systemProfileCopy);
+            _systemProfileCard.Controls.Add(_systemProfileHardware);
+            _systemProfileCard.Controls.Add(_systemProfileFaq);
             _systemProfileCopy.Click += (s, e) => CopySystemProfile();
+            _systemProfileHardware.Click += (s, e) => NavigateToHardwareTab();
+            _systemProfileFaq.Click += (s, e) => OpenSystemProfileFaq();
 
             _systemProfileCard.SizeChanged += (s, e) => LayoutSystemProfileCard();
             _systemProfileCard.Layout += (s, e) => LayoutSystemProfileCard();
@@ -75,6 +87,8 @@ namespace Optimizer {
             ThemeManager.Apply(_systemProfileSection);
             _systemProfileCard.AccessibleRole = AccessibleRole.Grouping;
             _systemProfileCopy.AccessibleRole = AccessibleRole.PushButton;
+            _systemProfileHardware.AccessibleRole = AccessibleRole.PushButton;
+            _systemProfileFaq.AccessibleRole = AccessibleRole.PushButton;
             RefreshSystemProfileStrings();
             LoadSystemProfileAsync();
         }
@@ -103,6 +117,12 @@ namespace Optimizer {
             _systemProfileCard.AccessibleDescription = _systemProfileTitle.Text;
             _systemProfileCopy.AccessibleName = T("btnCopyHW", "Copy") + " " + _systemProfileTitle.Text;
             _systemProfileCopy.AccessibleDescription = _systemProfileCopy.AccessibleName;
+            _systemProfileHardware.AccessibleName = T("trayHW", "Hardware information");
+            _systemProfileHardware.AccessibleDescription = _systemProfileHardware.AccessibleName;
+            if (_modernTips != null) _modernTips.SetToolTip(_systemProfileHardware, _systemProfileHardware.AccessibleName);
+            _systemProfileFaq.AccessibleName = T("faq", "FAQ");
+            _systemProfileFaq.AccessibleDescription = _systemProfileFaq.AccessibleName;
+            if (_modernTips != null) _modernTips.SetToolTip(_systemProfileFaq, _systemProfileFaq.AccessibleName);
 
             _systemProfileLegendSupported.Text = T("sysProfileSupported", "Supported");
             _systemProfileLegendSupported.Description = T("sysProfileSupportedMeaning", "The detected Windows version and hardware meet this setting’s requirements.");
@@ -278,11 +298,14 @@ namespace Optimizer {
                 int padding = Draw.SI(12);
                 int innerWidth = Math.Max(1, _systemProfileCard.ClientSize.Width - padding * 2);
                 int gap = Draw.SI(5);
-                int copyWidth = Draw.SI(28);
+                int actionWidth = Draw.SI(28);
+                int actionGap = Draw.SI(3);
                 int titleGap = Draw.SI(8);
-                int titleWidth = Math.Max(Draw.SI(100), innerWidth - copyWidth - titleGap);
+                int titleWidth = Math.Max(Draw.SI(100), innerWidth - actionWidth * 3 - actionGap * 2 - titleGap);
                 Place(_systemProfileTitle, padding, padding, titleWidth, Draw.SI(22));
-                Place(_systemProfileCopy, padding + innerWidth - copyWidth, padding, copyWidth, Draw.SI(24));
+                Place(_systemProfileCopy, padding + innerWidth - actionWidth, padding, actionWidth, Draw.SI(24));
+                Place(_systemProfileHardware, padding + innerWidth - actionWidth * 2 - actionGap, padding, actionWidth, Draw.SI(24));
+                Place(_systemProfileFaq, padding + innerWidth - actionWidth * 3 - actionGap * 2, padding, actionWidth, Draw.SI(24));
 
                 int y = padding + Draw.SI(29);
                 LayoutSystemProfileLines(padding, innerWidth, ref y);
@@ -370,6 +393,21 @@ namespace Optimizer {
             }
 
             y = rowY + rowHeight + gap;
+        }
+
+        void NavigateToHardwareTab() {
+            if (tabCollection == null || indiciumTab == null || !tabCollection.TabPages.Contains(indiciumTab)) return;
+            tabCollection.SelectedTab = indiciumTab;
+        }
+
+        void OpenSystemProfileFaq() {
+            if (string.IsNullOrWhiteSpace(_faqSectionLink)) return;
+            try {
+                System.Diagnostics.Process.Start(_faqSectionLink);
+            }
+            catch (Exception ex) {
+                Logger.LogError("MainForm.OpenSystemProfileFaq", ex.Message, ex.StackTrace);
+            }
         }
 
         void CopySystemProfile() {
@@ -546,12 +584,16 @@ namespace Optimizer {
             }
         }
 
-        /// <summary>Compact copy action with a vector-drawn glyph, independent of icon fonts.</summary>
-        sealed class SystemProfileCopyButton : Button, IThemeable {
+        enum SystemProfileGlyph { Copy, ChevronRight, Faq }
+
+        /// <summary>Compact, theme-aware card action with a vector-drawn glyph.</summary>
+        sealed class SystemProfileGlyphButton : Button, IThemeable {
+            readonly SystemProfileGlyph _glyph;
             bool _hover;
             bool _pressed;
 
-            public SystemProfileCopyButton() {
+            public SystemProfileGlyphButton(SystemProfileGlyph glyph) {
+                _glyph = glyph;
                 SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
                 FlatStyle = FlatStyle.Flat;
@@ -618,18 +660,46 @@ namespace Optimizer {
                 }
 
                 Color glyphColor = !Enabled ? palette.TextDisabled : (_hover ? palette.TextPrimary : palette.TextSecondary);
-                using (Pen glyph = new Pen(glyphColor, Draw.S(1.4f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round }) {
+                using (Pen glyphPen = new Pen(glyphColor, Draw.S(1.5f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round }) {
                     float cx = Width / 2f;
                     float cy = Height / 2f;
-                    RectangleF rear = new RectangleF(cx - Draw.S(1f), cy - Draw.S(7f), Draw.S(9f), Draw.S(11f));
-                    RectangleF front = new RectangleF(cx - Draw.S(6f), cy - Draw.S(2f), Draw.S(9f), Draw.S(11f));
+                    if (_glyph == SystemProfileGlyph.Copy) {
+                        RectangleF rear = new RectangleF(cx - Draw.S(1f), cy - Draw.S(7f), Draw.S(9f), Draw.S(11f));
+                        RectangleF front = new RectangleF(cx - Draw.S(6f), cy - Draw.S(2f), Draw.S(9f), Draw.S(11f));
 
-                    using (GraphicsPath rearPath = Draw.RoundedRect(rear, Draw.S(1.5f)))
-                        g.DrawPath(glyph, rearPath);
-                    using (GraphicsPath frontPath = Draw.RoundedRect(front, Draw.S(1.5f))) {
-                        Color buttonSurface = _pressed ? palette.ControlPressed : (_hover ? palette.ControlHover : surface);
-                        using (SolidBrush cover = new SolidBrush(buttonSurface)) g.FillPath(cover, frontPath);
-                        g.DrawPath(glyph, frontPath);
+                        using (GraphicsPath rearPath = Draw.RoundedRect(rear, Draw.S(1.5f)))
+                            g.DrawPath(glyphPen, rearPath);
+                        using (GraphicsPath frontPath = Draw.RoundedRect(front, Draw.S(1.5f))) {
+                            Color buttonSurface = _pressed ? palette.ControlPressed : (_hover ? palette.ControlHover : surface);
+                            using (SolidBrush cover = new SolidBrush(buttonSurface)) g.FillPath(cover, frontPath);
+                            g.DrawPath(glyphPen, frontPath);
+                        }
+                    }
+                    else if (_glyph == SystemProfileGlyph.ChevronRight) {
+                        float span = Draw.S(4.5f);
+                        g.DrawLine(glyphPen, cx - span / 2f, cy - span, cx + span / 2f, cy);
+                        g.DrawLine(glyphPen, cx + span / 2f, cy, cx - span / 2f, cy + span);
+                    }
+                    else {
+                        float radius = Draw.S(6.5f);
+                        g.DrawEllipse(glyphPen, cx - radius, cy - radius, radius * 2f, radius * 2f);
+
+                        using (GraphicsPath question = new GraphicsPath()) {
+                            float side = Draw.S(2.3f);
+                            question.AddBezier(cx - side, cy - Draw.S(1.8f),
+                                cx - side, cy - Draw.S(4.1f),
+                                cx + side, cy - Draw.S(4.1f),
+                                cx + side, cy - Draw.S(1.8f));
+                            question.AddBezier(cx + side, cy - Draw.S(1.8f),
+                                cx + side, cy - Draw.S(0.4f),
+                                cx, cy - Draw.S(0.2f),
+                                cx, cy + Draw.S(1.5f));
+                            g.DrawPath(glyphPen, question);
+                        }
+
+                        float dotSize = Draw.S(1.4f);
+                        using (SolidBrush dot = new SolidBrush(glyphColor))
+                            g.FillEllipse(dot, cx - dotSize / 2f, cy + Draw.S(3.0f), dotSize, dotSize);
                     }
                 }
 

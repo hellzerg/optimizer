@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -16,6 +16,7 @@ namespace Optimizer {
     /// </summary>
     public sealed class FluentButton : Button, IThemeable {
         ButtonKind _kind = ButtonKind.Standard;
+        SidebarNav.Glyph? _glyph;
         bool _hover;
         bool _pressed;
 
@@ -34,6 +35,18 @@ namespace Optimizer {
         {
             get { return _kind; }
             set { _kind = value; Invalidate(); }
+        }
+
+        /// <summary>
+        /// Optional vector glyph. Unlike font-based icon characters, this renders consistently
+        /// regardless of theme typography or installed symbol fonts.
+        /// </summary>
+        [DefaultValue(null)]
+        [Category("Appearance")]
+        public SidebarNav.Glyph? Glyph
+        {
+            get { return _glyph; }
+            set { _glyph = value; Invalidate(); }
         }
 
         public void ApplyTheme(Palette palette)
@@ -105,6 +118,21 @@ namespace Optimizer {
             g.SmoothingMode = SmoothingMode.None;
 
             Rectangle content = new Rectangle(Padding.Left + Draw.SI(6), Padding.Top, Width - Padding.Horizontal - Draw.SI(12), Height - Padding.Vertical);
+
+            if (_glyph.HasValue)
+            {
+                int size = Math.Min(Draw.SI(18), Math.Min(content.Width, content.Height));
+                if (size > 0)
+                {
+                    Rectangle bounds = new Rectangle(
+                        content.Left + (content.Width - size) / 2,
+                        content.Top + (content.Height - size) / 2,
+                        size,
+                        size);
+                    SidebarNav.PaintGlyph(g, _glyph.Value, bounds, text);
+                }
+                return;
+            }
 
             if (Image != null)
             {

@@ -1147,8 +1147,6 @@ namespace Optimizer {
                 locationServicesSw.Description = OptionsHelper.TranslationList["disableLocationServicesTip"].ToString();
                 ccSw.Description = OptionsHelper.TranslationList["ccTip"].ToString();
                 cortanaSw.Description = OptionsHelper.TranslationList["cortanaTip"].ToString();
-                edgeAiSw.LabelText = OptionsHelper.TranslationList["edgeAiSw"].ToString();
-                edgeAiSw.AccessibleName = edgeAiSw.LabelText;
                 edgeAiSw.Description = OptionsHelper.TranslationList["edgeAiTip"].ToString();
                 edgeTelemetrySw.Description = OptionsHelper.TranslationList["edgeTelemetryTip"].ToString();
                 sensorSw.Description = OptionsHelper.TranslationList["sensorTip"].ToString();
@@ -1319,7 +1317,7 @@ namespace Optimizer {
         public MainForm(bool? disableIndicium = null, bool? disableHostsEditor = null, bool? disableCommonApps = null, bool? disableUWPApps = null, bool? disableStartups = null, bool? disableCleaner = null, bool? disableIntegrator = null, bool? disablePinger = null)
         {
             InitializeComponent();
-            // Resolve the canonical OS identity before dynamic tabs initialize and evaluate compatibility.
+            // Resolve the canonical OS identity before dynamic tabs apply Windows-version gating.
             WindowsIdentityInfo windowsIdentity = SystemProfileDetector.ReadWindowsIdentity();
             Utilities.CurrentWindowsVersion = SystemCompatibility.GetEffectiveWindowsVersion(windowsIdentity);
 
@@ -1548,6 +1546,7 @@ namespace Optimizer {
             }
             else
             {
+                if (_systemProfileHardware != null) _systemProfileHardware.Visible = false;
                 tabCollection.TabPages.Remove(indiciumTab);
                 launcherMenu.Items.RemoveByKey("trayHW");
             }
@@ -1605,7 +1604,6 @@ namespace Optimizer {
             //InitNetworkMonitoring();
             LoadTranslation();
             EnableToggleEvents();
-            InitializeToggleActivityTracking();
 
             WindowState = FormWindowState.Maximized;
         }
@@ -1895,6 +1893,29 @@ namespace Optimizer {
             FixTabHeaderWidth(netTools);
         }
 
+        private void ApplyHardwareActionGlyphs()
+        {
+            if (btnSaveHW != null)
+            {
+                btnSaveHW.Glyph = SidebarNav.Glyph.Save;
+                btnSaveHW.Text = string.Empty;
+                btnSaveHW.AccessibleRole = AccessibleRole.PushButton;
+                btnSaveHW.AccessibleName = T("btnSaveHW", "Save");
+                btnSaveHW.AccessibleDescription = btnSaveHW.AccessibleName;
+                if (_updateToolTip != null) _updateToolTip.SetToolTip(btnSaveHW, btnSaveHW.AccessibleName);
+            }
+
+            if (btnCopyHW != null)
+            {
+                btnCopyHW.Glyph = SidebarNav.Glyph.Copy;
+                btnCopyHW.Text = string.Empty;
+                btnCopyHW.AccessibleRole = AccessibleRole.PushButton;
+                btnCopyHW.AccessibleName = T("btnCopyHW", "Copy");
+                btnCopyHW.AccessibleDescription = btnCopyHW.AccessibleName;
+                if (_updateToolTip != null) _updateToolTip.SetToolTip(btnCopyHW, btnCopyHW.AccessibleName);
+            }
+        }
+
         private void BuildHardwareTree(HardwareSnapshot hw)
         {
             specsTree.BeginUpdate();
@@ -1924,6 +1945,9 @@ namespace Optimizer {
                 _hwDetailed = specsTree.Nodes.Cast<TreeNode>().ToList();
                 _hwSummarized = BuildHardwareSummaryNodes();
 
+                // Match the displayed tree to the toggle state. Summary is the default view.
+                specsTree.Nodes.Clear();
+                specsTree.Nodes.AddRange(hwDetailed.ToggleChecked ? _hwDetailed.ToArray() : _hwSummarized);
                 specsTree.ExpandAll();
                 if (specsTree.Nodes.Count > 0) specsTree.Nodes[0].EnsureVisible();
             }
@@ -1978,6 +2002,7 @@ namespace Optimizer {
             HardwareSummary.NetworkAdapters.ForEach(x => networkNode.Nodes.Add(x));
 
             TreeNode biosNode = new TreeNode("BIOS");
+            biosNode.Name = "bios";
             biosNode.Tag = _primaryItemTag;
             biosNode.SelectedImageIndex = 3;
             HardwareSummary.BIOS.ForEach(x => biosNode.Nodes.Add(x));
@@ -2584,6 +2609,7 @@ namespace Optimizer {
             }
 
             txtVersion.Text = txtVersion.Text.Replace("{VN}", Program.GetCurrentVersionTostring());
+            ApplyHardwareActionGlyphs();
         }
 
         private void PopulateEmbeddedFeed()
@@ -3001,7 +3027,6 @@ namespace Optimizer {
             sidebarNav.SetGlyph(indiciumTab, SidebarNav.Glyph.Chip);
             sidebarNav.SetGlyph(integratorTab, SidebarNav.Glyph.Puzzle);
             sidebarNav.SetGlyph(profilesTab, SidebarNav.Glyph.Document);
-            sidebarNav.SetGlyph(activityTab, SidebarNav.Glyph.History);
             sidebarNav.SetGlyph(optionsTab, SidebarNav.Glyph.Options);
 
             foreach (TabPage page in tabCollection.TabPages)
@@ -3069,6 +3094,7 @@ namespace Optimizer {
         private void RefreshTheme()
         {
             OptionsHelper.ApplyTheme(this);
+            ApplyHardwareActionGlyphs();
             LogoArt.Apply(pictureBox1);
             ThemeManager.ApplyMenu(launcherMenu);
             ThemeManager.ApplyMenu(indiciumMenu);
@@ -3518,60 +3544,13 @@ namespace Optimizer {
         /// </summary>
         private void SetStartupEnabled(IEnumerable<StartupCard> cards, bool enabled)
         {
-            List<StartupCard> targets = (cards ?? Enumerable.Empty<StartupCard>())
-                .Where(card => card != null && card.CanToggle && card.Item.Enabled != enabled)
-                .ToList();
-            if (targets.Count == 0) return;
-
-            ActivityLogScope groupScope = targets.Count > 1
-                ? ActivityLogService.BeginGroup(
-                    enabled ? "startup.bulk-enable" : "startup.bulk-disable",
-                    enabled ? "Enable selected startup items" : "Disable selected startup items",
-                    "Bulk startup-item state change. Each item is recorded as an individual child activity.",
-                    "Startup",
-                    "Manual")
-                : null;
-
             int failed = 0;
-            foreach (StartupCard card in targets)
+            foreach (StartupCard card in cards)
             {
-                StartupItem item = card.Item;
-                bool previousState = item.Enabled;
-                string identity = item.GetType().Name + "|" + item.RegistryLocation + "|" + item.StartupType + "|" +
-                    item.Name + "|" + (item is FolderStartupItem ? ((FolderStartupItem)item).Shortcut : item.FileLocation);
-                string itemId = "startup." + CreateStableSlug(identity);
-                ActivityLogScope itemScope = ActivityLogService.BeginToggle(
-                    itemId,
-                    string.IsNullOrWhiteSpace(item.Name) ? item.FileLocation : item.Name,
-                    item.FileLocation ?? string.Empty,
-                    "Startup",
-                    previousState,
-                    enabled,
-                    true);
-
-                bool changed = false;
-                try
-                {
-                    changed = StartupApproval.SetEnabled(item, enabled);
-                    if (!changed)
-                    {
-                        failed++;
-                        ActivityLogService.MarkFailure("Startup item", "Windows did not accept the requested startup state change for " + item.Name + ".");
-                    }
-                }
-                finally
-                {
-                    StartupApproval.Refresh(item);
-                    card.RefreshState();
-                    if (itemScope != null) itemScope.Complete(null, item.Enabled);
-                }
-            }
-
-            if (groupScope != null)
-            {
-                if (failed > 0)
-                    ActivityLogService.MarkFailure("Bulk startup change", failed + " of " + targets.Count + " startup item(s) could not be changed.");
-                groupScope.Complete(failed > 0 ? new InvalidOperationException("One or more startup item changes failed.") : null);
+                if (!card.CanToggle || card.Item.Enabled == enabled) continue;
+                if (!StartupApproval.SetEnabled(card.Item, enabled)) failed++;
+                StartupApproval.Refresh(card.Item);
+                card.RefreshState();
             }
 
             if (cmbStartupStatus.SelectedIndex > 0 || txtStartupSearch.TextLength > 0) ApplyStartupView();
@@ -3949,16 +3928,8 @@ namespace Optimizer {
             }
             else
             {
-                try
-                {
-                    OptionsHelper.CurrentOptions.AppsFolder = txtDownloadFolder.Text;
-                    OptionsHelper.SaveSettings();
-                }
-                finally
-                {
-                    if (!ActivityLogService.Flush(TimeSpan.FromSeconds(5)))
-                        Logger.LogError("MainForm.ActivityHistory", "The activity journal did not finish flushing before shutdown.", null);
-                }
+                OptionsHelper.CurrentOptions.AppsFolder = txtDownloadFolder.Text;
+                OptionsHelper.SaveSettings();
             }
         }
 
@@ -5980,7 +5951,6 @@ namespace Optimizer {
 
         private void ShowRestartNeeded()
         {
-            ActivityLogService.MarkRestartRequired();
             restartAndApply.Visible = true;
             picRestartNeeded.Visible = true;
         }

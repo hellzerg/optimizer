@@ -1,4 +1,4 @@
-﻿using System.Windows.Forms;
+using System.Windows.Forms;
 using Optimizer;
 
 namespace Optimizer
@@ -1849,14 +1849,14 @@ namespace Optimizer
             // 
             // edgeAiSw
             // 
-            this.edgeAiSw.AccessibleName = "Disable Edge AI";
+            this.edgeAiSw.AccessibleName = "Disable Edge Discover";
             this.edgeAiSw.AccessibleRole = System.Windows.Forms.AccessibleRole.CheckButton;
             this.edgeAiSw.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
             | System.Windows.Forms.AnchorStyles.Right)));
             this.edgeAiSw.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(20)))), ((int)(((byte)(20)))), ((int)(((byte)(20)))));
             this.edgeAiSw.Font = new System.Drawing.Font("Segoe UI", 10F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.edgeAiSw.ForeColor = System.Drawing.Color.White;
-            this.edgeAiSw.LabelText = "Disable Edge AI";
+            this.edgeAiSw.LabelText = "Disable Edge Discover";
             this.edgeAiSw.Location = new System.Drawing.Point(0, 308);
             this.edgeAiSw.Margin = new System.Windows.Forms.Padding(0, 0, 0, 4);
             this.edgeAiSw.Name = "edgeAiSw";
@@ -5384,13 +5384,13 @@ namespace Optimizer
             this.btnCopyHW.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(20)))), ((int)(((byte)(20)))), ((int)(((byte)(20)))));
             this.btnCopyHW.Cursor = System.Windows.Forms.Cursors.Hand;
             this.btnCopyHW.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
-            this.btnCopyHW.Font = new System.Drawing.Font("Segoe UI Semibold", 9F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.btnCopyHW.Location = new System.Drawing.Point(879, 14);
+            this.btnCopyHW.Font = new System.Drawing.Font("Segoe MDL2 Assets", 12F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.btnCopyHW.Location = new System.Drawing.Point(983, 10);
             this.btnCopyHW.Margin = new System.Windows.Forms.Padding(2);
             this.btnCopyHW.Name = "btnCopyHW";
-            this.btnCopyHW.Size = new System.Drawing.Size(146, 24);
+            this.btnCopyHW.Size = new System.Drawing.Size(32, 32);
             this.btnCopyHW.TabIndex = 163;
-            this.btnCopyHW.Text = "Copy";
+            this.btnCopyHW.Text = "\uE8C8";
             this.btnCopyHW.UseVisualStyleBackColor = false;
             this.btnCopyHW.Click += new System.EventHandler(this.btnCopyHW_Click);
             // 
@@ -5400,13 +5400,13 @@ namespace Optimizer
             this.btnSaveHW.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(20)))), ((int)(((byte)(20)))), ((int)(((byte)(20)))));
             this.btnSaveHW.Cursor = System.Windows.Forms.Cursors.Hand;
             this.btnSaveHW.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
-            this.btnSaveHW.Font = new System.Drawing.Font("Segoe UI Semibold", 9F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.btnSaveHW.Location = new System.Drawing.Point(727, 14);
+            this.btnSaveHW.Font = new System.Drawing.Font("Segoe MDL2 Assets", 12F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.btnSaveHW.Location = new System.Drawing.Point(945, 10);
             this.btnSaveHW.Margin = new System.Windows.Forms.Padding(2);
             this.btnSaveHW.Name = "btnSaveHW";
-            this.btnSaveHW.Size = new System.Drawing.Size(146, 24);
+            this.btnSaveHW.Size = new System.Drawing.Size(32, 32);
             this.btnSaveHW.TabIndex = 162;
-            this.btnSaveHW.Text = "Save";
+            this.btnSaveHW.Text = "\uE74E";
             this.btnSaveHW.UseVisualStyleBackColor = false;
             this.btnSaveHW.Click += new System.EventHandler(this.btnSaveHW_Click);
             // 
@@ -5425,7 +5425,7 @@ namespace Optimizer
             this.hwDetailed.Size = new System.Drawing.Size(374, 42);
             this.hwDetailed.TabIndex = 89;
             this.hwDetailed.Tag = "themeable";
-            this.hwDetailed.ToggleChecked = true;
+            this.hwDetailed.ToggleChecked = false;
             this.hwDetailed.ToggleClicked += new System.EventHandler(this.hwDetailed_ToggleClicked);
             // 
             // integratorTab

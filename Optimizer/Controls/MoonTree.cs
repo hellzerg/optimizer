@@ -1,3 +1,4 @@
+﻿using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -68,9 +69,90 @@ namespace Optimizer {
             TextRenderer.DrawText(g, e.Node.Text, this.Font, textBounds, color,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
 
-            if (this.ImageList != null && this.ImageList.Images.Count > 0 && e.Node.SelectedImageIndex > -1)
+            SidebarNav.Glyph? glyph = GetHardwareGlyph(e.Node);
+            if (glyph.HasValue)
             {
-                g.DrawImage(this.ImageList.Images[e.Node.SelectedImageIndex], e.Bounds.Left + 15 * e.Node.Level + 5, e.Bounds.Top);
+                int iconSize = Math.Min(Draw.SI(16), Math.Max(Draw.SI(12), e.Bounds.Height - Draw.SI(2)));
+
+                // TreeView's owner-draw bounds begin at the row origin on some
+                // Windows versions. Position the icon using the same indentation
+                // model as the original ImageList rendering instead of subtracting
+                // from e.Bounds.Left (which can put the glyph outside the client area).
+                int iconX = e.Bounds.Left + Draw.SI(5) + (e.Node.Level * Draw.SI(15));
+                int iconY = e.Bounds.Top + Math.Max(0, (e.Bounds.Height - iconSize) / 2);
+                SidebarNav.PaintGlyph(g, glyph.Value, new Rectangle(iconX, iconY, iconSize, iconSize), color);
+            }
+        }
+
+        private SidebarNav.Glyph? GetHardwareGlyph(TreeNode node)
+        {
+            SidebarNav.Glyph glyph;
+            return TryGetHardwareGlyph(node.Name, out glyph) ? (SidebarNav.Glyph?)glyph : null;
+        }
+
+        private static bool TryGetHardwareGlyph(string name, out SidebarNav.Glyph glyph)
+        {
+            switch (name)
+            {
+                case "cpu":
+                case "scpu":
+                    glyph = SidebarNav.Glyph.Cpu;
+                    return true;
+                case "ram":
+                case "sram":
+                    glyph = SidebarNav.Glyph.Memory;
+                    return true;
+                case "gpu":
+                case "sgpu":
+                    glyph = SidebarNav.Glyph.Graphics;
+                    return true;
+                case "mobo":
+                case "smobo":
+                    glyph = SidebarNav.Glyph.Motherboard;
+                    return true;
+                case "disk":
+                case "sdisk":
+                case "drives":
+                    glyph = SidebarNav.Glyph.HardDrive;
+                    return true;
+                case "inet":
+                case "sinet":
+                case "physicalAdapters":
+                    glyph = SidebarNav.Glyph.NetworkAdapter;
+                    return true;
+                case "virtualAdapters":
+                    glyph = SidebarNav.Glyph.Globe;
+                    return true;
+                case "audio":
+                    glyph = SidebarNav.Glyph.Audio;
+                    return true;
+                case "dev":
+                    glyph = SidebarNav.Glyph.Devices;
+                    return true;
+                case "keyboards":
+                    glyph = SidebarNav.Glyph.Keyboard;
+                    return true;
+                case "pointings":
+                    glyph = SidebarNav.Glyph.Mouse;
+                    return true;
+                case "opticals":
+                    glyph = SidebarNav.Glyph.OpticalDisc;
+                    return true;
+                case "volumes":
+                    glyph = SidebarNav.Glyph.Partition;
+                    return true;
+                case "removables":
+                    glyph = SidebarNav.Glyph.RemovableDrive;
+                    return true;
+                case "os":
+                    glyph = SidebarNav.Glyph.OperatingSystem;
+                    return true;
+                case "bios":
+                    glyph = SidebarNav.Glyph.Bios;
+                    return true;
+                default:
+                    glyph = SidebarNav.Glyph.Default;
+                    return false;
             }
         }
     }

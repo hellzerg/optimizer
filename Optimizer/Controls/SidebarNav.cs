@@ -24,7 +24,9 @@ namespace Optimizer {
 
         public enum Glyph {
             Default, Shield, Windows, Gear, Apps, Rocket, Download, Broom, Pulse, Globe, Wrench, Chip, Puzzle, Options,
-            Refresh, Search, Power, Help, Heart, Code, Chat, Document, Bug, Bulb, User, Lock, Eye, Drive, History
+            Refresh, Search, Power, Help, Heart, Code, Chat, Document, Bug, Bulb, User, Lock, Eye, Drive,
+            Save, Copy, Cpu, Memory, Graphics, Motherboard, HardDrive, NetworkAdapter, Audio, Devices,
+            OperatingSystem, Bios, Keyboard, Mouse, OpticalDisc, Partition, RemovableDrive
         }
 
         public SidebarNav()
@@ -332,6 +334,28 @@ namespace Optimizer {
             }
         }
 
+        static void DrawHardwareChip(Graphics g, Pen pen, float x, float y, float w, float h, bool firmware)
+        {
+            g.DrawRectangle(pen, x + w * 0.24f, y + h * 0.24f, w * 0.52f, h * 0.52f);
+            g.DrawRectangle(pen, x + w * 0.36f, y + h * 0.36f, w * 0.28f, h * 0.28f);
+            for (int i = 0; i < 3; i++)
+            {
+                float offset = w * (0.32f + i * 0.18f);
+                g.DrawLine(pen, x + offset, y + 1, x + offset, y + h * 0.24f);
+                g.DrawLine(pen, x + offset, y + h * 0.76f, x + offset, y + h - 1);
+                g.DrawLine(pen, x + 1, y + offset, x + w * 0.24f, y + offset);
+                g.DrawLine(pen, x + w * 0.76f, y + offset, x + w - 1, y + offset);
+            }
+            if (firmware)
+            {
+                g.DrawLines(pen, new[] {
+                    new PointF(x + w * 0.44f, y + h * 0.43f),
+                    new PointF(x + w * 0.54f, y + h * 0.5f),
+                    new PointF(x + w * 0.46f, y + h * 0.58f)
+                });
+            }
+        }
+
         static void DrawGlyph(Graphics g, Glyph glyph, Rectangle r, Color c)
         {
             float w = r.Width, h = r.Height, x = r.X, y = r.Y;
@@ -353,6 +377,7 @@ namespace Optimizer {
                         }
                         break;
                     case Glyph.Windows:
+                    case Glyph.OperatingSystem:
                         {
                             float gap = Draw.S(1.5f);
                             float s = (w - 2 - gap) / 2;
@@ -503,15 +528,6 @@ namespace Optimizer {
                         g.DrawLine(pen, x + w * 0.33f, y + h * 0.55f, x + w * 0.67f, y + h * 0.55f);
                         g.DrawLine(pen, x + w * 0.33f, y + h * 0.75f, x + w * 0.67f, y + h * 0.75f);
                         break;
-                    case Glyph.History:
-                        {
-                            RectangleF clock = new RectangleF(x + 2, y + 2, w - 4, h - 4);
-                            g.DrawArc(pen, clock, -42, 314);
-                            g.DrawLine(pen, x + w * 0.5f, y + h * 0.5f, x + w * 0.5f, y + h * 0.25f);
-                            g.DrawLine(pen, x + w * 0.5f, y + h * 0.5f, x + w * 0.72f, y + h * 0.62f);
-                            g.DrawLines(pen, new[] { new PointF(x + w * 0.14f, y + h * 0.16f), new PointF(x + w * 0.14f, y + h * 0.42f), new PointF(x + w * 0.38f, y + h * 0.42f) });
-                        }
-                        break;
                     case Glyph.Bug:
                         g.DrawEllipse(pen, x + w * 0.28f, y + h * 0.3f, w * 0.44f, h * 0.62f);
                         g.DrawArc(pen, x + w * 0.35f, y + h * 0.12f, w * 0.3f, h * 0.3f, 180, 180);
@@ -540,6 +556,7 @@ namespace Optimizer {
                         g.DrawEllipse(pen, x + w * 0.35f, y + h * 0.35f, w * 0.3f, h * 0.3f);
                         break;
                     case Glyph.Drive:
+                    case Glyph.HardDrive:
                         using (GraphicsPath dp = Draw.RoundedRect(new RectangleF(x + 1, y + h * 0.2f, w - 2, h * 0.6f), w * 0.14f))
                         {
                             g.DrawPath(pen, dp);
@@ -551,6 +568,113 @@ namespace Optimizer {
                     case Glyph.User:
                         g.DrawEllipse(pen, x + w * 0.32f, y + 1, w * 0.36f, h * 0.38f);
                         g.DrawArc(pen, x + w * 0.12f, y + h * 0.5f, w * 0.76f, h * 0.9f, 180, 180);
+                        break;
+                    case Glyph.Save:
+                        using (GraphicsPath savePath = Draw.RoundedRect(new RectangleF(x + 2, y + 1, w - 4, h - 2), Draw.S(1.5f)))
+                            g.DrawPath(pen, savePath);
+                        g.DrawRectangle(pen, x + w * 0.28f, y + 1.5f, w * 0.44f, h * 0.28f);
+                        g.DrawLine(pen, x + 2, y + h * 0.55f, x + w - 2, y + h * 0.55f);
+                        g.DrawRectangle(pen, x + w * 0.28f, y + h * 0.66f, w * 0.44f, h * 0.22f);
+                        break;
+                    case Glyph.Copy:
+                        g.DrawRectangle(pen, x + w * 0.32f, y + 1, w * 0.58f, h * 0.68f);
+                        using (GraphicsPath copyPath = Draw.RoundedRect(new RectangleF(x + 1, y + h * 0.28f, w * 0.62f, h * 0.68f), Draw.S(1.4f)))
+                            g.DrawPath(pen, copyPath);
+                        g.DrawLine(pen, x + w * 0.16f, y + h * 0.48f, x + w * 0.45f, y + h * 0.48f);
+                        g.DrawLine(pen, x + w * 0.16f, y + h * 0.67f, x + w * 0.45f, y + h * 0.67f);
+                        break;
+                    case Glyph.Cpu:
+                        DrawHardwareChip(g, pen, x, y, w, h, false);
+                        break;
+                    case Glyph.Bios:
+                        DrawHardwareChip(g, pen, x, y, w, h, true);
+                        break;
+                    case Glyph.Memory:
+                        using (GraphicsPath memoryPath = Draw.RoundedRect(new RectangleF(x + 1, y + h * 0.22f, w - 2, h * 0.48f), Draw.S(1.5f)))
+                            g.DrawPath(pen, memoryPath);
+                        for (int i = 0; i < 4; i++)
+                        {
+                            float cellX = x + w * (0.12f + i * 0.2f);
+                            g.DrawRectangle(pen, cellX, y + h * 0.31f, w * 0.13f, h * 0.25f);
+                            g.DrawLine(pen, cellX + w * 0.06f, y + h * 0.7f, cellX + w * 0.06f, y + h * 0.88f);
+                        }
+                        break;
+                    case Glyph.Graphics:
+                        using (GraphicsPath gpuPath = Draw.RoundedRect(new RectangleF(x + 1, y + h * 0.22f, w - 2, h * 0.56f), Draw.S(1.5f)))
+                            g.DrawPath(pen, gpuPath);
+                        g.DrawEllipse(pen, x + w * 0.17f, y + h * 0.31f, w * 0.3f, h * 0.3f);
+                        g.DrawEllipse(pen, x + w * 0.54f, y + h * 0.31f, w * 0.3f, h * 0.3f);
+                        g.DrawLine(pen, x + w * 0.17f, y + h * 0.88f, x + w * 0.83f, y + h * 0.88f);
+                        break;
+                    case Glyph.Motherboard:
+                        g.DrawRectangle(pen, x + 1, y + 1, w - 2, h - 2);
+                        g.DrawRectangle(pen, x + w * 0.31f, y + h * 0.27f, w * 0.38f, h * 0.38f);
+                        g.DrawLine(pen, x + w * 0.12f, y + h * 0.25f, x + w * 0.28f, y + h * 0.25f);
+                        g.DrawLine(pen, x + w * 0.12f, y + h * 0.38f, x + w * 0.28f, y + h * 0.38f);
+                        g.DrawLine(pen, x + w * 0.12f, y + h * 0.51f, x + w * 0.28f, y + h * 0.51f);
+                        g.DrawLine(pen, x + w * 0.12f, y + h * 0.64f, x + w * 0.28f, y + h * 0.64f);
+                        g.DrawLine(pen, x + w * 0.73f, y + h * 0.27f, x + w * 0.88f, y + h * 0.27f);
+                        g.DrawLine(pen, x + w * 0.73f, y + h * 0.41f, x + w * 0.88f, y + h * 0.41f);
+                        break;
+                    case Glyph.NetworkAdapter:
+                        using (GraphicsPath nicPath = Draw.RoundedRect(new RectangleF(x + 2, y + 1, w - 4, h - 2), Draw.S(1.5f)))
+                            g.DrawPath(pen, nicPath);
+                        g.DrawRectangle(pen, x + w * 0.28f, y + h * 0.18f, w * 0.44f, h * 0.35f);
+                        for (int i = 0; i < 4; i++)
+                        {
+                            float pinX = x + w * (0.34f + i * 0.105f);
+                            g.DrawLine(pen, pinX, y + h * 0.53f, pinX, y + h * 0.7f);
+                        }
+                        g.DrawLine(pen, x + w * 0.4f, y + h * 0.86f, x + w * 0.6f, y + h * 0.86f);
+                        break;
+                    case Glyph.Audio:
+                        g.DrawArc(pen, x + w * 0.15f, y + 1, w * 0.7f, h * 0.82f, 180, 180);
+                        using (GraphicsPath leftEar = Draw.RoundedRect(new RectangleF(x + w * 0.12f, y + h * 0.48f, w * 0.2f, h * 0.36f), Draw.S(2f)))
+                            g.DrawPath(pen, leftEar);
+                        using (GraphicsPath rightEar = Draw.RoundedRect(new RectangleF(x + w * 0.68f, y + h * 0.48f, w * 0.2f, h * 0.36f), Draw.S(2f)))
+                            g.DrawPath(pen, rightEar);
+                        break;
+                    case Glyph.Devices:
+                        using (GraphicsPath monitorPath = Draw.RoundedRect(new RectangleF(x + 1, y + 1, w - 2, h * 0.62f), Draw.S(1.5f)))
+                            g.DrawPath(pen, monitorPath);
+                        g.DrawLine(pen, x + w / 2, y + h * 0.63f, x + w / 2, y + h * 0.79f);
+                        g.DrawLine(pen, x + w * 0.3f, y + h * 0.82f, x + w * 0.7f, y + h * 0.82f);
+                        break;
+                    case Glyph.Keyboard:
+                        using (GraphicsPath keyboardPath = Draw.RoundedRect(new RectangleF(x + 1, y + h * 0.18f, w - 2, h * 0.64f), Draw.S(1.5f)))
+                            g.DrawPath(pen, keyboardPath);
+                        for (int row = 0; row < 2; row++)
+                            for (int col = 0; col < 5; col++)
+                                g.DrawRectangle(pen, x + w * (0.13f + col * 0.15f), y + h * (0.3f + row * 0.2f), w * 0.08f, h * 0.1f);
+                        g.DrawLine(pen, x + w * 0.28f, y + h * 0.72f, x + w * 0.72f, y + h * 0.72f);
+                        break;
+                    case Glyph.Mouse:
+                        using (GraphicsPath mousePath = new GraphicsPath())
+                        {
+                            mousePath.AddArc(x + w * 0.2f, y + 1, w * 0.6f, h * 0.9f, 180, 180);
+                            mousePath.AddArc(x + w * 0.2f, y + h * 0.42f, w * 0.6f, h * 0.55f, 0, 180);
+                            mousePath.CloseFigure();
+                            g.DrawPath(pen, mousePath);
+                        }
+                        g.DrawLine(pen, x + w / 2, y + h * 0.2f, x + w / 2, y + h * 0.43f);
+                        break;
+                    case Glyph.OpticalDisc:
+                        g.DrawEllipse(pen, x + 1, y + 1, w - 2, h - 2);
+                        g.DrawEllipse(pen, x + w * 0.36f, y + h * 0.36f, w * 0.28f, h * 0.28f);
+                        g.DrawLine(pen, x + w * 0.58f, y + h * 0.38f, x + w * 0.83f, y + h * 0.15f);
+                        break;
+                    case Glyph.Partition:
+                        g.DrawRectangle(pen, x + 1, y + h * 0.16f, w - 2, h * 0.68f);
+                        g.DrawLine(pen, x + w * 0.33f, y + h * 0.17f, x + w * 0.33f, y + h * 0.83f);
+                        g.DrawLine(pen, x + w * 0.66f, y + h * 0.17f, x + w * 0.66f, y + h * 0.83f);
+                        break;
+                    case Glyph.RemovableDrive:
+                        using (GraphicsPath usbPath = Draw.RoundedRect(new RectangleF(x + w * 0.28f, y + h * 0.24f, w * 0.44f, h * 0.66f), Draw.S(1.5f)))
+                            g.DrawPath(pen, usbPath);
+                        g.DrawLine(pen, x + w * 0.38f, y + h * 0.1f, x + w * 0.38f, y + h * 0.24f);
+                        g.DrawLine(pen, x + w * 0.62f, y + h * 0.1f, x + w * 0.62f, y + h * 0.24f);
+                        g.DrawLine(pen, x + w * 0.43f, y + h * 0.45f, x + w * 0.57f, y + h * 0.45f);
+                        g.DrawLine(pen, x + w * 0.43f, y + h * 0.6f, x + w * 0.57f, y + h * 0.6f);
                         break;
                     default:
                         g.DrawEllipse(pen, x + 2, y + 2, w - 4, h - 4);

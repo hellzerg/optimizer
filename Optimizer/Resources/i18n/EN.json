@@ -706,7 +706,7 @@
   "compatReasonComponent": "{0} was not detected on this computer.",
   "compatReasonDriver": "The Windows build supports HAGS, but graphics-driver support could not be verified.",
   "compatReasonEdition": "This setting is not available on this Windows edition.",
-  "activityTab": "Activity",
+  "activityTab": "Activity Logs",
   "activityHistoryTitle": "Activity history",
   "activityHistoryIntro": "Review changes made by Optimizer, inspect affected Windows resources and restore recorded settings when it is safe.",
   "activitySearchHint": "Search activity, tweak or resource",
