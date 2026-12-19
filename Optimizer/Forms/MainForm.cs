@@ -2682,7 +2682,6 @@ namespace Optimizer {
         private void PopulateFeed(string feed, Func<string, Stream> openImage)
         {
             AppsFromFeed = JsonConvert.DeserializeObject<List<AppInfo>>(feed) ?? new List<AppInfo>();
-                    Link = supplemental.Link,
             string tmpImageFileName;
 
             AppCard appCard;
