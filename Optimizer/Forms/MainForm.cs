@@ -48,22 +48,8 @@ namespace Optimizer {
         DesktopTypePosition _desktopItemPosition = DesktopTypePosition.Top;
 
         public List<AppInfo> AppsFromFeed = new List<AppInfo>();
-        static readonly AppInfo[] SupplementalApps =
-        {
-            new AppInfo
-            {
-                Title = "Klakk",
-                Link64 = "https://downloads.tryklakk.com/Klakk-1.4.4-Windows-Setup.exe",
-                Tag = "cKlakk",
-                Image = "https://tryklakk.com/assets/images/windows/klakk-icon-32.png",
-                Group = "GraphicsSound"
-            }
-        };
-
         readonly string _feedLink = "https://raw.githubusercontent.com/hellzerg/optimizer/master/feed.json";
         readonly string _feedImages = "https://raw.githubusercontent.com/hellzerg/optimizer/master/images/feed.zip";
-        Dictionary<string, byte[]> _feedExternalImages = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
-
         readonly string _licenseLink = "https://www.gnu.org/licenses/gpl-3.0.en.html";
         readonly string _discordLink = "https://discord.gg/RmHYWMxWfJ";
         readonly string _githubProjectLink = "https://github.com/hellzerg/optimizer";
@@ -2696,21 +2682,7 @@ namespace Optimizer {
         private void PopulateFeed(string feed, Func<string, Stream> openImage)
         {
             AppsFromFeed = JsonConvert.DeserializeObject<List<AppInfo>>(feed) ?? new List<AppInfo>();
-            foreach (AppInfo supplemental in SupplementalApps)
-            {
-                if (AppsFromFeed.Any(x => string.Equals(x.Tag, supplemental.Tag, StringComparison.OrdinalIgnoreCase))) continue;
-
-                AppsFromFeed.Add(new AppInfo
-                {
-                    Title = supplemental.Title,
-                    Link64 = supplemental.Link64,
                     Link = supplemental.Link,
-                    Tag = supplemental.Tag,
-                    Image = supplemental.Image,
-                    Group = supplemental.Group
-                });
-            }
-
             string tmpImageFileName;
 
             AppCard appCard;
