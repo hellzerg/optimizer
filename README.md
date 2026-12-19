@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/hellzerg/optimizer/releases/download/18.0/Optimizer.exe">
+  <a href="https://github.com/hellzerg/optimizer/releases/download/18.1/Optimizer.exe">
     <img src="https://github.com/hellzerg/optimizer/blob/master/download-button.png?raw=true">
   </a>
 </p>
