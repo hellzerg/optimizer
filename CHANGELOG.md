@@ -1,3 +1,6 @@
+## [18.1] - 2026-12-19
+- Hotfix: Reverse Mouse wheel activation bug
+
 ## [18.0] - 2026-12-19
 - New: System profiling and compatibility indicators
 - New: Profiles tool can export/import current configurations

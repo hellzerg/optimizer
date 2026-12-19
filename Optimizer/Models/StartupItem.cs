@@ -36,11 +36,16 @@ namespace Optimizer {
             {
                 if (File.Exists(Shortcut))
                 {
+                    if (ActivityLogService.IsRecording)
+                        ActivityLogService.MarkNonRestorable("Startup shortcut deletion", Shortcut,
+                            "The startup shortcut was deleted. Its file contents are not snapshotted, so automatic restoration is disabled.");
                     File.Delete(Shortcut);
                 }
             }
             catch (Exception ex)
             {
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Remove startup shortcut", ex.Message);
                 Logger.LogError("FolderStartupItem.Remove", ex.Message, ex.StackTrace);
             }
         }
@@ -98,11 +103,13 @@ namespace Optimizer {
             {
                 using (RegistryKey key = OpenKey(true))
                 {
-                    if (key != null) key.DeleteValue(Name, false);
+                    if (key != null) ActivityRegistry.DeleteValue(key, Name, false);
                 }
             }
             catch (Exception ex)
             {
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Remove startup registry value", ex.Message);
                 Logger.LogError("RegistryStartupItem.Remove", ex.Message, ex.StackTrace);
             }
         }

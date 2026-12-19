@@ -17,7 +17,7 @@ namespace Optimizer {
         internal event EventHandler<ToggleActivityEventArgs> ActivityActionCompleted;
 
         bool _activityTrackingEnabled;
-        bool _activityHandlerActive;
+        bool _toggleActionActive;
         bool _lastActivityChecked;
         bool _hover;
         bool _labelHovered;
@@ -25,6 +25,7 @@ namespace Optimizer {
         bool _suppressToggleClicked;
         bool _hasCompatibility;
         CompatibilityState _compatibilityState = CompatibilityState.Unknown;
+        string _compatibilityExplanation = string.Empty;
 
         public ToggleCard()
         {
@@ -84,7 +85,7 @@ namespace Optimizer {
         void UpdateAccessibleMetadata()
         {
             string name = Label.Text ?? string.Empty;
-            string description = Description;
+            string description = DetailedDescription;
 
             AccessibleName = name;
             AccessibleDescription = description;
@@ -97,13 +98,34 @@ namespace Optimizer {
             Toggle.NotifyAccessibleMetadataChanged();
         }
 
-        internal void SetCompatibility(CompatibilityState state)
+        internal void SetCompatibility(CompatibilityState state, string explanation = null, bool requireSupported = false)
         {
-            if (_hasCompatibility && _compatibilityState == state) return;
+            explanation = explanation ?? string.Empty;
+            if (_hasCompatibility && _compatibilityState == state &&
+                string.Equals(_compatibilityExplanation, explanation, StringComparison.Ordinal)) return;
 
             _hasCompatibility = true;
             _compatibilityState = state;
+            _compatibilityExplanation = explanation;
+
+            // Some settings must remain blocked until their supported platform is confirmed.
+            // Keep the card and its description accessible so the compatibility reason can be read.
+            if (requireSupported)
+                Toggle.Enabled = state == CompatibilityState.Supported;
+            UpdateAccessibleMetadata();
             Invalidate();
+        }
+
+        string DetailedDescription
+        {
+            get
+            {
+                string description = Description;
+                if (string.IsNullOrWhiteSpace(_compatibilityExplanation)) return description;
+                return string.IsNullOrWhiteSpace(description)
+                    ? _compatibilityExplanation
+                    : description + Environment.NewLine + Environment.NewLine + _compatibilityExplanation;
+            }
         }
 
         void Setting_ContextMenuRequested(object sender, EventArgs e)
@@ -126,7 +148,7 @@ namespace Optimizer {
         void ShowDescriptionDialog()
         {
             TipBubble.CloseAll();
-            string description = Description;
+            string description = DetailedDescription;
             if (string.IsNullOrWhiteSpace(description)) return;
 
             Form owner = FindForm();
@@ -319,41 +341,45 @@ namespace Optimizer {
 
         private void Toggle_CheckedChanged(object sender, EventArgs e)
         {
-            if (_suppressToggleClicked) return;
-
-            if (!_activityTrackingEnabled || _activityHandlerActive)
-            {
-                ToggleClicked?.Invoke(sender, e);
-                return;
-            }
+            // A handler may roll the switch back or synchronize it with the actual Windows
+            // state. That programmatic CheckedChanged event must never invoke the action again.
+            if (_suppressToggleClicked || _toggleActionActive) return;
 
             bool previous = _lastActivityChecked;
             bool requested = Toggle.Checked;
             _lastActivityChecked = requested;
-            if (previous == requested)
-            {
-                ToggleClicked?.Invoke(sender, e);
-                return;
-            }
+            bool trackActivity = _activityTrackingEnabled && previous != requested;
 
-            ToggleActivityEventArgs activity = new ToggleActivityEventArgs(previous, requested, Toggle.UserInputActive);
-            _activityHandlerActive = true;
+            ToggleActivityEventArgs activity = trackActivity
+                ? new ToggleActivityEventArgs(previous, requested, Toggle.UserInputActive)
+                : null;
+
+            _toggleActionActive = true;
             try
             {
-                ActivityActionStarting?.Invoke(this, activity);
+                if (trackActivity)
+                    ActivityActionStarting?.Invoke(this, activity);
+
                 ToggleClicked?.Invoke(sender, e);
             }
             catch (Exception ex)
             {
-                activity.Exception = ex;
+                if (activity != null) activity.Exception = ex;
                 throw;
             }
             finally
             {
                 _lastActivityChecked = Toggle.Checked;
-                activity.ResultingChecked = Toggle.Checked;
-                _activityHandlerActive = false;
-                ActivityActionCompleted?.Invoke(this, activity);
+                if (activity != null)
+                {
+                    activity.ResultingChecked = Toggle.Checked;
+                    try { ActivityActionCompleted?.Invoke(this, activity); }
+                    finally { _toggleActionActive = false; }
+                }
+                else
+                {
+                    _toggleActionActive = false;
+                }
             }
         }
 

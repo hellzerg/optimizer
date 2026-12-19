@@ -107,72 +107,73 @@ namespace Optimizer {
         // RestoreStartupBackup
         private void button1_Click(object sender, EventArgs e)
         {
-            if (listRestoreItems.SelectedIndex > -1)
+            if (listRestoreItems.SelectedIndex <= -1) return;
+
+            List<BackupStartupItem> backup = JsonConvert.DeserializeObject<List<BackupStartupItem>>(File.ReadAllText(_backups[listRestoreItems.SelectedIndex]));
+            if (backup == null || backup.Count == 0) return;
+
+            ActivityLogScope activity = ActivityLogService.BeginGroup("startup.restore-backup", "Restore startup backup",
+                "Restored " + backup.Count + " startup item(s) from a saved backup.", "Startup", "Manual");
+            Exception failure = null;
+            try
             {
-                List<BackupStartupItem> backup = JsonConvert.DeserializeObject<List<BackupStartupItem>>(File.ReadAllText(_backups[listRestoreItems.SelectedIndex]));
-
-                string keyPath = string.Empty;
-                RegistryKey hive = null;
-
-                foreach (BackupStartupItem x in backup)
+                foreach (BackupStartupItem item in backup)
                 {
-                    if (x.RegistryLocation == StartupItemLocation.HKLM.ToString())
+                    string keyPath = string.Empty;
+                    RegistryKey hive = null;
+
+                    if (item.RegistryLocation == StartupItemLocation.HKLM.ToString())
                     {
                         hive = Registry.LocalMachine;
-
-                        if (x.StartupType == StartupItemType.Run.ToString())
-                        {
-                            keyPath = StartupHelper.LocalMachineRun;
-                        }
-                        else if (x.StartupType == StartupItemType.RunOnce.ToString())
-                        {
-                            keyPath = StartupHelper.LocalMachineRunOnce;
-                        }
+                        if (item.StartupType == StartupItemType.Run.ToString()) keyPath = StartupHelper.LocalMachineRun;
+                        else if (item.StartupType == StartupItemType.RunOnce.ToString()) keyPath = StartupHelper.LocalMachineRunOnce;
                     }
-                    else if (x.RegistryLocation == StartupItemLocation.HKLMWoW.ToString())
+                    else if (item.RegistryLocation == StartupItemLocation.HKLMWoW.ToString())
                     {
                         hive = Registry.LocalMachine;
-
-                        if (x.StartupType == StartupItemType.Run.ToString())
-                        {
-                            keyPath = StartupHelper.LocalMachineRunWoW;
-                        }
-                        else if (x.StartupType == StartupItemType.RunOnce.ToString())
-                        {
-                            keyPath = StartupHelper.LocalMachineRunOnceWow;
-                        }
+                        if (item.StartupType == StartupItemType.Run.ToString()) keyPath = StartupHelper.LocalMachineRunWoW;
+                        else if (item.StartupType == StartupItemType.RunOnce.ToString()) keyPath = StartupHelper.LocalMachineRunOnceWow;
                     }
-                    else if (x.RegistryLocation == StartupItemLocation.HKCU.ToString())
+                    else if (item.RegistryLocation == StartupItemLocation.HKCU.ToString())
                     {
                         hive = Registry.CurrentUser;
-
-                        if (x.StartupType == StartupItemType.Run.ToString())
-                        {
-                            keyPath = StartupHelper.CurrentUserRun;
-                        }
-                        else if (x.StartupType == StartupItemType.RunOnce.ToString())
-                        {
-                            keyPath = StartupHelper.CurrentUserRunOnce;
-                        }
+                        if (item.StartupType == StartupItemType.Run.ToString()) keyPath = StartupHelper.CurrentUserRun;
+                        else if (item.StartupType == StartupItemType.RunOnce.ToString()) keyPath = StartupHelper.CurrentUserRunOnce;
                     }
 
-                    if (hive != null)
+                    if (hive == null || string.IsNullOrWhiteSpace(keyPath))
                     {
-                        try
-                        {
-                            RegistryKey key = hive.OpenSubKey(keyPath, true);
-                            key.SetValue(x.Name, x.FileLocation, RegistryValueKind.String);
+                        ActivityLogService.MarkFailure("Restore startup item", "Unsupported startup location or type: " + item.Name);
+                        continue;
+                    }
 
-                        }
-                        catch (Exception ex)
+                    try
+                    {
+                        using (RegistryKey key = ActivityRegistry.CreateSubKey(hive, keyPath, true))
                         {
-                            Logger.LogError("StartupRestoreForm.RestoreStartupBackup", ex.Message, ex.StackTrace);
+                            if (key == null) throw new InvalidOperationException("The startup registry key could not be opened: " + keyPath);
+                            ActivityRegistry.SetValue(key, item.Name, item.FileLocation, RegistryValueKind.String);
                         }
+                    }
+                    catch (Exception ex)
+                    {
+                        ActivityLogService.MarkFailure("Restore startup item " + item.Name, ex.Message);
+                        Logger.LogError("StartupRestoreForm.RestoreStartupBackup", ex.Message, ex.StackTrace);
                     }
                 }
-
-                this.Close();
             }
+            catch (Exception ex)
+            {
+                failure = ex;
+                ActivityLogService.MarkFailure("Restore startup backup", ex.Message);
+                Logger.LogError("StartupRestoreForm.RestoreStartupBackup", ex.Message, ex.StackTrace);
+            }
+            finally
+            {
+                if (activity != null) activity.Complete(failure);
+            }
+
+            this.Close();
         }
     }
 }

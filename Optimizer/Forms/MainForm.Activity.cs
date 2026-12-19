@@ -11,6 +11,7 @@ namespace Optimizer {
         readonly Dictionary<ToggleCard, ActivityLogScope> _toggleActivityScopes = new Dictionary<ToggleCard, ActivityLogScope>();
         readonly Dictionary<ToggleCard, string> _toggleTweakIds = new Dictionary<ToggleCard, string>();
         readonly Dictionary<ToggleCard, Action<bool>> _toggleOptionSetters = new Dictionary<ToggleCard, Action<bool>>();
+        bool _toggleActivityTrackingInitialized;
 
         void InitActivityUi()
         {
@@ -70,6 +71,9 @@ namespace Optimizer {
 
         void InitializeToggleActivityTracking()
         {
+            if (_toggleActivityTrackingInitialized) return;
+            _toggleActivityTrackingInitialized = true;
+
             RegisterToggleOptionMappings();
             foreach (ToggleCard toggle in EnumerateControls<ToggleCard>(tabCollection))
             {

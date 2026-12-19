@@ -31,7 +31,6 @@ namespace Optimizer {
         int _availableFontsLoad;
 
         bool _trayMenu = false;
-        bool _revertingRegistryToggle;
 
         List<PingReply> _pingResults;
         string _shodanIP = string.Empty;
@@ -572,30 +571,28 @@ namespace Optimizer {
         {
             bool requestedState = toggle.ToggleChecked;
 
+            string failure = null;
             try
             {
                 if (apply())
                 {
                     return true;
                 }
+
+                failure = "The registry operation reported that it could not be completed.";
             }
             catch (Exception ex)
             {
+                failure = ex.Message;
                 Logger.LogError(operation, ex.Message, ex.StackTrace);
             }
 
+            if (ActivityLogService.IsRecording)
+                ActivityLogService.MarkFailure(operation, failure ?? "The registry operation failed.");
+
             // ToggleCard changes its state before raising ToggleClicked. Roll it back when
-            // the registry operation is denied or otherwise fails, and do not persist it.
-            // Setting Checked raises CheckedChanged, so suppress the resulting re-entrant handler.
-            _revertingRegistryToggle = true;
-            try
-            {
-                toggle.ToggleChecked = !requestedState;
-            }
-            finally
-            {
-                _revertingRegistryToggle = false;
-            }
+            // the registry operation is denied or otherwise fails, without re-entering the action.
+            toggle.SetToggleCheckedSilently(!requestedState);
 
             FluentMessageBox.Show(
                 OptionsHelper.TranslationList["registryWriteFailed"].ToString(),
@@ -633,11 +630,6 @@ namespace Optimizer {
 
         private void NewsInterestsSw_ToggleClicked(object sender, EventArgs e)
         {
-            if (_revertingRegistryToggle)
-            {
-                return;
-            }
-
             bool enabled = newsInterestsSw.ToggleChecked;
             if (!TryApplyRegistryToggle(
                 newsInterestsSw,
@@ -678,11 +670,6 @@ namespace Optimizer {
 
         private void HideWeatherSw_ToggleClicked(object sender, EventArgs e)
         {
-            if (_revertingRegistryToggle)
-            {
-                return;
-            }
-
             bool enabled = hideWeatherSw.ToggleChecked;
             if (!TryApplyRegistryToggle(
                 hideWeatherSw,
@@ -986,7 +973,7 @@ namespace Optimizer {
             bool reverse = mouseWheelSw.ToggleChecked;
             if (!OptimizeHelper.SetMouseWheelDirection(reverse))
             {
-                mouseWheelSw.ToggleChecked = !reverse;
+                mouseWheelSw.SetToggleCheckedSilently(!reverse);
                 FluentMessageBox.Show(
                     OptionsHelper.TranslationList["mouseWheelApplyFailed"].ToString(),
                     "Optimizer",
@@ -996,6 +983,8 @@ namespace Optimizer {
             }
 
             OptionsHelper.CurrentOptions.ReverseMouseWheel = reverse;
+            if (OptimizeHelper.RequiresMouseWheelReconnect)
+                ActivityLogService.MarkRestartRequired();
             ShowRestartNeeded();
         }
 
@@ -1590,6 +1579,7 @@ namespace Optimizer {
             //InitNetworkMonitoring();
             LoadTranslation();
             EnableToggleEvents();
+            InitializeToggleActivityTracking();
 
             WindowState = FormWindowState.Maximized;
         }
@@ -2767,6 +2757,9 @@ namespace Optimizer {
         private bool FixRegistry()
         {
             bool changeDetected = false;
+            ActivityLogScope activity = ActivityLogService.BeginGroup("registry.access.repair", "Restore access to Windows tools",
+                "Re-enabled selected Windows tools and settings that may have been restricted by policy.", "Registry", "Manual");
+            Exception failure = null;
 
             try
             {
@@ -2813,7 +2806,13 @@ namespace Optimizer {
             }
             catch (Exception ex)
             {
+                failure = ex;
+                ActivityLogService.MarkFailure("Restore access to Windows tools", ex.Message);
                 Logger.LogError("MainForm.FixRegistry", ex.Message, ex.StackTrace);
+            }
+            finally
+            {
+                if (activity != null) activity.Complete(failure);
             }
 
             return changeDetected;
@@ -2998,6 +2997,7 @@ namespace Optimizer {
             sidebarNav.SetGlyph(indiciumTab, SidebarNav.Glyph.Chip);
             sidebarNav.SetGlyph(integratorTab, SidebarNav.Glyph.Puzzle);
             sidebarNav.SetGlyph(profilesTab, SidebarNav.Glyph.Document);
+            sidebarNav.SetGlyph(activityTab, SidebarNav.Glyph.History);
             sidebarNav.SetGlyph(optionsTab, SidebarNav.Glyph.Options);
 
             foreach (TabPage page in tabCollection.TabPages)
@@ -3500,10 +3500,7 @@ namespace Optimizer {
                     break;
                 case StartupCardAction.Delete:
                     if (FluentMessageBox.Show(_removeStartupItemsMessage + Environment.NewLine + Environment.NewLine + card.Item.Name + Environment.NewLine, "Optimizer", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
-                    {
-                        card.Item.Remove();
-                        GetStartupItems();
-                    }
+                        RemoveStartupItems(new[] { card.Item });
                     break;
             }
         }
@@ -3514,22 +3511,73 @@ namespace Optimizer {
         /// </summary>
         private void SetStartupEnabled(IEnumerable<StartupCard> cards, bool enabled)
         {
+            List<StartupCard> pending = cards == null
+                ? new List<StartupCard>()
+                : cards.Where(card => card != null && card.CanToggle && card.Item.Enabled != enabled).ToList();
+            if (pending.Count == 0) return;
+
+            string operation = enabled ? "startup.enable" : "startup.disable";
+            string displayName = enabled ? "Enable startup items" : "Disable startup items";
+            ActivityLogScope activity = ActivityLogService.BeginGroup(operation, displayName,
+                "Changed the enabled state of " + pending.Count + " startup item(s).", "Startup", "Manual");
             int failed = 0;
-            foreach (StartupCard card in cards)
+            Exception failure = null;
+            try
             {
-                if (!card.CanToggle || card.Item.Enabled == enabled) continue;
-                if (!StartupApproval.SetEnabled(card.Item, enabled)) failed++;
-                StartupApproval.Refresh(card.Item);
-                card.RefreshState();
+                foreach (StartupCard card in pending)
+                {
+                    if (!StartupApproval.SetEnabled(card.Item, enabled))
+                    {
+                        failed++;
+                        ActivityLogService.MarkFailure(displayName, "Could not update startup item: " + card.Item.Name);
+                    }
+                    StartupApproval.Refresh(card.Item);
+                    card.RefreshState();
+                }
+
+                if (cmbStartupStatus.SelectedIndex > 0 || txtStartupSearch.TextLength > 0) ApplyStartupView();
+                else UpdateStartupFooter();
+
+                if (failed > 0)
+                {
+                    FluentMessageBox.Show(string.Format("Could not change the state of {0} item(s). See the error log for details.", failed),
+                        "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
             }
-
-            if (cmbStartupStatus.SelectedIndex > 0 || txtStartupSearch.TextLength > 0) ApplyStartupView();
-            else UpdateStartupFooter();
-
-            if (failed > 0)
+            catch (Exception ex)
             {
-                FluentMessageBox.Show(string.Format("Could not change the state of {0} item(s). See the error log for details.", failed),
-                    "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                failure = ex;
+                ActivityLogService.MarkFailure(displayName, ex.Message);
+                throw;
+            }
+            finally
+            {
+                if (activity != null) activity.Complete(failure);
+            }
+        }
+
+        private void RemoveStartupItems(IEnumerable<StartupItem> items)
+        {
+            List<StartupItem> pending = items == null ? new List<StartupItem>() : items.Where(item => item != null).ToList();
+            if (pending.Count == 0) return;
+
+            ActivityLogScope activity = ActivityLogService.BeginGroup("startup.remove", "Remove startup items",
+                "Removed " + pending.Count + " startup item(s).", "Startup", "Manual");
+            Exception failure = null;
+            try
+            {
+                foreach (StartupItem item in pending) item.Remove();
+                GetStartupItems();
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+                ActivityLogService.MarkFailure("Remove startup items", ex.Message);
+                throw;
+            }
+            finally
+            {
+                if (activity != null) activity.Complete(failure);
             }
         }
 
@@ -3915,24 +3963,12 @@ namespace Optimizer {
                 report += card.Item.Name + Environment.NewLine;
             }
             if (FluentMessageBox.Show(_removeStartupItemsMessage + Environment.NewLine + Environment.NewLine + report, "Optimizer", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
-            {
-                foreach (StartupCard card in selected)
-                {
-                    card.Item.Remove();
-                }
-
-                GetStartupItems();
-            }
+                RemoveStartupItems(selected.Select(card => card.Item));
         }
 
         internal void RemoveAllStartupItems()
         {
-            foreach (StartupItem item in _startUpItems)
-            {
-                item.Remove();
-            }
-
-            GetStartupItems();
+            RemoveStartupItems(_startUpItems);
         }
 
         private void checkEnableAll_CheckedChanged(object sender, EventArgs e)
@@ -4572,7 +4608,7 @@ namespace Optimizer {
                 if (FluentMessageBox.Show(OptionsHelper.TranslationList["systemRestoreM"].ToString(), "Optimizer", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.No)
                 {
                     _skipSystemRestore = true;
-                    systemRestoreSw.ToggleChecked = false;
+                    systemRestoreSw.SetToggleCheckedSilently(false);
                     return;
                 }
 
@@ -4739,7 +4775,7 @@ namespace Optimizer {
                 if (FluentMessageBox.Show(OptionsHelper.TranslationList["onedriveM"].ToString(), "Optimizer", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.No)
                 {
                     _skipOneDrive = true;
-                    uODSw.ToggleChecked = false;
+                    uODSw.SetToggleCheckedSilently(false);
                     return;
                 }
 
@@ -5921,6 +5957,9 @@ namespace Optimizer {
 
         private void ShowRestartNeeded()
         {
+            if (ActivityLogService.IsRecording)
+                ActivityLogService.MarkRestartRequired();
+
             restartAndApply.Visible = true;
             picRestartNeeded.Visible = true;
         }
@@ -6105,7 +6144,28 @@ namespace Optimizer {
         {
             if (FluentMessageBox.Show(_reinforcePoliciesMessage, "Optimizer", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
             {
-                Utilities.ReinforceCurrentTweaks();
+                ActivityLogScope activity = ActivityLogService.BeginGroup("tweaks.reinforce", "Reinforce enabled tweaks",
+                    "Re-applied the currently enabled Optimizer tweaks.", "Tweaks", "Manual");
+                Exception failure = null;
+                try
+                {
+                    Utilities.ReinforceCurrentTweaks();
+                    ActivityLogService.MarkRestartRequired();
+                }
+                catch (Exception ex)
+                {
+                    failure = ex;
+                    ActivityLogService.MarkFailure("Reinforce enabled tweaks", ex.Message);
+                    Logger.LogError("MainForm.btnReinforce_Click", ex.Message, ex.StackTrace);
+                    FluentMessageBox.Show("Optimizer could not re-apply all enabled tweaks. See Activity Logs and the error log for details.\n\n" + ex.Message,
+                        "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                finally
+                {
+                    if (activity != null) activity.Complete(failure);
+                }
+
+                if (failure != null) return;
 
                 if (Program.MUTEX != null)
                 {

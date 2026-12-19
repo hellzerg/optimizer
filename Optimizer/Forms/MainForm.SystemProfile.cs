@@ -34,6 +34,15 @@ namespace Optimizer {
         {
             if (universalTab == null || universalTabLayout == null) return;
 
+            // Keep the legacy tray-icon tweak unavailable until Windows 10 support is confirmed.
+            ToggleCard allTrayIconsCard = Controls.Find("allTrayIconsSw", true).OfType<ToggleCard>().FirstOrDefault();
+            if (allTrayIconsCard != null)
+            {
+                allTrayIconsCard.SetCompatibility(CompatibilityState.Unknown,
+                    T("compatReasonWindows10Verification", "Windows 10 compatibility has not been confirmed. This setting remains disabled."),
+                    requireSupported: true);
+            }
+
             _systemProfileSection = new StackPanel
             {
                 Dock = DockStyle.Top,
@@ -276,7 +285,15 @@ namespace Optimizer {
                 if (card == null || card.IsDisposed) continue;
 
                 TweakCompatibilityResult result = TweakCompatibility.Evaluate(settingName, profile);
-                card.SetCompatibility(result.State);
+                bool requiresWindows10 = string.Equals(settingName, "allTrayIconsSw", StringComparison.OrdinalIgnoreCase);
+                string explanation = null;
+                if (requiresWindows10 && result.State != CompatibilityState.Supported)
+                {
+                    explanation = result.Reason == TweakCompatibilityReason.Windows10Only
+                        ? T("compatReasonWindows10Only", "Requires Windows 10. This tweak is not supported on Windows 11.")
+                        : T("compatReasonWindows10Verification", "Windows 10 compatibility could not be confirmed. This setting remains disabled.");
+                }
+                card.SetCompatibility(result.State, explanation, requireSupported: requiresWindows10);
             }
         }
 

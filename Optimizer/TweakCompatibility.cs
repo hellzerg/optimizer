@@ -1,10 +1,11 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace Optimizer {
     internal enum TweakCompatibilityReason {
         None,
         WindowsVersion,
+        Windows10Only,
         Windows10Or11,
         Windows11,
         MinimumBuild,
@@ -102,6 +103,9 @@ namespace Optimizer {
         {
             switch (name)
             {
+                case "allTrayIconsSw":
+                    return isWindows10 ? Supported() : NotApplicable(TweakCompatibilityReason.Windows10Only);
+
                 case "homegroupSw":
                     if (windows.OptimizerVersion == WindowsVersion.Windows7 || windows.OptimizerVersion == WindowsVersion.Windows8)
                         return Supported();

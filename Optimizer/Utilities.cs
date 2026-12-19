@@ -1,12 +1,12 @@
 ﻿using Microsoft.Win32;
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
-using System.Reflection;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Reflection;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.ServiceProcess;
@@ -162,12 +162,19 @@ namespace Optimizer {
                     if (!p.Start()) throw new InvalidOperationException("The command processor could not be started.");
                     p.WaitForExit();
                     if (p.ExitCode != 0)
-                        Logger.LogError("Utilities.RunBatchFile", "Batch file exited with code " + p.ExitCode + ": " + fullPath, null);
+                    {
+                        string failure = "Batch file exited with code " + p.ExitCode + ": " + fullPath;
+                        Logger.LogError("Utilities.RunBatchFile", failure, null);
+                        if (ActivityLogService.IsRecording)
+                            ActivityLogService.MarkFailure("External batch operation", failure);
+                    }
                 }
             }
             catch (Exception ex)
             {
                 Logger.LogError("Utilities.RunBatchFile", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("External batch operation", ex.Message);
             }
         }
 
@@ -184,12 +191,19 @@ namespace Optimizer {
                     if (process == null) throw new InvalidOperationException("Registry Editor could not be started.");
                     process.WaitForExit();
                     if (process.ExitCode != 0)
-                        Logger.LogError("Utilities.ImportRegistryScript", "Registry Editor exited with code " + process.ExitCode + ": " + scriptFile, null);
+                    {
+                        string failure = "Registry Editor exited with code " + process.ExitCode + ": " + scriptFile;
+                        Logger.LogError("Utilities.ImportRegistryScript", failure, null);
+                        if (ActivityLogService.IsRecording)
+                            ActivityLogService.MarkFailure("Registry script import", failure);
+                    }
                 }
             }
             catch (Exception ex)
             {
                 Logger.LogError("Utilities.ImportRegistryScript", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Registry script import", ex.Message);
             }
         }
 
@@ -261,6 +275,8 @@ namespace Optimizer {
             catch (Exception ex)
             {
                 Logger.LogError("Utilities.TrySetServiceStartupType | " + serviceName, ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Service startup type", serviceName + ": " + ex.Message);
                 return false;
             }
         }
@@ -340,6 +356,8 @@ namespace Optimizer {
             catch (Exception ex)
             {
                 Logger.LogError("Utilities.StartService", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Start service", serviceName + ": " + ex.Message);
             }
             finally
             {
@@ -428,12 +446,19 @@ namespace Optimizer {
                     if (!p.Start()) throw new InvalidOperationException("The command processor could not be started.");
                     p.WaitForExit();
                     if (p.ExitCode != 0)
-                        Logger.LogError("Utilities.RunCommand", "Command exited with code " + p.ExitCode + ": " + command, null);
+                    {
+                        string failure = "Command exited with code " + p.ExitCode + ": " + command;
+                        Logger.LogError("Utilities.RunCommand", failure, null);
+                        if (ActivityLogService.IsRecording)
+                            ActivityLogService.MarkFailure("External command", failure);
+                    }
                     p.Close();
                 }
                 catch (Exception ex)
                 {
                     Logger.LogError("Utilities.RunCommand", ex.Message, ex.StackTrace);
+                    if (ActivityLogService.IsRecording)
+                        ActivityLogService.MarkFailure("External command", ex.Message);
                 }
             }
         }
@@ -855,6 +880,8 @@ namespace Optimizer {
                     message += Environment.NewLine + exception.GetType().FullName + ": " + exception.Message;
 
                 Logger.LogError(operation, message, exception?.StackTrace ?? "-");
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure(operation, message);
             }
             catch
             {
@@ -1010,7 +1037,8 @@ namespace Optimizer {
         const string SvcHostSplitThresholdValueName = "SvcHostSplitThresholdInKB";
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
-        struct MemoryStatusEx {
+        struct MemoryStatusEx
+        {
             public uint Length;
             public uint MemoryLoad;
             public ulong TotalPhys;

@@ -1,9 +1,10 @@
-using Microsoft.Win32;
+﻿using Microsoft.Win32;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Management;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Threading.Tasks;
 
@@ -110,6 +111,8 @@ namespace Optimizer {
             catch (Exception ex)
             {
                 Logger.LogError("Optimize.DeleteClassesRootDefaultValueIfEmpty", relativePath + Environment.NewLine + ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Remove context-menu registry value", relativePath + ": " + ex.Message);
             }
         }
 
@@ -366,14 +369,20 @@ namespace Optimizer {
                     p.StartInfo.Arguments = "delete shadows /for=c: /all /quiet";
                     p.StartInfo.UseShellExecute = false;
 
-                    p.Start();
+                    if (!p.Start())
+                        throw new InvalidOperationException("The Volume Shadow Copy command could not be started.");
+
                     p.WaitForExit();
+                    if (p.ExitCode != 0 && ActivityLogService.IsRecording)
+                        ActivityLogService.MarkFailure("Delete restore points", "vssadmin exited with code " + p.ExitCode + ".");
                     p.Close();
                 }
             }
             catch (Exception ex)
             {
                 Logger.LogError("Optimize.DisableSystemRestore", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Delete restore points", ex.Message);
             }
 
             Utilities.StopService("VSS");
@@ -852,6 +861,8 @@ namespace Optimizer {
                     catch (Exception ex)
                     {
                         Logger.LogError("Optimize.UninstallOneDrive", ex.Message, ex.StackTrace);
+                        if (ActivityLogService.IsRecording)
+                            ActivityLogService.MarkFailure("Remove OneDrive files", x + ": " + ex.Message);
                     }
                 }
             }
@@ -910,6 +921,8 @@ namespace Optimizer {
             catch (Exception ex)
             {
                 Logger.LogError("Optimize.UninstallOneDrive", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Uninstall OneDrive", ex.Message);
             }
         }
 
@@ -944,6 +957,8 @@ namespace Optimizer {
             catch (Exception ex)
             {
                 Logger.LogError("Optimize.InstallOneDrive", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Install OneDrive", ex.Message);
             }
         }
 
@@ -1003,11 +1018,159 @@ namespace Optimizer {
             Utilities.TryDeleteRegistryValue(true, @"SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode");
         }
 
+        private const int NativeMouseWheelDirectionMinimumBuild = 26100;
+        private const int HwndBroadcast = 0xffff;
+        private const uint WmSettingChange = 0x001a;
+
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
+        private static extern bool SendNotifyMessage(IntPtr hWnd, uint message, UIntPtr wParam, string lParam);
+
+        // Registry changes are persisted immediately, but the input stack may cache wheel
+        // direction until the mouse is re-enumerated or the user signs in again.
+        internal static bool RequiresMouseWheelReconnect
+        {
+            get { return true; }
+        }
+
+        private static bool SupportsNativeMouseWheelDirectionSetting()
+        {
+            try
+            {
+                using (RegistryKey versionKey = Registry.LocalMachine.OpenSubKey(
+                    @"SOFTWARE\Microsoft\Windows NT\CurrentVersion", false))
+                {
+                    int buildNumber;
+                    string buildText = Convert.ToString(versionKey?.GetValue("CurrentBuildNumber"));
+                    return int.TryParse(buildText, out buildNumber) &&
+                           buildNumber >= NativeMouseWheelDirectionMinimumBuild;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("OptimizeHelper.SupportsNativeMouseWheelDirectionSetting", ex.Message, ex.StackTrace);
+                return false;
+            }
+        }
+
+        private static bool RemoveLegacyMouseWheelOverrides()
+        {
+            const string query = "SELECT PNPDeviceID FROM Win32_PointingDevice WHERE PointingType = 3 OR PointingType = 9";
+            HashSet<string> deviceIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            try
+            {
+                using (ManagementObjectSearcher searcher = new ManagementObjectSearcher("root\\CIMV2", query))
+                using (ManagementObjectCollection devices = searcher.Get())
+                {
+                    foreach (ManagementObject device in devices)
+                    {
+                        using (device)
+                        {
+                            string deviceId = device["PNPDeviceID"] as string;
+                            if (IsValidPnpDeviceId(deviceId))
+                                deviceIds.Add(deviceId);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ActivityLogService.MarkFailure("Enumerate mouse devices", ex.Message);
+                Logger.LogError("OptimizeHelper.RemoveLegacyMouseWheelOverrides", ex.Message, ex.StackTrace);
+                return false;
+            }
+
+            bool succeeded = true;
+            foreach (string deviceId in deviceIds)
+            {
+                string parametersPath = @"SYSTEM\CurrentControlSet\Enum\" + deviceId + @"\Device Parameters";
+
+                try
+                {
+                    // Read first so standard devices do not require a writable Enum key.
+                    using (RegistryKey readKey = Registry.LocalMachine.OpenSubKey(parametersPath, false))
+                    {
+                        if (readKey == null)
+                            continue;
+
+                        object currentValue = readKey.GetValue("FlipFlopWheel", null);
+                        if (currentValue == null || Convert.ToInt32(currentValue) != 1)
+                            continue;
+                    }
+
+                    using (RegistryKey writeKey = Registry.LocalMachine.OpenSubKey(parametersPath, true))
+                    {
+                        if (writeKey == null)
+                            throw new InvalidOperationException("Could not open the mouse Device Parameters registry key for writing.");
+
+                        object currentValue = writeKey.GetValue("FlipFlopWheel", null);
+                        if (currentValue != null && Convert.ToInt32(currentValue) == 1)
+                        {
+                            ActivityRegistry.DeleteValue(writeKey, "FlipFlopWheel", false);
+                            writeKey.Flush();
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    succeeded = false;
+                    ActivityLogService.MarkFailure("Remove legacy mouse wheel override", deviceId + ": " + ex.Message);
+                    Logger.LogError(
+                        "OptimizeHelper.RemoveLegacyMouseWheelOverrides | " + deviceId,
+                        ex.Message,
+                        ex.StackTrace);
+                }
+            }
+
+            return succeeded;
+        }
+
         internal static bool SetMouseWheelDirection(bool reverse)
         {
-            // FlipFlopWheel is a per-device HID/PnP setting. PointingType 3 and 9 are mice;
-            // touchpads and touchscreens are intentionally excluded.
-            const string query = "SELECT PNPDeviceID FROM Win32_PointingDevice WHERE PointingType = 3 OR PointingType = 9";
+            // Newer Windows 11 builds expose scrolling direction as a per-user setting.
+            // Prefer it over device-specific HID registry edits on those systems.
+            if (SupportsNativeMouseWheelDirectionSetting())
+            {
+                // Older Optimizer versions used FlipFlopWheel=1 per device. Leaving those
+                // overrides in place while also enabling the newer per-user setting can
+                // invert the wheel twice, making the new option appear to do nothing.
+                if (!RemoveLegacyMouseWheelOverrides())
+                    return false;
+
+                try
+                {
+                    using (RegistryKey mouseKey = ActivityRegistry.CreateSubKey(Registry.CurrentUser, @"Control Panel\Mouse"))
+                    {
+                        if (mouseKey == null)
+                            throw new InvalidOperationException("Could not open the current-user mouse settings key.");
+
+                        int expectedValue = reverse ? 1 : 0;
+                        ActivityRegistry.SetValue(
+                            mouseKey,
+                            "ReverseMouseWheelDirection",
+                            expectedValue,
+                            RegistryValueKind.DWord);
+                        mouseKey.Flush();
+
+                        object actualValue = mouseKey.GetValue("ReverseMouseWheelDirection", null);
+                        if (actualValue == null || Convert.ToInt32(actualValue) != expectedValue)
+                            throw new InvalidOperationException("The mouse scrolling direction setting could not be verified.");
+                    }
+
+                    SendNotifyMessage((IntPtr)HwndBroadcast, WmSettingChange, UIntPtr.Zero, @"Control Panel\Mouse");
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    ActivityLogService.MarkFailure("Set mouse wheel direction", ex.Message);
+                    Logger.LogError("OptimizeHelper.SetMouseWheelDirection", ex.Message, ex.StackTrace);
+                    return false;
+                }
+            }
+
+            // Older Windows versions use the per-device FlipFlopWheel HID/PnP setting.
+            // PointingType 3 is Mouse; touchpads and touchscreens are intentionally excluded.
+            const string query = "SELECT PNPDeviceID FROM Win32_PointingDevice WHERE PointingType = 3";
             HashSet<string> deviceIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             try
@@ -1027,12 +1190,14 @@ namespace Optimizer {
             }
             catch (Exception ex)
             {
+                ActivityLogService.MarkFailure("Enumerate mouse devices", ex.Message);
                 Logger.LogError("OptimizeHelper.SetMouseWheelDirection", ex.Message, ex.StackTrace);
                 return false;
             }
 
             if (deviceIds.Count == 0)
             {
+                ActivityLogService.MarkFailure("Enumerate mouse devices", "Windows did not report any compatible mouse pointing devices.");
                 Logger.LogError(
                     "OptimizeHelper.SetMouseWheelDirection",
                     "Windows did not report any compatible mouse pointing devices.",
@@ -1059,6 +1224,7 @@ namespace Optimizer {
                             // A missing key on reset means no Optimizer override remains. It is an error on enable.
                             if (reverse)
                             {
+                                ActivityLogService.MarkFailure("Configure mouse " + deviceId, "Could not open or create the device parameters registry key.");
                                 Logger.LogError(
                                     "OptimizeHelper.SetMouseWheelDirection | " + deviceId,
                                     "Could not open or create the device parameters registry key.",
@@ -1090,6 +1256,7 @@ namespace Optimizer {
                 }
                 catch (Exception ex)
                 {
+                    ActivityLogService.MarkFailure("Configure mouse " + deviceId, ex.Message);
                     Logger.LogError(
                         "OptimizeHelper.SetMouseWheelDirection | " + deviceId,
                         ex.Message,
@@ -1099,6 +1266,7 @@ namespace Optimizer {
 
             if (updatedDevices == 0)
             {
+                ActivityLogService.MarkFailure("Set mouse wheel direction", "Mouse devices were detected, but none of their registry settings could be updated.");
                 Logger.LogError(
                     "OptimizeHelper.SetMouseWheelDirection",
                     "Mouse devices were detected, but none of their registry settings could be updated.",
@@ -1165,6 +1333,8 @@ namespace Optimizer {
             catch (Exception ex)
             {
                 Logger.LogError("Optimize.EnableXboxLive", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Enable Xbox tasks", ex.Message);
             }
 
             Utilities.RunBatchFile(CoreHelper.ScriptsFolder + "EnableXboxTasks.bat");
@@ -1205,6 +1375,8 @@ namespace Optimizer {
             catch (Exception ex)
             {
                 Logger.LogError("Optimize.EnableAutomaticUpdates", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Enable automatic updates", ex.Message);
             }
 
             Utilities.TryDeleteRegistryValue(true, @"SOFTWARE\Microsoft\WindowsUpdate\UX\Settings", "UxOption");
@@ -1284,6 +1456,8 @@ namespace Optimizer {
             catch (Exception ex)
             {
                 Logger.LogError("Optimize.DisableTelemetryTasks", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Prepare telemetry scheduled-task changes", ex.Message);
             }
         }
 
@@ -1302,6 +1476,8 @@ namespace Optimizer {
             catch (Exception ex)
             {
                 Logger.LogError("Optimize.EnableTelemetryTasks", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Prepare telemetry scheduled-task restoration", ex.Message);
             }
         }
 
@@ -1322,6 +1498,8 @@ namespace Optimizer {
             catch (Exception ex)
             {
                 Logger.LogError("Optimize.DisableOffice2016Telemetry", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Prepare Office telemetry task changes", ex.Message);
             }
 
             Utilities.RunBatchFile(CoreHelper.ScriptsFolder + "DisableOfficeTelemetryTasks.bat");
@@ -1345,6 +1523,8 @@ namespace Optimizer {
             catch (Exception ex)
             {
                 Logger.LogError("Optimize.EnableOffice2016Telemetry", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Prepare Office telemetry task restoration", ex.Message);
             }
 
             Utilities.RunBatchFile(CoreHelper.ScriptsFolder + "EnableOfficeTelemetryTasks.bat");
@@ -1371,6 +1551,8 @@ namespace Optimizer {
             catch (Exception ex)
             {
                 Logger.LogError(operation, ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure(operation, ex.Message);
                 return false;
             }
         }
@@ -1393,6 +1575,8 @@ namespace Optimizer {
             catch (Exception ex)
             {
                 Logger.LogError(operation, ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure(operation, ex.Message);
                 return false;
             }
         }
@@ -2055,6 +2239,8 @@ namespace Optimizer {
             catch (Exception ex)
             {
                 Logger.LogError("Optimize.EnableSmartScreen", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Restore SmartScreen notification setting", ex.Message);
             }
         }
 
@@ -2116,6 +2302,8 @@ namespace Optimizer {
             catch (Exception ex)
             {
                 Logger.LogError("Optimize.RemoveCastToDevice", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Remove Cast to Device", ex.Message);
             }
         }
 
@@ -2129,6 +2317,8 @@ namespace Optimizer {
             catch (Exception ex)
             {
                 Logger.LogError("Optimize.AddCastToDevice", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Restore Cast to Device", ex.Message);
             }
         }
 
@@ -2304,19 +2494,6 @@ namespace Optimizer {
             ActivityRegistry.SetValue(@"HKEY_CURRENT_USER\SOFTWARE\Policies\Microsoft\Edge", "HubsSidebarEnabled", 0, RegistryValueKind.DWord);
             ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Edge", "WebWidgetAllowed", 0, RegistryValueKind.DWord);
             ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Edge", "DefaultBrowserSettingsCampaignEnabled", 0, RegistryValueKind.DWord);
-
-            // Disable Edge on-device AI model downloads and component updates.
-            // Some components (including security-critical components) remain exempt.
-            ActivityRegistry.SetValue(
-                @"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Edge",
-                "GenAILocalFoundationalModelSettings",
-                1,
-                RegistryValueKind.DWord);
-            ActivityRegistry.SetValue(
-                @"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Edge",
-                "ComponentUpdatesEnabled",
-                0,
-                RegistryValueKind.DWord);
         }
 
         internal static void EnableEdgeDiscoverBar()
@@ -2325,16 +2502,6 @@ namespace Optimizer {
             Utilities.TryDeleteRegistryValue(false, @"SOFTWARE\Policies\Microsoft\Edge", "HubsSidebarEnabled");
             Utilities.TryDeleteRegistryValue(true, @"SOFTWARE\Policies\Microsoft\Edge", "WebWidgetAllowed");
             Utilities.TryDeleteRegistryValue(true, @"SOFTWARE\Policies\Microsoft\Edge", "DefaultBrowserSettingsCampaignEnabled");
-
-            // Reset only this policy value. Keep the parent policy key and unrelated browser policies intact.
-            using (RegistryKey key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Edge", true))
-            {
-                if (key != null)
-                {
-                    ActivityRegistry.DeleteValue(key, "GenAILocalFoundationalModelSettings", false);
-                    ActivityRegistry.DeleteValue(key, "ComponentUpdatesEnabled", false);
-                }
-            }
         }
 
         internal static void DisableEdgeTelemetry()
@@ -2436,6 +2603,8 @@ namespace Optimizer {
             catch (Exception ex)
             {
                 Logger.LogError("Optimize.DisableVisualStudioTelemetry", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Disable Visual Studio telemetry service", ex.Message);
             }
         }
 
@@ -2499,19 +2668,6 @@ namespace Optimizer {
             ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome", "UserFeedbackAllowed", 0);
             ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome", "DeviceMetricsReportingEnabled", 0);
             ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome", "ExtensionManifestV2Availability", 2);
-
-            // Disable Chrome on-device AI model downloads and component updates.
-            // Some components (including security-critical components) remain exempt.
-            ActivityRegistry.SetValue(
-                @"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome",
-                "GenAILocalFoundationalModelSettings",
-                1,
-                RegistryValueKind.DWord);
-            ActivityRegistry.SetValue(
-                @"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome",
-                "ComponentUpdatesEnabled",
-                0,
-                RegistryValueKind.DWord);
         }
 
         internal static void EnableChromeTelemetry()
@@ -2522,17 +2678,6 @@ namespace Optimizer {
             Utilities.TryDeleteRegistryValue(true, @"SOFTWARE\Policies\Google\Chrome", "UserFeedbackAllowed");
             Utilities.TryDeleteRegistryValue(true, @"SOFTWARE\Policies\Google\Chrome", "DeviceMetricsReportingEnabled");
             Utilities.TryDeleteRegistryValue(true, @"SOFTWARE\Policies\Google\Chrome", "ExtensionManifestV2Availability");
-
-            // Reset only this policy value. Keep the parent policy key and unrelated browser policies intact.
-            using (RegistryKey key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Google\Chrome", true))
-            {
-                if (key != null)
-                {
-                    ActivityRegistry.DeleteValue(key, "GenAILocalFoundationalModelSettings", false);
-                    ActivityRegistry.DeleteValue(key, "ComponentUpdatesEnabled", false);
-                }
-            }
-
             Utilities.AllowProcessToRun("software_reporter_tool.exe");
         }
 

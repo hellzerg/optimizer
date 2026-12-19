@@ -26,7 +26,7 @@ namespace Optimizer {
             Default, Shield, Windows, Gear, Apps, Rocket, Download, Broom, Pulse, Globe, Wrench, Chip, Puzzle, Options,
             Refresh, Search, Power, Help, Heart, Code, Chat, Document, Bug, Bulb, User, Lock, Eye, Drive,
             Save, Copy, Cpu, Memory, Graphics, Motherboard, HardDrive, NetworkAdapter, Audio, Devices,
-            OperatingSystem, Bios, Keyboard, Mouse, OpticalDisc, Partition, RemovableDrive
+            OperatingSystem, Bios, Keyboard, Mouse, OpticalDisc, Partition, RemovableDrive, History
         }
 
         public SidebarNav()
@@ -675,6 +675,22 @@ namespace Optimizer {
                         g.DrawLine(pen, x + w * 0.62f, y + h * 0.1f, x + w * 0.62f, y + h * 0.24f);
                         g.DrawLine(pen, x + w * 0.43f, y + h * 0.45f, x + w * 0.57f, y + h * 0.45f);
                         g.DrawLine(pen, x + w * 0.43f, y + h * 0.6f, x + w * 0.57f, y + h * 0.6f);
+                        break;
+                    case Glyph.History:
+                        {
+                            float left = x + w * 0.22f;
+                            float top = y + h * 0.2f;
+                            float size = Math.Min(w, h) * 0.72f;
+                            g.DrawArc(pen, left, top, size, size, -55, 300);
+                            g.DrawLines(pen, new[] {
+                                new PointF(x + w * 0.18f, y + h * 0.36f),
+                                new PointF(x + w * 0.18f, y + h * 0.08f),
+                                new PointF(x + w * 0.43f, y + h * 0.12f) });
+                            float cx = x + w * 0.56f;
+                            float cy = y + h * 0.55f;
+                            g.DrawLine(pen, cx, cy, cx, y + h * 0.34f);
+                            g.DrawLine(pen, cx, cy, x + w * 0.72f, y + h * 0.66f);
+                        }
                         break;
                     default:
                         g.DrawEllipse(pen, x + 2, y + 2, w - 4, h - 4);
