@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/hellzerg/optimizer/releases/download/17.5/Optimizer.exe">
+  <a href="https://github.com/hellzerg/optimizer/releases/download/18.0/Optimizer.exe">
     <img src="https://github.com/hellzerg/optimizer/blob/master/download-button.png?raw=true">
   </a>
 </p>
@@ -18,7 +18,7 @@ Welcome to Optimizer, an advanced configuration utility designed to enhance your
 <h2> 🏗️ Key Features:</h2> 
 </center>
 
-- Full multilingual support (24 languages available)
+- Full multilingual support (28 languages available)
 - Enhance system and network performance
 - Disable unnecessary Windows services
 - Turn off Windows telemetry, Cortana, and more

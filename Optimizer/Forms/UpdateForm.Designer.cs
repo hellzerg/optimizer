@@ -1,17 +1,11 @@
-﻿
-namespace Optimizer
-{
-    partial class UpdateForm
-    {
-        /// <summary>
-        /// Required designer variable.
-        /// </summary>
-        private System.ComponentModel.IContainer components = null;
+﻿using System.ComponentModel;
+using System.Drawing;
+using System.Windows.Forms;
 
-        /// <summary>
-        /// Clean up any resources being used.
-        /// </summary>
-        /// <param name="disposing">true if managed resources should be disposed; otherwise, false.</param>
+namespace Optimizer {
+    partial class UpdateForm {
+        private IContainer components = null;
+
         protected override void Dispose(bool disposing)
         {
             if (disposing && (components != null))
@@ -19,142 +13,208 @@ namespace Optimizer
                 components.Dispose();
             }
             base.Dispose(disposing);
+            if (disposing && _changelogFont != null)
+            {
+                _changelogFont.Dispose();
+            }
         }
 
-        #region Windows Form Designer generated code
-
-        /// <summary>
-        /// Required method for Designer support - do not modify
-        /// the contents of this method with the code editor.
-        /// </summary>
         private void InitializeComponent()
         {
-            this.txtMessage = new System.Windows.Forms.Label();
+            this.lblEyebrow = new Optimizer.FluentLabel(Typography.Get(8.5f, Typography.Weight.Semibold), LabelTone.Accent);
+            this.lblMessageTitle = new Optimizer.FluentLabel(Typography.Get(14f, Typography.Weight.Semibold), LabelTone.Primary);
+            this.lblMessageDetail = new Optimizer.FluentLabel(Typography.Get(9.5f, Typography.Weight.Regular), LabelTone.Secondary);
+            this.pnlVersions = new Optimizer.CardPanel();
+            this.lblCurrentCaption = new Optimizer.FluentLabel(Typography.Get(8.25f, Typography.Weight.Semibold), LabelTone.Secondary);
+            this.lblCurrentVersion = new Optimizer.FluentLabel(Typography.Get(15f, Typography.Weight.Semibold), LabelTone.Primary);
+            this.lblLatestCaption = new Optimizer.FluentLabel(Typography.Get(8.25f, Typography.Weight.Semibold), LabelTone.Secondary);
+            this.lblLatestVersion = new Optimizer.FluentLabel(Typography.Get(15f, Typography.Weight.Semibold), LabelTone.Primary);
+            this.lblChanges = new Optimizer.FluentLabel(Typography.Get(11f, Typography.Weight.Semibold), LabelTone.Primary);
+            this.pnlChanges = new Optimizer.CardPanel();
+            this.txtInfo = new System.Windows.Forms.TextBox();
             this.btnOK = new Optimizer.FluentButton();
             this.btnNo = new Optimizer.FluentButton();
-            this.txtVersions = new System.Windows.Forms.Label();
-            this.txtChanges = new System.Windows.Forms.Label();
-            this.txtInfo = new System.Windows.Forms.TextBox();
+            this.pnlVersions.SuspendLayout();
+            this.pnlChanges.SuspendLayout();
             this.SuspendLayout();
             // 
-            // txtMessage
+            // lblEyebrow
             // 
-            this.txtMessage.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
-            | System.Windows.Forms.AnchorStyles.Right)));
-            this.txtMessage.Font = new System.Drawing.Font("Segoe UI Semibold", 11.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.txtMessage.ForeColor = System.Drawing.Color.DodgerBlue;
-            this.txtMessage.Location = new System.Drawing.Point(11, 9);
-            this.txtMessage.Margin = new System.Windows.Forms.Padding(2, 0, 2, 0);
-            this.txtMessage.Name = "txtMessage";
-            this.txtMessage.Size = new System.Drawing.Size(562, 60);
-            this.txtMessage.TabIndex = 62;
-            this.txtMessage.Tag = "themeable";
-            this.txtMessage.Text = "Message";
+            this.lblEyebrow.AutoSize = false;
+            this.lblEyebrow.Margin = System.Windows.Forms.Padding.Empty;
+            this.lblEyebrow.Name = "lblEyebrow";
+            this.lblEyebrow.Size = new System.Drawing.Size(300, 16);
+            this.lblEyebrow.TabIndex = 0;
+            this.lblEyebrow.Text = "UPDATE AVAILABLE";
+            this.lblEyebrow.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
             // 
-            // btnOK
+            // lblMessageTitle
             // 
-            this.btnOK.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Right)));
-            this.btnOK.Font = new System.Drawing.Font("Segoe UI Semibold", 10F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.btnOK.Location = new System.Drawing.Point(442, 464);
-            this.btnOK.Margin = new System.Windows.Forms.Padding(2);
-            this.btnOK.Name = "btnOK";
-            this.btnOK.Kind = Optimizer.ButtonKind.Primary;
-            this.btnOK.Size = new System.Drawing.Size(131, 31);
-            this.btnOK.TabIndex = 63;
-            this.btnOK.Text = "Yes";
+            this.lblMessageTitle.AutoEllipsis = true;
+            this.lblMessageTitle.AutoSize = false;
+            this.lblMessageTitle.Margin = System.Windows.Forms.Padding.Empty;
+            this.lblMessageTitle.Name = "lblMessageTitle";
+            this.lblMessageTitle.Size = new System.Drawing.Size(700, 36);
+            this.lblMessageTitle.TabIndex = 1;
+            this.lblMessageTitle.Text = "There is a new version available!";
+            this.lblMessageTitle.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
             // 
-            // btnNo
+            // lblMessageDetail
             // 
-            this.btnNo.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Right)));
-            this.btnNo.Font = new System.Drawing.Font("Segoe UI Semibold", 10F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.btnNo.Location = new System.Drawing.Point(307, 464);
-            this.btnNo.Margin = new System.Windows.Forms.Padding(2);
-            this.btnNo.Name = "btnNo";
-            this.btnNo.Size = new System.Drawing.Size(131, 31);
-            this.btnNo.TabIndex = 64;
-            this.btnNo.Text = "No";
+            this.lblMessageDetail.AutoEllipsis = true;
+            this.lblMessageDetail.AutoSize = false;
+            this.lblMessageDetail.Margin = System.Windows.Forms.Padding.Empty;
+            this.lblMessageDetail.Name = "lblMessageDetail";
+            this.lblMessageDetail.Size = new System.Drawing.Size(700, 22);
+            this.lblMessageDetail.TabIndex = 2;
+            this.lblMessageDetail.Text = "The app will restart after updating.";
+            this.lblMessageDetail.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
             // 
-            // txtVersions
+            // pnlVersions
             // 
-            this.txtVersions.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
-            | System.Windows.Forms.AnchorStyles.Right)));
-            this.txtVersions.Font = new System.Drawing.Font("Segoe UI Semibold", 16F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.txtVersions.ForeColor = System.Drawing.Color.White;
-            this.txtVersions.Location = new System.Drawing.Point(11, 80);
-            this.txtVersions.Margin = new System.Windows.Forms.Padding(2, 0, 2, 0);
-            this.txtVersions.Name = "txtVersions";
-            this.txtVersions.Size = new System.Drawing.Size(562, 39);
-            this.txtVersions.TabIndex = 66;
-            this.txtVersions.Tag = "";
-            this.txtVersions.Text = "-";
-            this.txtVersions.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
+            this.pnlVersions.Controls.Add(this.lblCurrentCaption);
+            this.pnlVersions.Controls.Add(this.lblCurrentVersion);
+            this.pnlVersions.Controls.Add(this.lblLatestCaption);
+            this.pnlVersions.Controls.Add(this.lblLatestVersion);
+            this.pnlVersions.Margin = System.Windows.Forms.Padding.Empty;
+            this.pnlVersions.Name = "pnlVersions";
+            this.pnlVersions.Padding = new System.Windows.Forms.Padding(0);
+            this.pnlVersions.Size = new System.Drawing.Size(700, 92);
+            this.pnlVersions.TabIndex = 3;
             // 
-            // txtChanges
+            // lblCurrentCaption
             // 
-            this.txtChanges.AutoSize = true;
-            this.txtChanges.Font = new System.Drawing.Font("Segoe UI Semibold", 11F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.txtChanges.ForeColor = System.Drawing.Color.DodgerBlue;
-            this.txtChanges.Location = new System.Drawing.Point(11, 135);
-            this.txtChanges.Margin = new System.Windows.Forms.Padding(2, 0, 2, 0);
-            this.txtChanges.Name = "txtChanges";
-            this.txtChanges.Size = new System.Drawing.Size(102, 20);
-            this.txtChanges.TabIndex = 67;
-            this.txtChanges.Tag = "themeable";
-            this.txtChanges.Text = "View changes";
+            this.lblCurrentCaption.AutoEllipsis = true;
+            this.lblCurrentCaption.AutoSize = false;
+            this.lblCurrentCaption.Margin = System.Windows.Forms.Padding.Empty;
+            this.lblCurrentCaption.Name = "lblCurrentCaption";
+            this.lblCurrentCaption.Size = new System.Drawing.Size(240, 16);
+            this.lblCurrentCaption.TabIndex = 0;
+            this.lblCurrentCaption.Text = "CURRENT VERSION";
+            // 
+            // lblCurrentVersion
+            // 
+            this.lblCurrentVersion.AutoEllipsis = true;
+            this.lblCurrentVersion.AutoSize = false;
+            this.lblCurrentVersion.Margin = System.Windows.Forms.Padding.Empty;
+            this.lblCurrentVersion.Name = "lblCurrentVersion";
+            this.lblCurrentVersion.Size = new System.Drawing.Size(240, 36);
+            this.lblCurrentVersion.TabIndex = 1;
+            this.lblCurrentVersion.Text = "17.3";
+            // 
+            // lblLatestCaption
+            // 
+            this.lblLatestCaption.AutoEllipsis = true;
+            this.lblLatestCaption.AutoSize = false;
+            this.lblLatestCaption.Margin = System.Windows.Forms.Padding.Empty;
+            this.lblLatestCaption.Name = "lblLatestCaption";
+            this.lblLatestCaption.Size = new System.Drawing.Size(240, 16);
+            this.lblLatestCaption.TabIndex = 3;
+            this.lblLatestCaption.Text = "LATEST VERSION";
+            // 
+            // lblLatestVersion
+            // 
+            this.lblLatestVersion.AutoEllipsis = true;
+            this.lblLatestVersion.AutoSize = false;
+            this.lblLatestVersion.Margin = System.Windows.Forms.Padding.Empty;
+            this.lblLatestVersion.Name = "lblLatestVersion";
+            this.lblLatestVersion.Size = new System.Drawing.Size(240, 36);
+            this.lblLatestVersion.TabIndex = 4;
+            this.lblLatestVersion.Text = "17.4";
+            // 
+            // lblChanges
+            // 
+            this.lblChanges.AutoSize = false;
+            this.lblChanges.Margin = System.Windows.Forms.Padding.Empty;
+            this.lblChanges.Name = "lblChanges";
+            this.lblChanges.Size = new System.Drawing.Size(700, 22);
+            this.lblChanges.TabIndex = 4;
+            this.lblChanges.Text = "What's new";
+            this.lblChanges.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
+            // 
+            // pnlChanges
+            // 
+            this.pnlChanges.Controls.Add(this.txtInfo);
+            this.pnlChanges.Margin = System.Windows.Forms.Padding.Empty;
+            this.pnlChanges.Name = "pnlChanges";
+            this.pnlChanges.Padding = new System.Windows.Forms.Padding(0);
+            this.pnlChanges.Size = new System.Drawing.Size(700, 300);
+            this.pnlChanges.TabIndex = 5;
             // 
             // txtInfo
             // 
-            this.txtInfo.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
-            | System.Windows.Forms.AnchorStyles.Left) 
-            | System.Windows.Forms.AnchorStyles.Right)));
-            this.txtInfo.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(20)))), ((int)(((byte)(20)))), ((int)(((byte)(20)))));
+            this.txtInfo.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(46)))), ((int)(((byte)(46)))), ((int)(((byte)(46)))));
             this.txtInfo.BorderStyle = System.Windows.Forms.BorderStyle.None;
-            this.txtInfo.Font = new System.Drawing.Font("Segoe UI Semibold", 11F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.txtInfo.Font = Typography.Get(9.5f, Typography.Weight.Regular);
             this.txtInfo.ForeColor = System.Drawing.Color.White;
-            this.txtInfo.Location = new System.Drawing.Point(15, 168);
-            this.txtInfo.Margin = new System.Windows.Forms.Padding(2);
+            this.txtInfo.Margin = System.Windows.Forms.Padding.Empty;
             this.txtInfo.Multiline = true;
             this.txtInfo.Name = "txtInfo";
             this.txtInfo.ReadOnly = true;
             this.txtInfo.ScrollBars = System.Windows.Forms.ScrollBars.Vertical;
-            this.txtInfo.Size = new System.Drawing.Size(558, 280);
-            this.txtInfo.TabIndex = 68;
-            this.txtInfo.Text = "Integrator InfoBox";
+            this.txtInfo.ShortcutsEnabled = true;
+            this.txtInfo.Size = new System.Drawing.Size(680, 280);
+            this.txtInfo.TabIndex = 0;
+            this.txtInfo.WordWrap = true;
+            // 
+            // btnOK
+            // 
+            this.btnOK.Font = Typography.Get(9.5f, Typography.Weight.Semibold);
+            this.btnOK.Kind = Optimizer.ButtonKind.Primary;
+            this.btnOK.Margin = System.Windows.Forms.Padding.Empty;
+            this.btnOK.Name = "btnOK";
+            this.btnOK.Size = new System.Drawing.Size(168, 38);
+            this.btnOK.TabIndex = 6;
+            this.btnOK.Text = "Download update";
+            this.btnOK.UseVisualStyleBackColor = true;
+            // 
+            // btnNo
+            // 
+            this.btnNo.Font = Typography.Get(9.5f, Typography.Weight.Semibold);
+            this.btnNo.Kind = Optimizer.ButtonKind.Standard;
+            this.btnNo.Margin = System.Windows.Forms.Padding.Empty;
+            this.btnNo.Name = "btnNo";
+            this.btnNo.Size = new System.Drawing.Size(120, 38);
+            this.btnNo.TabIndex = 7;
+            this.btnNo.Text = "Later";
+            this.btnNo.UseVisualStyleBackColor = true;
             // 
             // UpdateForm
             // 
-            this.AutoScaleDimensions = new System.Drawing.SizeF(96F, 96F);
-            this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Dpi;
-            this.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(20)))), ((int)(((byte)(20)))), ((int)(((byte)(20)))));
-            this.ClientSize = new System.Drawing.Size(584, 506);
-            this.Controls.Add(this.txtInfo);
-            this.Controls.Add(this.txtChanges);
-            this.Controls.Add(this.txtVersions);
+            this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.None;
+            this.ClientSize = new System.Drawing.Size(760, 650);
+            this.Controls.Add(this.pnlVersions);
+            this.Controls.Add(this.pnlChanges);
+            this.Controls.Add(this.lblEyebrow);
+            this.Controls.Add(this.lblMessageTitle);
+            this.Controls.Add(this.lblMessageDetail);
+            this.Controls.Add(this.lblChanges);
             this.Controls.Add(this.btnNo);
             this.Controls.Add(this.btnOK);
-            this.Controls.Add(this.txtMessage);
             this.DoubleBuffered = true;
-            this.Font = new System.Drawing.Font("Segoe UI Semibold", 9F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.ForeColor = System.Drawing.Color.White;
-            this.MinimizeBox = false;
             this.Name = "UpdateForm";
             this.ShowIcon = false;
             this.ShowInTaskbar = false;
-            this.SizeGripStyle = System.Windows.Forms.SizeGripStyle.Hide;
+            this.SizeGripStyle = System.Windows.Forms.SizeGripStyle.Show;
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
-            this.Load += new System.EventHandler(this.UpdateForm_Load);
+            this.pnlVersions.ResumeLayout(false);
+            this.pnlChanges.ResumeLayout(false);
+            this.pnlChanges.PerformLayout();
             this.ResumeLayout(false);
-            this.PerformLayout();
-
         }
 
-        #endregion
-
-        private System.Windows.Forms.Label txtMessage;
+        private Optimizer.FluentLabel lblEyebrow;
+        private Optimizer.FluentLabel lblMessageTitle;
+        private Optimizer.FluentLabel lblMessageDetail;
+        private Optimizer.CardPanel pnlVersions;
+        private Optimizer.FluentLabel lblCurrentCaption;
+        private Optimizer.FluentLabel lblCurrentVersion;
+        private Optimizer.FluentLabel lblLatestCaption;
+        private Optimizer.FluentLabel lblLatestVersion;
+        private Optimizer.FluentLabel lblChanges;
+        private Optimizer.CardPanel pnlChanges;
+        private System.Windows.Forms.TextBox txtInfo;
         private Optimizer.FluentButton btnOK;
         private Optimizer.FluentButton btnNo;
-        private System.Windows.Forms.Label txtVersions;
-        private System.Windows.Forms.Label txtChanges;
-        private System.Windows.Forms.TextBox txtInfo;
     }
 }
