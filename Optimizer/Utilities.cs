@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Reflection;
@@ -137,73 +138,208 @@ namespace Optimizer {
         //    ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Edge", "DownloadDirectory", path, RegistryValueKind.String);
         //}
 
-        internal static void RunBatchFile(string batchFile)
+        internal static void SetScheduledTasksEnabled(string operation, string[] taskPaths, bool enabled, bool stopRunning)
         {
-            if (ActivityLogService.IsRecording)
-                ActivityLogService.MarkNonRestorable("External batch operation", batchFile,
-                    "This action runs an external batch file. Its complete side effects are not snapshotted, so automatic restoration is disabled.");
+            if (taskPaths == null || taskPaths.Length == 0) return;
+
+            object serviceObject = null;
+            Dictionary<string, object> folders = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                if (string.IsNullOrWhiteSpace(batchFile) || !File.Exists(batchFile))
-                    throw new FileNotFoundException("Batch file was not found.", batchFile);
+                Type serviceType = Type.GetTypeFromProgID("Schedule.Service");
+                if (serviceType == null)
+                    throw new InvalidOperationException("The Windows Task Scheduler COM service is unavailable.");
 
-                string fullPath = Path.GetFullPath(batchFile);
-                string commandProcessor = Environment.GetEnvironmentVariable("ComSpec");
-                if (string.IsNullOrWhiteSpace(commandProcessor)) commandProcessor = "cmd.exe";
+                serviceObject = Activator.CreateInstance(serviceType);
+                dynamic service = serviceObject;
+                service.Connect();
 
-                using (Process p = new Process())
+                foreach (string taskPathValue in taskPaths)
                 {
-                    p.StartInfo.CreateNoWindow = true;
-                    p.StartInfo.UseShellExecute = false;
-                    p.StartInfo.FileName = commandProcessor;
-                    p.StartInfo.WorkingDirectory = Path.GetDirectoryName(fullPath);
-                    p.StartInfo.Arguments = "/d /s /c \"\"" + fullPath + "\"\"";
-
-                    if (!p.Start()) throw new InvalidOperationException("The command processor could not be started.");
-                    p.WaitForExit();
-                    if (p.ExitCode != 0)
+                    string taskPath = NormalizeScheduledTaskPath(taskPathValue);
+                    int separator = taskPath.LastIndexOf('\\');
+                    if (separator < 0 || separator == taskPath.Length - 1)
                     {
-                        string failure = "Batch file exited with code " + p.ExitCode + ": " + fullPath;
-                        Logger.LogError("Utilities.RunBatchFile", failure, null);
-                        if (ActivityLogService.IsRecording)
-                            ActivityLogService.MarkFailure("External batch operation", failure);
+                        MarkScheduledTaskFailure(operation, taskPath, "The scheduled task path is invalid.");
+                        continue;
+                    }
+
+                    string folderPath = separator == 0 ? "\\" : taskPath.Substring(0, separator);
+                    string taskName = taskPath.Substring(separator + 1);
+                    object folderObject = null;
+                    object taskObject = null;
+
+                    try
+                    {
+                        if (!folders.TryGetValue(folderPath, out folderObject))
+                        {
+                            folderObject = service.GetFolder(folderPath);
+                            folders.Add(folderPath, folderObject);
+                        }
+
+                        dynamic folder = folderObject;
+                        taskObject = folder.GetTask(taskName);
+                        dynamic task = taskObject;
+
+                        bool previousEnabled = Convert.ToBoolean(task.Enabled);
+                        bool isRunning = Convert.ToInt32(task.State) == 4; // TASK_STATE_RUNNING
+                        bool shouldStop = stopRunning && isRunning;
+
+                        if (previousEnabled != enabled || shouldStop)
+                        {
+                            if (ActivityLogService.IsRecording)
+                                ActivityLogService.MarkNonRestorable("Scheduled task change", taskPath,
+                                    "The Task Scheduler enabled state and running state are not snapshotted by Optimizer, so this change cannot be restored automatically.");
+                        }
+
+                        if (shouldStop)
+                        {
+                            try
+                            {
+                                task.Stop(0);
+                            }
+                            catch (Exception ex)
+                            {
+                                MarkScheduledTaskFailure(operation, taskPath + " (stop)", ex.Message);
+                            }
+                        }
+
+                        if (previousEnabled != enabled)
+                        {
+                            try
+                            {
+                                task.Enabled = enabled;
+                            }
+                            catch (Exception ex)
+                            {
+                                MarkScheduledTaskFailure(operation, taskPath + " (enable state)", ex.Message);
+                            }
+                        }
+                    }
+                    catch (COMException ex)
+                    {
+                        if (!IsScheduledTaskNotFound(ex))
+                            MarkScheduledTaskFailure(operation, taskPath, ex.Message);
+                    }
+                    catch (Exception ex)
+                    {
+                        MarkScheduledTaskFailure(operation, taskPath, ex.Message);
+                    }
+                    finally
+                    {
+                        ReleaseComObject(taskObject);
                     }
                 }
             }
             catch (Exception ex)
             {
-                Logger.LogError("Utilities.RunBatchFile", ex.Message, ex.StackTrace);
-                if (ActivityLogService.IsRecording)
-                    ActivityLogService.MarkFailure("External batch operation", ex.Message);
+                MarkScheduledTaskFailure(operation, "Task Scheduler", ex.Message);
+            }
+            finally
+            {
+                foreach (object folder in folders.Values) ReleaseComObject(folder);
+                ReleaseComObject(serviceObject);
             }
         }
 
-        internal static void ImportRegistryScript(string scriptFile)
+        internal static void DeleteScheduledTasks(string operation, string[] taskPaths)
         {
-            if (ActivityLogService.IsRecording)
-                ActivityLogService.MarkNonRestorable("Registry script import", scriptFile,
-                    "A .reg file can change an unknown set of registry resources. Its complete diff is not captured, so automatic restoration is disabled.");
+            if (taskPaths == null || taskPaths.Length == 0) return;
 
+            object serviceObject = null;
+            Dictionary<string, object> folders = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                using (Process process = Process.Start("regedit.exe", "/s \"" + scriptFile + "\""))
+                Type serviceType = Type.GetTypeFromProgID("Schedule.Service");
+                if (serviceType == null)
+                    throw new InvalidOperationException("The Windows Task Scheduler COM service is unavailable.");
+
+                serviceObject = Activator.CreateInstance(serviceType);
+                dynamic service = serviceObject;
+                service.Connect();
+
+                foreach (string taskPathValue in taskPaths)
                 {
-                    if (process == null) throw new InvalidOperationException("Registry Editor could not be started.");
-                    process.WaitForExit();
-                    if (process.ExitCode != 0)
+                    string taskPath = NormalizeScheduledTaskPath(taskPathValue);
+                    int separator = taskPath.LastIndexOf('\\');
+                    if (separator < 0 || separator == taskPath.Length - 1)
                     {
-                        string failure = "Registry Editor exited with code " + process.ExitCode + ": " + scriptFile;
-                        Logger.LogError("Utilities.ImportRegistryScript", failure, null);
+                        MarkScheduledTaskFailure(operation, taskPath, "The scheduled task path is invalid.");
+                        continue;
+                    }
+
+                    string folderPath = separator == 0 ? "\\" : taskPath.Substring(0, separator);
+                    string taskName = taskPath.Substring(separator + 1);
+                    object folderObject = null;
+                    object taskObject = null;
+                    try
+                    {
+                        if (!folders.TryGetValue(folderPath, out folderObject))
+                        {
+                            folderObject = service.GetFolder(folderPath);
+                            folders.Add(folderPath, folderObject);
+                        }
+
+                        dynamic folder = folderObject;
+                        taskObject = folder.GetTask(taskName);
                         if (ActivityLogService.IsRecording)
-                            ActivityLogService.MarkFailure("Registry script import", failure);
+                            ActivityLogService.MarkNonRestorable("Scheduled task deletion", taskPath,
+                                "The scheduled task definition is not backed up by Optimizer, so deletion cannot be restored automatically.");
+                        folder.DeleteTask(taskName, 0);
+                    }
+                    catch (COMException ex)
+                    {
+                        if (!IsScheduledTaskNotFound(ex))
+                            MarkScheduledTaskFailure(operation, taskPath, ex.Message);
+                    }
+                    catch (Exception ex)
+                    {
+                        MarkScheduledTaskFailure(operation, taskPath, ex.Message);
+                    }
+                    finally
+                    {
+                        ReleaseComObject(taskObject);
                     }
                 }
             }
             catch (Exception ex)
             {
-                Logger.LogError("Utilities.ImportRegistryScript", ex.Message, ex.StackTrace);
-                if (ActivityLogService.IsRecording)
-                    ActivityLogService.MarkFailure("Registry script import", ex.Message);
+                MarkScheduledTaskFailure(operation, "Task Scheduler", ex.Message);
+            }
+            finally
+            {
+                foreach (object folder in folders.Values) ReleaseComObject(folder);
+                ReleaseComObject(serviceObject);
+            }
+        }
+
+        private static string NormalizeScheduledTaskPath(string taskPath)
+        {
+            if (string.IsNullOrWhiteSpace(taskPath)) return string.Empty;
+            string normalized = taskPath.Trim().Replace('/', '\\');
+            return normalized.StartsWith("\\", StringComparison.Ordinal) ? normalized : "\\" + normalized;
+        }
+
+        private static bool IsScheduledTaskNotFound(COMException exception)
+        {
+            return exception.ErrorCode == unchecked((int)0x80070002) ||
+                exception.ErrorCode == unchecked((int)0x80070003) ||
+                exception.ErrorCode == unchecked((int)0x8004130F);
+        }
+
+        private static void MarkScheduledTaskFailure(string operation, string resource, string message)
+        {
+            Logger.LogError("Utilities." + operation + " | " + resource, message, null);
+            if (ActivityLogService.IsRecording)
+                ActivityLogService.MarkFailure(operation, resource + ": " + message);
+        }
+
+        private static void ReleaseComObject(object value)
+        {
+            if (value != null && Marshal.IsComObject(value))
+            {
+                try { Marshal.FinalReleaseComObject(value); }
+                catch { }
             }
         }
 
@@ -631,10 +767,77 @@ namespace Optimizer {
             return string.Join("_", fileName.Split(invalids, StringSplitOptions.RemoveEmptyEntries)).TrimEnd('.');
         }
 
-        // attempt to enable Local Group Policy Editor on Windows 10 Home editions
+        // Enables the Local Group Policy Editor packages on Windows Home editions.
         internal static void EnableGPEDitor()
         {
-            Utilities.RunBatchFile(CoreHelper.ScriptsFolder + "GPEditEnablerInHome.bat");
+            try
+            {
+                string packagesFolder = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.Windows), "servicing", "Packages");
+                string[] packageFiles = Directory.GetFiles(packagesFolder,
+                    "Microsoft-Windows-GroupPolicy-ClientExtensions-Package~3*.mum")
+                    .Concat(Directory.GetFiles(packagesFolder,
+                        "Microsoft-Windows-GroupPolicy-ClientTools-Package~3*.mum"))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(path => Path.GetFileName(path), StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+
+                if (packageFiles.Length == 0)
+                    throw new FileNotFoundException("No Group Policy Editor client packages were found.", packagesFolder);
+
+                string dismPath = Path.Combine(Environment.SystemDirectory, "dism.exe");
+                foreach (string packageFile in packageFiles)
+                {
+                    if (ActivityLogService.IsRecording)
+                        ActivityLogService.MarkNonRestorable("DISM package installation", packageFile,
+                            "DISM package installation changes the Windows component store and cannot be reversed by Optimizer.");
+
+                    try
+                    {
+                        using (Process process = new Process())
+                        {
+                            process.StartInfo.FileName = dismPath;
+                            process.StartInfo.Arguments = "/Online /NoRestart /Add-Package:\"" + packageFile + "\"";
+                            process.StartInfo.UseShellExecute = false;
+                            process.StartInfo.CreateNoWindow = true;
+                            process.StartInfo.WindowStyle = ProcessWindowStyle.Hidden;
+                            process.StartInfo.RedirectStandardOutput = true;
+                            process.StartInfo.RedirectStandardError = true;
+
+                            if (!process.Start())
+                                throw new InvalidOperationException("DISM could not be started for package " + packageFile + ".");
+
+                            Task<string> standardOutput = process.StandardOutput.ReadToEndAsync();
+                            Task<string> standardError = process.StandardError.ReadToEndAsync();
+                            process.WaitForExit();
+                            Task.WaitAll(standardOutput, standardError);
+
+                            if (process.ExitCode != 0)
+                            {
+                                string detail = standardError.Result.Trim();
+                                if (string.IsNullOrEmpty(detail)) detail = standardOutput.Result.Trim();
+                                string failure = "DISM exited with code " + process.ExitCode + " for package " + packageFile +
+                                    (string.IsNullOrEmpty(detail) ? "." : ": " + detail);
+                                Logger.LogError("Utilities.EnableGPEDitor", failure, null);
+                                if (ActivityLogService.IsRecording)
+                                    ActivityLogService.MarkFailure("Enable Group Policy Editor", failure);
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.LogError("Utilities.EnableGPEDitor | " + packageFile, ex.Message, ex.StackTrace);
+                        if (ActivityLogService.IsRecording)
+                            ActivityLogService.MarkFailure("Enable Group Policy Editor", packageFile + ": " + ex.Message);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("Utilities.EnableGPEDitor", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Enable Group Policy Editor", ex.Message);
+            }
         }
 
         internal static bool TryDeleteRegistryValue(bool localMachine, string path, string valueName)

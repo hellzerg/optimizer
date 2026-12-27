@@ -1,7 +1,7 @@
-using System;
+﻿using System;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -12,8 +12,8 @@ namespace Optimizer {
         /// <summary>
         /// Version properties. Do NOT leave them empty
         /// </summary>
-        internal readonly static float Major = 18;
-        internal readonly static float Minor = 1;
+        internal readonly static float Major = 17;
+        internal readonly static float Minor = 3;
         internal readonly static bool EXPERIMENTAL_BUILD = false;
 
         internal static string GetCurrentVersionTostring()
@@ -308,9 +308,20 @@ namespace Optimizer {
             Environment.Exit(0);
         }
 
+        private static bool ShowDisclaimerIfRequired()
+        {
+            if (SILENT_MODE || OptionsHelper.CurrentOptions.DisclaimerAccepted)
+                return true;
+
+            using (DisclaimerForm disclaimer = new DisclaimerForm())
+                return disclaimer.ShowDialog() == DialogResult.OK;
+        }
+
         private static void StartMainForm()
         {
             LoadSettings();
+            if (!ShowDisclaimerIfRequired()) return;
+
             _MainForm = new MainForm();
             _MainForm.Load += MainForm_Load;
             Application.Run(_MainForm);
@@ -319,6 +330,8 @@ namespace Optimizer {
         private static void StartMainForm(bool?[] codes)
         {
             LoadSettings();
+            if (!ShowDisclaimerIfRequired()) return;
+
             _MainForm = new MainForm(codes[0], codes[3], codes[2], codes[1], codes[4], codes[5], codes[6], codes[7]);
             _MainForm.Load += MainForm_Load;
             Application.Run(_MainForm);

@@ -1,4 +1,4 @@
-﻿using Newtonsoft.Json;
+using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -1540,6 +1540,17 @@ namespace Optimizer {
                 launcherMenu.Items.RemoveByKey("trayPinger");
             }
 
+            // Keep the safe OneDrive uninstall option in the existing Windows 10/11
+            // System section. It is not an Advanced-page feature and does not require
+            // /unsafe. The rest of the Advanced page remains protected by /unsafe.
+            if (SystemCompatibility.IsWindows10(windowsIdentity) ||
+                SystemCompatibility.IsWindows11(windowsIdentity))
+            {
+                advancedTabSection1.Controls.Remove(uODSw);
+                uODSw.Visible = true;
+                windows10TabSection1.Controls.Add(uODSw);
+            }
+
             // ADVANCED
             if (Program.UNSAFE_MODE)
             {
@@ -1580,6 +1591,7 @@ namespace Optimizer {
             LoadTranslation();
             EnableToggleEvents();
             InitializeToggleActivityTracking();
+            InitTweakSearchUi();
 
             WindowState = FormWindowState.Maximized;
         }
@@ -2586,6 +2598,7 @@ namespace Optimizer {
 
             txtVersion.Text = txtVersion.Text.Replace("{VN}", Program.GetCurrentVersionTostring());
             ApplyHardwareActionGlyphs();
+            RefreshTweakSearchStrings();
         }
 
         private void PopulateEmbeddedFeed()
@@ -3273,7 +3286,8 @@ namespace Optimizer {
             LoadStartupIcons();
         }
 
-        private sealed class StartupIconBatch {
+        private sealed class StartupIconBatch
+        {
             internal readonly Dictionary<StartupCard, string> Paths = new Dictionary<StartupCard, string>();
             internal readonly List<StartupIcons.Result> Results = new List<StartupIcons.Result>();
         }
@@ -5850,7 +5864,7 @@ namespace Optimizer {
         {
             if (PMB.ToggleChecked)
             {
-                Utilities.ImportRegistryScript(CoreHelper.ReadyMadeMenusFolder + "\\PowerMenu.reg");
+                BuiltInRegistryTweaks.ApplyPowerMenu();
             }
             else
             {
@@ -5892,7 +5906,7 @@ namespace Optimizer {
         {
             if (DSB.ToggleChecked)
             {
-                Utilities.ImportRegistryScript(CoreHelper.ReadyMadeMenusFolder + "\\DesktopShortcuts.reg");
+                BuiltInRegistryTweaks.ApplyDesktopShortcuts();
             }
             else
             {
@@ -5906,7 +5920,7 @@ namespace Optimizer {
         {
             if (STB.ToggleChecked)
             {
-                Utilities.ImportRegistryScript(CoreHelper.ReadyMadeMenusFolder + "\\SystemTools.reg");
+                BuiltInRegistryTweaks.ApplySystemTools();
             }
             else
             {
@@ -5920,7 +5934,7 @@ namespace Optimizer {
         {
             if (WAB.ToggleChecked)
             {
-                Utilities.ImportRegistryScript(CoreHelper.ReadyMadeMenusFolder + "\\WindowsApps.reg");
+                BuiltInRegistryTweaks.ApplyWindowsApps();
             }
             else
             {
@@ -5934,7 +5948,7 @@ namespace Optimizer {
         {
             if (SSB.ToggleChecked)
             {
-                Utilities.ImportRegistryScript(CoreHelper.ReadyMadeMenusFolder + "\\SystemShortcuts.reg");
+                BuiltInRegistryTweaks.ApplySystemShortcuts();
             }
             else
             {

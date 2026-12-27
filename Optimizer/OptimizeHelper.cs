@@ -358,7 +358,7 @@ namespace Optimizer {
         internal static void DisableSystemRestore()
         {
             if (ActivityLogService.IsRecording)
-                ActivityLogService.MarkNonRestorable("Delete restore points", "Volume Shadow Copy",
+                ActivityLogService.MarkNonRestorable("Delete restore points", "Volume Shadow Copy", 
                     "Existing restore points are deleted by this action. That destructive operation cannot be reconstructed by Optimizer.");
             try
             {
@@ -827,94 +827,59 @@ namespace Optimizer {
 
         internal static void UninstallOneDrive()
         {
-            Utilities.RunBatchFile(CoreHelper.ScriptsFolder + "OneDrive_Uninstaller.cmd");
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\OneDrive", "DisableFileSyncNGSC", "1", RegistryValueKind.DWord);
-
-            using (RegistryKey localMachine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
-            {
-                using (RegistryKey key = ActivityRegistry.CreateSubKey(localMachine, @"SOFTWARE\Microsoft\OneDrive"))
-                {
-                    ActivityRegistry.SetValue(key, "PreventNetworkTrafficPreUserSignIn", 1, RegistryView.Registry64);
-                }
-            }
-
-            // delete OneDrive folders
-            string[] oneDriveFolders =
-            {
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + "\\OneDrive",
-                Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.System)) + "OneDriveTemp",
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) + "\\Microsoft\\OneDrive",
-                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData) + "\\Microsoft OneDrive"
-            };
-
-            foreach (string x in oneDriveFolders)
-            {
-                if (Directory.Exists(x))
-                {
-                    try
-                    {
-                        if (ActivityLogService.IsRecording)
-                            ActivityLogService.MarkNonRestorable("File system deletion", x,
-                                "OneDrive removal deletes this directory recursively. Its complete contents are not backed up by Optimizer, so restoration is disabled.");
-                        Directory.Delete(x, true);
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger.LogError("Optimize.UninstallOneDrive", ex.Message, ex.StackTrace);
-                        if (ActivityLogService.IsRecording)
-                            ActivityLogService.MarkFailure("Remove OneDrive files", x + ": " + ex.Message);
-                    }
-                }
-            }
-
-            // delete scheduled tasks
-            Utilities.RunCommand(@"SCHTASKS /Delete /TN ""OneDrive Standalone Update Task"" /F");
-            Utilities.RunCommand(@"SCHTASKS /Delete /TN ""OneDrive Standalone Update Task v2"" /F");
-
-            // remove OneDrive from Windows Explorer
-            string rootKey = @"CLSID\{018D5C66-4533-4307-9B53-224DE2ED1FE6}";
-            ActivityRegistry.CreateSubKey(Registry.ClassesRoot, rootKey);
-            int byteArray = BitConverter.ToInt32(BitConverter.GetBytes(0xb090010d), 0);
-            var reg = RegistryKey.OpenBaseKey(RegistryHive.ClassesRoot, RegistryView.Registry64);
-
+            const string operation = "Uninstall OneDrive";
             try
             {
-                using (var key = Registry.ClassesRoot.OpenSubKey(rootKey, true))
+                // Prefer the legacy setup path used by 64-bit Windows, falling back to System32.
+                // Do not terminate OneDrive.exe: the uninstaller should shut the client down itself
+                // so that an active sync operation is not interrupted by Optimizer.
+                string windowsFolder = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                string[] setupCandidates =
                 {
-                    ActivityRegistry.SetValue(key, "System.IsPinnedToNameSpaceTree", 0, RegistryValueKind.DWord);
+                    Path.Combine(windowsFolder, "SysWOW64", "OneDriveSetup.exe"),
+                    Path.Combine(windowsFolder, "System32", "OneDriveSetup.exe")
+                };
+                string setupPath = Array.Find(setupCandidates, File.Exists);
+                if (setupPath == null)
+                {
+                    const string message = "OneDriveSetup.exe was not found in the Windows system directories.";
+                    Logger.LogError("Optimize.UninstallOneDrive", message, null);
+                    if (ActivityLogService.IsRecording)
+                        ActivityLogService.MarkFailure(operation, message);
+                    return;
                 }
 
-                using (var key = Registry.ClassesRoot.OpenSubKey(rootKey + "\\ShellFolder", true))
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkNonRestorable("External application uninstall", setupPath,
+                        "The OneDrive sync client is uninstalled. Optimizer does not delete or move the user's OneDrive folders or file contents. Local-only and pending-sync files are left on this device.");
+
+                using (Process uninstaller = new Process())
                 {
-                    if (key != null)
+                    uninstaller.StartInfo.FileName = setupPath;
+                    uninstaller.StartInfo.Arguments = "/uninstall";
+                    uninstaller.StartInfo.UseShellExecute = false;
+                    uninstaller.StartInfo.CreateNoWindow = true;
+                    uninstaller.StartInfo.WindowStyle = ProcessWindowStyle.Hidden;
+
+                    if (!uninstaller.Start())
+                        throw new InvalidOperationException("OneDriveSetup.exe could not be started.");
+
+                    const int uninstallTimeoutMilliseconds = 120000;
+                    if (!uninstaller.WaitForExit(uninstallTimeoutMilliseconds))
                     {
-                        ActivityRegistry.SetValue(key, "Attributes", byteArray, RegistryValueKind.DWord);
+                        const string message = "OneDriveSetup.exe did not exit within 120 seconds. The process was not force-terminated; verify the uninstall status and sync state before retrying.";
+                        Logger.LogError("Optimize.UninstallOneDrive", message, null);
+                        if (ActivityLogService.IsRecording)
+                            ActivityLogService.MarkFailure(operation, message);
+                        return;
                     }
-                }
 
-                var reg2 = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
-                using (var key = reg2.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
-                {
-                    ActivityRegistry.DeleteValue(key, "OneDriveSetup", false, RegistryView.Registry64);
-                }
-
-                // 64-bit Windows modifications
-                if (Environment.Is64BitOperatingSystem)
-                {
-                    using (var key = reg.OpenSubKey(rootKey, true))
+                    if (uninstaller.ExitCode != 0)
                     {
-                        if (key != null)
-                        {
-                            ActivityRegistry.SetValue(key, "System.IsPinnedToNameSpaceTree", 0, RegistryValueKind.DWord, RegistryView.Registry64);
-                        }
-                    }
-
-                    using (var key = reg.OpenSubKey(rootKey + "\\ShellFolder", true))
-                    {
-                        if (key != null)
-                        {
-                            ActivityRegistry.SetValue(key, "Attributes", byteArray, RegistryValueKind.DWord, RegistryView.Registry64);
-                        }
+                        string message = "OneDriveSetup.exe exited with code " + uninstaller.ExitCode + ".";
+                        Logger.LogError("Optimize.UninstallOneDrive", message, null);
+                        if (ActivityLogService.IsRecording)
+                            ActivityLogService.MarkFailure(operation, message);
                     }
                 }
             }
@@ -922,7 +887,7 @@ namespace Optimizer {
             {
                 Logger.LogError("Optimize.UninstallOneDrive", ex.Message, ex.StackTrace);
                 if (ActivityLogService.IsRecording)
-                    ActivityLogService.MarkFailure("Uninstall OneDrive", ex.Message);
+                    ActivityLogService.MarkFailure(operation, ex.Message);
             }
         }
 
@@ -1312,7 +1277,7 @@ namespace Optimizer {
             ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\XboxGipSvc", "Start", "4", RegistryValueKind.DWord);
             ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\xbgm", "Start", "4", RegistryValueKind.DWord);
 
-            Utilities.RunBatchFile(CoreHelper.ScriptsFolder + "DisableXboxTasks.bat");
+            BuiltInRegistryTweaks.DisableXboxTasks();
         }
 
         internal static void EnableXboxLive()
@@ -1323,21 +1288,7 @@ namespace Optimizer {
             Utilities.TrySetServiceStartupType("XboxGipSvc", 3);
             Utilities.TrySetServiceStartupType("xbgm", 3);
 
-            try
-            {
-                if (!File.Exists(CoreHelper.ScriptsFolder + "EnableXboxTasks.bat"))
-                {
-                    File.WriteAllText(CoreHelper.ScriptsFolder + "EnableXboxTasks.bat", Properties.Resources.EnableXboxTasks);
-                }
-            }
-            catch (Exception ex)
-            {
-                Logger.LogError("Optimize.EnableXboxLive", ex.Message, ex.StackTrace);
-                if (ActivityLogService.IsRecording)
-                    ActivityLogService.MarkFailure("Enable Xbox tasks", ex.Message);
-            }
-
-            Utilities.RunBatchFile(CoreHelper.ScriptsFolder + "EnableXboxTasks.bat");
+            BuiltInRegistryTweaks.EnableXboxTasks();
         }
 
         internal static void DisableAutomaticUpdates()
@@ -1443,92 +1394,27 @@ namespace Optimizer {
 
         internal static void DisableTelemetryTasks()
         {
-            // Deny System access to DiagnosisAutoLogger folder
-            Utilities.RunCommand(string.Format("icacls {0} /deny SYSTEM:`(OI`)`(CI`)F", DiagnosisAutoLoggerFolder));
-
+            Utilities.RunCommand("icacls \"" + DiagnosisAutoLoggerFolder + "\" /deny \"SYSTEM:(OI)(CI)F\"");
             DisableTelemetryRunner();
-
-            try
-            {
-                File.WriteAllText(CoreHelper.ScriptsFolder + "DisableTelemetryTasks.bat", Properties.Resources.DisableTelemetryTasks);
-                Utilities.RunBatchFile(CoreHelper.ScriptsFolder + "DisableTelemetryTasks.bat");
-            }
-            catch (Exception ex)
-            {
-                Logger.LogError("Optimize.DisableTelemetryTasks", ex.Message, ex.StackTrace);
-                if (ActivityLogService.IsRecording)
-                    ActivityLogService.MarkFailure("Prepare telemetry scheduled-task changes", ex.Message);
-            }
+            BuiltInRegistryTweaks.DisableTelemetryTasks();
         }
 
         internal static void EnableTelemetryTasks()
         {
             Utilities.AllowProcessToRun("CompatTelRunner.exe");
             Utilities.AllowProcessToRun("DeviceCensus.exe");
-
-            try
-            {
-                string quotedFolder = "\"" + DiagnosisAutoLoggerFolder + "\"";
-                Utilities.RunCommand("icacls " + quotedFolder + " /remove:d SYSTEM");
-                File.WriteAllText(CoreHelper.ScriptsFolder + "EnableTelemetryTasks.bat", Properties.Resources.EnableTelemetryTasks);
-                Utilities.RunBatchFile(CoreHelper.ScriptsFolder + "EnableTelemetryTasks.bat");
-            }
-            catch (Exception ex)
-            {
-                Logger.LogError("Optimize.EnableTelemetryTasks", ex.Message, ex.StackTrace);
-                if (ActivityLogService.IsRecording)
-                    ActivityLogService.MarkFailure("Prepare telemetry scheduled-task restoration", ex.Message);
-            }
+            Utilities.RunCommand("icacls \"" + DiagnosisAutoLoggerFolder + "\" /remove:d SYSTEM");
+            BuiltInRegistryTweaks.EnableTelemetryTasks();
         }
 
         internal static void DisableOffice2016Telemetry()
         {
-            try
-            {
-                if (!File.Exists(CoreHelper.ScriptsFolder + "DisableOfficeTelemetryTasks.reg"))
-                {
-                    File.WriteAllText(CoreHelper.ScriptsFolder + "DisableOfficeTelemetryTasks.reg", Properties.Resources.DisableOfficeTelemetry);
-                }
-
-                if (!File.Exists(CoreHelper.ScriptsFolder + "DisableOfficeTelemetryTasks.bat"))
-                {
-                    File.WriteAllText(CoreHelper.ScriptsFolder + "DisableOfficeTelemetryTasks.bat", Properties.Resources.DisableOfficeTelemetryTasks);
-                }
-            }
-            catch (Exception ex)
-            {
-                Logger.LogError("Optimize.DisableOffice2016Telemetry", ex.Message, ex.StackTrace);
-                if (ActivityLogService.IsRecording)
-                    ActivityLogService.MarkFailure("Prepare Office telemetry task changes", ex.Message);
-            }
-
-            Utilities.RunBatchFile(CoreHelper.ScriptsFolder + "DisableOfficeTelemetryTasks.bat");
-            Utilities.ImportRegistryScript(CoreHelper.ScriptsFolder + "DisableOfficeTelemetryTasks.reg");
+            BuiltInRegistryTweaks.DisableOffice2016Telemetry();
         }
 
         internal static void EnableOffice2016Telemetry()
         {
-            try
-            {
-                if (!File.Exists(CoreHelper.ScriptsFolder + "EnableOfficeTelemetryTasks.reg"))
-                {
-                    File.WriteAllText(CoreHelper.ScriptsFolder + "EnableOfficeTelemetryTasks.reg", Properties.Resources.EnableOfficeTelemetry);
-                }
-
-                if (!File.Exists(CoreHelper.ScriptsFolder + "EnableOfficeTelemetryTasks.bat"))
-                {
-                    File.WriteAllText(CoreHelper.ScriptsFolder + "EnableOfficeTelemetryTasks.bat", Properties.Resources.EnableOfficeTelemetryTasks);
-                }
-            }
-            catch (Exception ex)
-            {
-                Logger.LogError("Optimize.EnableOffice2016Telemetry", ex.Message, ex.StackTrace);
-                if (ActivityLogService.IsRecording)
-                    ActivityLogService.MarkFailure("Prepare Office telemetry task restoration", ex.Message);
-            }
-
-            Utilities.RunBatchFile(CoreHelper.ScriptsFolder + "EnableOfficeTelemetryTasks.bat");
-            Utilities.ImportRegistryScript(CoreHelper.ScriptsFolder + "EnableOfficeTelemetryTasks.reg");
+            BuiltInRegistryTweaks.EnableOffice2016Telemetry();
         }
 
         internal static void HideTaskbarSearch()
@@ -2350,12 +2236,12 @@ namespace Optimizer {
 
         internal static void RestoreClassicPhotoViewer()
         {
-            Utilities.ImportRegistryScript(CoreHelper.ScriptsFolder + "RestoreClassicPhotoViewer.reg");
+            BuiltInRegistryTweaks.RestoreClassicPhotoViewer();
         }
 
         internal static void DisableClassicPhotoViewer()
         {
-            Utilities.ImportRegistryScript(CoreHelper.ScriptsFolder + "DisableClassicPhotoViewer.reg");
+            BuiltInRegistryTweaks.DisableClassicPhotoViewer();
         }
 
         internal static void DisableVirtualizationBasedSecurity()

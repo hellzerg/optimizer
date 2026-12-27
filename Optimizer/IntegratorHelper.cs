@@ -7,6 +7,7 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Windows.Forms;
 
 namespace Optimizer {
     public static class IntegratorHelper {
@@ -25,11 +26,13 @@ namespace Optimizer {
         private static extern bool DestroyIcon(IntPtr iconHandle);
 
         [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
-        private class ShellLinkCoClass {
+        private class ShellLinkCoClass
+        {
         }
 
         [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface IShellLinkW {
+        private interface IShellLinkW
+        {
             void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder file, int maximumPath, IntPtr findData, uint flags);
             void GetIDList(out IntPtr itemIdList);
             void SetIDList(IntPtr itemIdList);
@@ -51,7 +54,8 @@ namespace Optimizer {
         }
 
         [ComImport, Guid("0000010B-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface IPersistFile {
+        private interface IPersistFile
+        {
             void GetClassID(out Guid classId);
             void IsDirty();
             void Load([MarshalAs(UnmanagedType.LPWStr)] string fileName, uint mode);
@@ -183,6 +187,8 @@ namespace Optimizer {
             catch (Exception ex)
             {
                 Logger.LogError("Integrator.RemoveItem", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Remove context-menu item", name + ": " + ex.Message);
             }
 
             if (removed)
@@ -753,49 +759,20 @@ namespace Optimizer {
 
         internal static void InstallOpenWithCMD()
         {
-            Utilities.ImportRegistryScript(CoreHelper.ScriptsFolder + "AddOpenWithCMD.reg");
+            BuiltInRegistryTweaks.InstallOpenWithCommand();
         }
 
         internal static void DeleteOpenWithCMD()
         {
-            ActivityRegistry.DeleteSubKeyTree(Registry.ClassesRoot, @"Directory\shell\OpenWithCMD", false);
-            ActivityRegistry.DeleteSubKeyTree(Registry.ClassesRoot, @"Directory\Background\shell\OpenWithCMD", false);
-            ActivityRegistry.DeleteSubKeyTree(Registry.ClassesRoot, @"Drive\shell\OpenWithCMD", false);
+            BuiltInRegistryTweaks.RemoveOpenWithCommand();
         }
 
         internal static void InstallTakeOwnership(bool remove)
         {
-            if (!File.Exists(CoreHelper.ReadyMadeMenusFolder + "InstallTakeOwnership.reg"))
-            {
-                try
-                {
-                    File.WriteAllText(CoreHelper.ReadyMadeMenusFolder + "InstallTakeOwnership.reg", Properties.Resources.InstallTakeOwnership);
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogError("Integrator.TakeOwnership", ex.Message, ex.StackTrace);
-                }
-            }
-            if (!File.Exists(CoreHelper.ReadyMadeMenusFolder + "RemoveTakeOwnership.reg"))
-            {
-                try
-                {
-                    File.WriteAllText(CoreHelper.ReadyMadeMenusFolder + "RemoveTakeOwnership.reg", Properties.Resources.RemoveTakeOwnership);
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogError("Integrator.TakeOwnership", ex.Message, ex.StackTrace);
-                }
-            }
-
-            if (!remove)
-            {
-                Utilities.ImportRegistryScript(CoreHelper.ReadyMadeMenusFolder + "InstallTakeOwnership.reg");
-            }
+            if (remove)
+                BuiltInRegistryTweaks.RemoveTakeOwnership();
             else
-            {
-                Utilities.ImportRegistryScript(CoreHelper.ReadyMadeMenusFolder + "RemoveTakeOwnership.reg");
-            }
+                BuiltInRegistryTweaks.InstallTakeOwnership();
         }
 
         /// <summary>

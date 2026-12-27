@@ -11,6 +11,12 @@ namespace Optimizer {
     [Serializable]
     public sealed class Options {
         /// <summary>
+        /// True after the user has accepted the first-run safety disclaimer.
+        /// Missing values in older settings files default to false.
+        /// </summary>
+        public bool DisclaimerAccepted { get; set; } = false;
+
+        /// <summary>
         /// Represents the theme color in RGB
         /// </summary>
         public Color Theme { get; set; }
@@ -47,6 +53,7 @@ namespace Optimizer {
 
         /// <summary>Retention period for local activity history. Zero keeps history indefinitely.</summary>
         public int ActivityLogRetentionDays { get; set; } = 365;
+
 
         /// <summary>
         /// Each option from this section will completely disable the respective tool (useful for troubleshooting)

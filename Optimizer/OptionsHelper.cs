@@ -225,6 +225,7 @@ namespace Optimizer {
                     CurrentOptions.AutoStart = false;
                     CurrentOptions.InternalDNS = Constants.INTERNAL_DNS;
                     CurrentOptions.UpdateOnLaunch = true;
+                    CurrentOptions.DisclaimerAccepted = false;
 
                     CurrentOptions.DisableIndicium = false;
                     CurrentOptions.DisableAppsTool = false;

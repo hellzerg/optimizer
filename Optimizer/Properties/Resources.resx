@@ -118,58 +118,7 @@
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
   <assembly alias="System.Windows.Forms" name="System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089" />
-  <data name="DisableOfficeTelemetryTasks" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\DisableOfficeTelemetryTasks.bat;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
-  </data>
-  <data name="DisableTelemetryTasks" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\DisableTelemetryTasks.bat;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
-  </data>
-  <data name="DisableXboxTasks" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\DisableXboxTasks.bat;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
-  </data>
-  <data name="OneDrive_Uninstaller" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\OneDrive_Uninstaller.bin;System.Byte[], mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="hosts" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\hosts;System.Byte[], mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="DesktopShortcuts" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\DesktopShortcuts.reg;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
-  </data>
-  <data name="PowerMenu" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\PowerMenu.reg;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
-  </data>
-  <data name="SystemShortcuts" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\SystemShortcuts.reg;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
-  </data>
-  <data name="SystemTools" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\SystemTools.reg;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
-  </data>
-  <data name="WindowsApps" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\WindowsApps.reg;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
-  </data>
-  <data name="DisableOfficeTelemetry" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\DisableOfficeTelemetry.reg;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
-  </data>
-  <data name="InstallTakeOwnership" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\InstallTakeOwnership.reg;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
-  </data>
-  <data name="RemoveTakeOwnership" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\RemoveTakeOwnership.reg;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
-  </data>
-  <data name="EnableTelemetryTasks" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\EnableTelemetryTasks.bat;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
-  </data>
-  <data name="EnableOfficeTelemetry" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\EnableOfficeTelemetry.reg;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
-  </data>
-  <data name="EnableOfficeTelemetryTasks" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\EnableOfficeTelemetryTasks.bat;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
-  </data>
-  <data name="EnableXboxTasks" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\EnableXboxTasks.bat;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
-  </data>
-  <data name="EN" type="System.Resources.ResXFileRef, System.Windows.Forms">
+<data name="EN" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\Resources\i18n\EN.json;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
   </data>
   <data name="RU" type="System.Resources.ResXFileRef, System.Windows.Forms">
@@ -184,10 +133,7 @@
   <data name="DE" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\Resources\i18n\DE.json;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
   </data>
-  <data name="GPEditEnablerInHome" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\GPEditEnablerInHome.bat;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
-  </data>
-  <data name="ES" type="System.Resources.ResXFileRef, System.Windows.Forms">
+<data name="ES" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\Resources\i18n\ES.json;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
   </data>
   <data name="PT" type="System.Resources.ResXFileRef, System.Windows.Forms">
@@ -196,10 +142,7 @@
   <data name="FR" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\Resources\i18n\FR.json;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
   </data>
-  <data name="AddOpenWithCMD" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\AddOpenWithCMD.reg;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
-  </data>
-  <data name="IT" type="System.Resources.ResXFileRef, System.Windows.Forms">
+<data name="IT" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\Resources\i18n\IT.json;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
   </data>
   <data name="CN" type="System.Resources.ResXFileRef, System.Windows.Forms">
@@ -304,13 +247,7 @@
   <data name="japan" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\Resources\Flags\japan.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
-  <data name="DisableClassicPhotoViewer" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\DisableClassicPhotoViewer.reg;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
-  </data>
-  <data name="RestoreClassicPhotoViewer" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Scripts\RestoreClassicPhotoViewer.reg;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
-  </data>
-  <data name="iran" type="System.Resources.ResXFileRef, System.Windows.Forms">
+<data name="iran" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\Resources\Flags\iran.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="FA" type="System.Resources.ResXFileRef, System.Windows.Forms">

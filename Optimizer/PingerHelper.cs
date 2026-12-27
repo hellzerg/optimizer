@@ -86,21 +86,23 @@ namespace Optimizer {
 
         internal static void SetDNS(string nic, string[] dnsv4, string[] dnsv6)
         {
+            // netsh parses an interface alias as a single argument only when it is
+            // quoted. Adapter names commonly contain spaces (for example, "Ethernet 7").
+            string quotedNic = "\"" + nic + "\"";
             string cmdv4Alternate = string.Empty;
             string cmdv6Alternate = string.Empty;
 
-            string cmdv4Primary = $"netsh interface ipv4 set dnsservers {nic} static {dnsv4[0]} primary";
-            if (dnsv4.Length == 2)
+            string cmdv4Primary = $"netsh interface ipv4 set dnsservers {quotedNic} static {dnsv4[0]} primary";
+            if (dnsv4.Length == 2 && !string.IsNullOrWhiteSpace(dnsv4[1]))
             {
-                cmdv4Alternate = $"netsh interface ipv4 add dnsservers {nic} {dnsv4[1]} index=2";
+                cmdv4Alternate = $"netsh interface ipv4 add dnsservers {quotedNic} {dnsv4[1]} index=2";
             }
 
-            string cmdv6Primary = $"netsh interface ipv6 set dnsservers {nic} static {dnsv6[0]} primary";
-            if (dnsv6.Length == 2)
+            string cmdv6Primary = $"netsh interface ipv6 set dnsservers {quotedNic} static {dnsv6[0]} primary";
+            if (dnsv6.Length == 2 && !string.IsNullOrWhiteSpace(dnsv6[1]))
             {
-                cmdv6Alternate = $"netsh interface ipv6 add dnsservers {nic} {dnsv6[1]} index=2";
+                cmdv6Alternate = $"netsh interface ipv6 add dnsservers {quotedNic} {dnsv6[1]} index=2";
             }
-
 
             Utilities.RunCommand(cmdv4Primary);
             Utilities.RunCommand(cmdv4Alternate);
@@ -110,8 +112,9 @@ namespace Optimizer {
 
         internal static void ResetDefaultDNS(string nic)
         {
-            string cmdv4 = $"netsh interface ipv4 set dnsservers {nic} dhcp";
-            string cmdv6 = $"netsh interface ipv6 set dnsservers {nic} dhcp";
+            string quotedNic = "\"" + nic + "\"";
+            string cmdv4 = $"netsh interface ipv4 set dnsservers {quotedNic} dhcp";
+            string cmdv6 = $"netsh interface ipv6 set dnsservers {quotedNic} dhcp";
 
             Utilities.RunCommand(cmdv4);
             Utilities.RunCommand(cmdv6);

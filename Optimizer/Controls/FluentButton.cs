@@ -17,6 +17,7 @@ namespace Optimizer {
     public sealed class FluentButton : Button, IThemeable {
         ButtonKind _kind = ButtonKind.Standard;
         SidebarNav.Glyph? _glyph;
+        bool _glyphAndText;
         bool _hover;
         bool _pressed;
 
@@ -47,6 +48,18 @@ namespace Optimizer {
         {
             get { return _glyph; }
             set { _glyph = value; Invalidate(); }
+        }
+
+        /// <summary>
+        /// When a glyph and text are both set, renders the glyph before the text.
+        /// The default remains icon-only to preserve existing button behavior.
+        /// </summary>
+        [DefaultValue(false)]
+        [Category("Appearance")]
+        public bool GlyphAndText
+        {
+            get { return _glyphAndText; }
+            set { _glyphAndText = value; Invalidate(); }
         }
 
         public void ApplyTheme(Palette palette)
@@ -121,14 +134,50 @@ namespace Optimizer {
 
             if (_glyph.HasValue)
             {
-                int size = Math.Min(Draw.SI(18), Math.Min(content.Width, content.Height));
-                if (size > 0)
+                if (_glyphAndText && !string.IsNullOrEmpty(Text))
+                {
+                    int size = Math.Min(Draw.SI(16), Math.Min(content.Width, content.Height));
+                    int gap = Draw.SI(7);
+                    int maxTextWidth = Math.Max(0, content.Width - size - gap);
+                    Size measured = TextRenderer.MeasureText(
+                        g,
+                        Text,
+                        Font,
+                        new Size(10000, Math.Max(1, content.Height)),
+                        TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                    int textWidth = Math.Min(maxTextWidth, measured.Width);
+                    int totalWidth = size + gap + textWidth;
+                    int startX = content.Left + Math.Max(0, (content.Width - totalWidth) / 2);
+                    int glyphY = content.Top + (content.Height - size) / 2;
+                    bool rtl = RightToLeft == RightToLeft.Yes;
+
+                    Rectangle glyphBounds = rtl
+                        ? new Rectangle(startX + textWidth + gap, glyphY, size, size)
+                        : new Rectangle(startX, glyphY, size, size);
+                    Rectangle textBounds = rtl
+                        ? new Rectangle(startX, content.Top, textWidth, content.Height)
+                        : new Rectangle(startX + size + gap, content.Top, textWidth, content.Height);
+
+                    SidebarNav.PaintGlyph(g, _glyph.Value, glyphBounds, text);
+                    TextRenderer.DrawText(
+                        g,
+                        Text,
+                        Font,
+                        textBounds,
+                        text,
+                        TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix |
+                        (rtl ? TextFormatFlags.Right | TextFormatFlags.RightToLeft : TextFormatFlags.Left));
+                    return;
+                }
+
+                int iconSize = Math.Min(Draw.SI(18), Math.Min(content.Width, content.Height));
+                if (iconSize > 0)
                 {
                     Rectangle bounds = new Rectangle(
-                        content.Left + (content.Width - size) / 2,
-                        content.Top + (content.Height - size) / 2,
-                        size,
-                        size);
+                        content.Left + (content.Width - iconSize) / 2,
+                        content.Top + (content.Height - iconSize) / 2,
+                        iconSize,
+                        iconSize);
                     SidebarNav.PaintGlyph(g, _glyph.Value, bounds, text);
                 }
                 return;
@@ -147,7 +196,41 @@ namespace Optimizer {
                 return;
             }
 
-            TextFormatFlags flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis;
+            TextFormatFlags flags = TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis;
+            switch (TextAlign)
+            {
+                case ContentAlignment.TopLeft:
+                case ContentAlignment.MiddleLeft:
+                case ContentAlignment.BottomLeft:
+                    flags |= TextFormatFlags.Left;
+                    break;
+                case ContentAlignment.TopRight:
+                case ContentAlignment.MiddleRight:
+                case ContentAlignment.BottomRight:
+                    flags |= TextFormatFlags.Right;
+                    break;
+                default:
+                    flags |= TextFormatFlags.HorizontalCenter;
+                    break;
+            }
+
+            switch (TextAlign)
+            {
+                case ContentAlignment.TopLeft:
+                case ContentAlignment.TopCenter:
+                case ContentAlignment.TopRight:
+                    flags |= TextFormatFlags.Top;
+                    break;
+                case ContentAlignment.BottomLeft:
+                case ContentAlignment.BottomCenter:
+                case ContentAlignment.BottomRight:
+                    flags |= TextFormatFlags.Bottom;
+                    break;
+                default:
+                    flags |= TextFormatFlags.VerticalCenter;
+                    break;
+            }
+
             if (!ShowKeyboardCues) flags |= TextFormatFlags.HidePrefix;
             TextRenderer.DrawText(g, Text, Font, content, text, flags);
         }

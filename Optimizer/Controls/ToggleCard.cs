@@ -24,6 +24,8 @@ namespace Optimizer {
         bool _pointerTrackingRegistered;
         bool _suppressToggleClicked;
         bool _hasCompatibility;
+        bool _searchHighlighted;
+        Timer _searchHighlightTimer;
         CompatibilityState _compatibilityState = CompatibilityState.Unknown;
         string _compatibilityExplanation = string.Empty;
 
@@ -98,8 +100,7 @@ namespace Optimizer {
             Toggle.NotifyAccessibleMetadataChanged();
         }
 
-        internal void SetCompatibility(CompatibilityState state, string explanation = null, bool requireSupported = false)
-        {
+        internal void SetCompatibility(CompatibilityState state, string explanation = null, bool requireSupported = false) {
             explanation = explanation ?? string.Empty;
             if (_hasCompatibility && _compatibilityState == state &&
                 string.Equals(_compatibilityExplanation, explanation, StringComparison.Ordinal)) return;
@@ -116,10 +117,8 @@ namespace Optimizer {
             Invalidate();
         }
 
-        string DetailedDescription
-        {
-            get
-            {
+        string DetailedDescription {
+            get {
                 string description = Description;
                 if (string.IsNullOrWhiteSpace(_compatibilityExplanation)) return description;
                 return string.IsNullOrWhiteSpace(description)
@@ -182,6 +181,35 @@ namespace Optimizer {
                 _lastActivityChecked = Toggle.Checked;
                 _suppressToggleClicked = false;
             }
+        }
+
+        /// <summary>Temporarily highlights this setting after navigating from global search.</summary>
+        internal void HighlightForSearch()
+        {
+            if (_searchHighlightTimer == null)
+            {
+                if (components == null) components = new System.ComponentModel.Container();
+                _searchHighlightTimer = new Timer(components) { Interval = 1500 };
+                _searchHighlightTimer.Tick += (s, e) =>
+                {
+                    _searchHighlightTimer.Stop();
+                    if (IsDisposed) return;
+                    _searchHighlighted = false;
+                    Invalidate();
+                };
+            }
+
+            _searchHighlightTimer.Stop();
+            _searchHighlighted = true;
+            Invalidate();
+            _searchHighlightTimer.Start();
+        }
+
+        /// <summary>Moves keyboard focus to the actual switch rather than the containing card.</summary>
+        internal void FocusToggle()
+        {
+            if (Toggle.CanFocus) Toggle.Focus();
+            else if (CanFocus) Focus();
         }
 
         /// <summary>Starts auditing after initial settings have been loaded.</summary>
@@ -250,7 +278,13 @@ namespace Optimizer {
                     graphics.FillEllipse(indicator, x, y, diameter, diameter);
             }
 
-
+            if (_searchHighlighted)
+            {
+                RectangleF highlightBounds = new RectangleF(1.5f, 1.5f, Width - 3.5f, Height - 3.5f);
+                using (GraphicsPath path = Draw.RoundedRect(highlightBounds, Draw.S(5)))
+                using (Pen pen = new Pen(palette.AccentText, Math.Max(1f, Draw.S(2f))))
+                    graphics.DrawPath(pen, path);
+            }
         }
 
         protected override void OnParentBackColorChanged(EventArgs e)
@@ -408,7 +442,8 @@ namespace Optimizer {
         /// A single hit test decides which card is active; cards do not independently
         /// infer hover from their own bounds or compete with the switch's mouse events.
         /// </summary>
-        static class PointerTracker {
+        static class PointerTracker
+        {
             [ThreadStatic]
             static HoverMessageFilter _filter;
 
@@ -440,7 +475,8 @@ namespace Optimizer {
                 _filter?.RefreshFromCursor();
             }
 
-            sealed class HoverMessageFilter : IMessageFilter {
+            sealed class HoverMessageFilter : IMessageFilter
+            {
                 const int WmMouseMove = 0x0200;
                 const int WmNcMouseMove = 0x00A0;
                 const int WmMouseLeave = 0x02A3;
@@ -576,7 +612,8 @@ namespace Optimizer {
                 static extern IntPtr WindowFromPoint(NativePoint point);
 
                 [StructLayout(LayoutKind.Sequential)]
-                struct NativePoint {
+                struct NativePoint
+                {
                     public int X;
                     public int Y;
                 }
@@ -587,7 +624,8 @@ namespace Optimizer {
     /// <summary>Label that exposes the standard Windows context-menu gesture to its owner.
     /// This covers both a right-click and keyboard-generated WM_CONTEXTMENU messages.
     /// </summary>
-    internal sealed class SettingDescriptionLabel : Label {
+    internal sealed class SettingDescriptionLabel : Label
+    {
         const int WmContextMenu = 0x007B;
 
         internal event EventHandler ContextMenuRequested;
@@ -607,7 +645,8 @@ namespace Optimizer {
 
     /// <summary>Panel that forwards Windows context-menu gestures to the owning setting.
     /// </summary>
-    internal sealed class SettingDescriptionPanel : Panel {
+    internal sealed class SettingDescriptionPanel : Panel
+    {
         const int WmContextMenu = 0x007B;
 
         internal event EventHandler ContextMenuRequested;
@@ -624,7 +663,8 @@ namespace Optimizer {
             base.WndProc(ref m);
         }
     }
-    internal sealed class ToggleActivityEventArgs : EventArgs {
+    internal sealed class ToggleActivityEventArgs : EventArgs
+    {
         internal ToggleActivityEventArgs(bool previousChecked, bool requestedChecked, bool userInitiated)
         {
             PreviousChecked = previousChecked;

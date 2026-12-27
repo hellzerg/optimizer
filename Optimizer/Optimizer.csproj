@@ -162,6 +162,9 @@
     </Compile>
     <Compile Include="EmbeddedAssembly.cs" />
     <Compile Include="Models\Enums.cs" />
+    <Compile Include="Forms\DisclaimerForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Forms\FirstRunForm.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -275,6 +278,10 @@
       <DependentUpon>MainForm.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Forms\MainForm.Search.cs">
+      <DependentUpon>MainForm.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Controls\LockerList.cs">
       <SubType>Component</SubType>
     </Compile>
@@ -296,6 +303,7 @@
     <Compile Include="NetworkAdapter.cs" />
     <Compile Include="NetworkMonitor.cs" />
     <Compile Include="OptimizeHelper.cs" />
+    <Compile Include="BuiltInRegistryTweaks.cs" />
     <Compile Include="OptionsHelper.cs" />
     <Compile Include="Theme\Palette.cs" />
     <Compile Include="Theme\ThemeManager.cs" />
@@ -344,7 +352,6 @@
     <Compile Include="Models\StartupItem.cs" />
     <Compile Include="Models\TelemetryData.cs" />
     <Compile Include="Models\UwpApp.cs" />
-    <Compile Include="TelemetryHelper.cs" />
     <Compile Include="TokenPrivilegeHelper.cs" />
     <Compile Include="Utilities.cs" />
     <Compile Include="UWPHelper.cs" />
@@ -419,46 +426,25 @@
     <None Include="Resources\i18n\ID.json" />
     <None Include="Resources\i18n\UR.json" />
     <None Include="Resources\i18n\VN.json" />
-    <None Include="Resources\Scripts\AddOpenWithCMD.reg" />
     <None Include="Resources\i18n\CN.json" />
     <None Include="Resources\i18n\CZ.json" />
     <None Include="Resources\i18n\DE.json" />
-    <None Include="Resources\Scripts\DesktopShortcuts.reg" />
-    <None Include="Resources\Scripts\DisableClassicPhotoViewer.reg" />
-    <None Include="Resources\Scripts\DisableOfficeTelemetry.reg" />
     <None Include="Resources\i18n\EN.json" />
-    <None Include="Resources\Scripts\EnableOfficeTelemetry.reg" />
-    <None Include="Resources\Scripts\EnableOfficeTelemetryTasks.bat" />
-    <None Include="Resources\Scripts\EnableTelemetryTasks.bat" />
-    <None Include="Resources\Scripts\EnableXboxTasks.bat" />
     <None Include="Resources\i18n\EL.json" />
     <None Include="Resources\i18n\NE.json" />
     <None Include="Resources\i18n\ES.json" />
     <None Include="Resources\i18n\FR.json" />
-    <None Include="Resources\Scripts\GPEditEnablerInHome.bat" />
-    <None Include="Resources\Scripts\hosts" />
-    <None Include="Resources\Scripts\InstallTakeOwnership.reg" />
     <None Include="Resources\i18n\IT.json" />
     <None Include="Resources\i18n\KO.json" />
-    <None Include="Resources\Scripts\PowerMenu.reg" />
     <None Include="Resources\i18n\PT.json" />
-    <None Include="Resources\Scripts\RemoveTakeOwnership.reg" />
     <None Include="Resources\i18n\RU.json" />
-    <None Include="Resources\Scripts\RestoreClassicPhotoViewer.reg" />
-    <None Include="Resources\Scripts\SystemShortcuts.reg" />
-    <None Include="Resources\Scripts\SystemTools.reg" />
     <None Include="Resources\i18n\TR.json" />
     <None Include="Resources\i18n\TW.json" />
-    <None Include="Resources\Scripts\WindowsApps.reg" />
   </ItemGroup>
   <ItemGroup>
     <None Include="App.config" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="Resources\Scripts\DisableOfficeTelemetryTasks.bat" />
-    <None Include="Resources\Scripts\DisableTelemetryTasks.bat" />
-    <None Include="Resources\Scripts\DisableXboxTasks.bat" />
-    <None Include="Resources\Scripts\OneDrive_Uninstaller.bin" />
   </ItemGroup>
   <ItemGroup>
     <BootstrapperPackage Include=".NETFramework,Version=v4.5.2">
