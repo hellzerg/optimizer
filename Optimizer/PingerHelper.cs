@@ -89,16 +89,16 @@ namespace Optimizer {
             string cmdv4Alternate = string.Empty;
             string cmdv6Alternate = string.Empty;
 
-            string cmdv4Primary = $"netsh interface ipv4 set dnsservers {nic} static {dnsv4[0]} primary";
+            string cmdv4Primary = $"netsh interface ipv4 set dnsservers \"{nic}\" static {dnsv4[0]} primary";
             if (dnsv4.Length == 2)
             {
-                cmdv4Alternate = $"netsh interface ipv4 add dnsservers {nic} {dnsv4[1]} index=2";
+                cmdv4Alternate = $"netsh interface ipv4 add dnsservers \"{nic}\" {dnsv4[1]} index=2";
             }
 
-            string cmdv6Primary = $"netsh interface ipv6 set dnsservers {nic} static {dnsv6[0]} primary";
+            string cmdv6Primary = $"netsh interface ipv6 set dnsservers \"{nic}\" static {dnsv6[0]} primary";
             if (dnsv6.Length == 2)
             {
-                cmdv6Alternate = $"netsh interface ipv6 add dnsservers {nic} {dnsv6[1]} index=2";
+                cmdv6Alternate = $"netsh interface ipv6 add dnsservers \"{nic}\" {dnsv6[1]} index=2";
             }
 
 
@@ -110,8 +110,8 @@ namespace Optimizer {
 
         internal static void ResetDefaultDNS(string nic)
         {
-            string cmdv4 = $"netsh interface ipv4 set dnsservers {nic} dhcp";
-            string cmdv6 = $"netsh interface ipv6 set dnsservers {nic} dhcp";
+            string cmdv4 = $"netsh interface ipv4 set dnsservers \"{nic}\" dhcp";
+            string cmdv6 = $"netsh interface ipv6 set dnsservers \"{nic}\" dhcp";
 
             Utilities.RunCommand(cmdv4);
             Utilities.RunCommand(cmdv6);
