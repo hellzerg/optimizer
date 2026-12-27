@@ -394,7 +394,6 @@ namespace Optimizer
             this.panel11 = new System.Windows.Forms.Panel();
             this.btnCopyHW = new Optimizer.FluentButton();
             this.btnSaveHW = new Optimizer.FluentButton();
-            this.hwDetailed = new Optimizer.ToggleCard();
             this.integratorTab = new System.Windows.Forms.TabPage();
             this.synapse = new Optimizer.MoonTabs();
             this.integratorInfoTab = new System.Windows.Forms.TabPage();
@@ -5371,7 +5370,6 @@ namespace Optimizer
             this.panel11.BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle;
             this.panel11.Controls.Add(this.btnCopyHW);
             this.panel11.Controls.Add(this.btnSaveHW);
-            this.panel11.Controls.Add(this.hwDetailed);
             this.panel11.Dock = System.Windows.Forms.DockStyle.Top;
             this.panel11.Location = new System.Drawing.Point(3, 3);
             this.panel11.Name = "panel11";
@@ -5409,24 +5407,6 @@ namespace Optimizer
             this.btnSaveHW.Text = "\uE74E";
             this.btnSaveHW.UseVisualStyleBackColor = false;
             this.btnSaveHW.Click += new System.EventHandler(this.btnSaveHW_Click);
-            // 
-            // hwDetailed
-            // 
-            this.hwDetailed.AccessibleName = "Detailed View";
-            this.hwDetailed.AccessibleRole = System.Windows.Forms.AccessibleRole.CheckButton;
-            this.hwDetailed.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(20)))), ((int)(((byte)(20)))), ((int)(((byte)(20)))));
-            this.hwDetailed.Font = new System.Drawing.Font("Segoe UI Semibold", 10F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.hwDetailed.ForeColor = System.Drawing.Color.White;
-            this.hwDetailed.LabelText = "Detailed View";
-            this.hwDetailed.Location = new System.Drawing.Point(5, 5);
-            this.hwDetailed.Margin = new System.Windows.Forms.Padding(6, 6, 6, 6);
-            this.hwDetailed.Name = "hwDetailed";
-            this.hwDetailed.Padding = new System.Windows.Forms.Padding(11, 3, 6, 3);
-            this.hwDetailed.Size = new System.Drawing.Size(374, 42);
-            this.hwDetailed.TabIndex = 89;
-            this.hwDetailed.Tag = "themeable";
-            this.hwDetailed.ToggleChecked = false;
-            this.hwDetailed.ToggleClicked += new System.EventHandler(this.hwDetailed_ToggleClicked);
             // 
             // integratorTab
             // 
@@ -7754,7 +7734,6 @@ namespace Optimizer
         private Panel panel12;
         private Panel panel11;
         private ImageList imagesHw;
-        private ToggleCard hwDetailed;
         private ToolStripMenuItem trayHW;
         private ContextMenuStrip indiciumMenu;
         private ToolStripMenuItem toolHWCopy;

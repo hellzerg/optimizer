@@ -106,6 +106,7 @@ namespace Optimizer {
         public string Product { get; set; }
         public string Version { get; set; }
         public string Revision { get; set; }
+        public string SystemManufacturer { get; set; }
         public string SystemModel { get; set; }
 
         public string BIOSName { get; set; }

@@ -125,6 +125,7 @@ namespace Optimizer {
             _modernTips = new ToolTip { InitialDelay = 400, ReshowDelay = 100, AutoPopDelay = 10000 };
 
             InitSystemProfileUi();
+            InitHardwareUi();
             InitCleanerUi();
             InitFileHandlesUi();
             InitDiskActivityUi();
@@ -137,12 +138,14 @@ namespace Optimizer {
             InitOptionsUi();
             InitProfilesUi();
             InitActivityUi();
+            InitTweakAuditUi();
             RefreshModernTabStrings();
         }
 
         void RefreshModernTabStrings()
         {
             RefreshSystemProfileStrings();
+            RefreshHardwareStrings();
             RefreshCleanerStrings();
             RefreshFileHandlesStrings();
             RefreshDiskActivityStrings();
@@ -155,6 +158,7 @@ namespace Optimizer {
             RefreshOptionsStrings();
             RefreshProfilesStrings();
             RefreshActivityUiStrings();
+            RefreshTweakAuditStrings();
         }
     }
 }

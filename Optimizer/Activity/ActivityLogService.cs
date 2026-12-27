@@ -5,21 +5,30 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
+using System.Security.AccessControl;
+using System.Security.Principal;
 
-namespace Optimizer {
+namespace Optimizer
+{
     /// <summary>
     /// Append-only, local audit journal for Optimizer actions. Resource mutations are recorded
     /// by ActivityRegistry and the service helpers while an action scope is active.
     /// </summary>
-    internal static class ActivityLogService {
-        internal sealed class ActivitySession {
+    internal static class ActivityLogService
+    {
+        internal sealed class ActivitySession
+        {
             internal ActivityRecord Record;
             internal ActivitySession Previous;
             internal readonly object Sync = new object();
+            internal int PendingOperations;
+            internal bool ScopeCompleted;
+            internal bool CompletionPersisted;
+            internal Exception CompletionException;
+            internal bool? ResultingToggleState;
         }
 
         static readonly AsyncLocal<ActivitySession> CurrentSession = new AsyncLocal<ActivitySession>();
@@ -28,6 +37,7 @@ namespace Optimizer {
         static readonly Dictionary<string, ActivityRecord> Records = new Dictionary<string, ActivityRecord>(StringComparer.OrdinalIgnoreCase);
         static readonly ConcurrentQueue<ActivityJournalEvent> PendingEvents = new ConcurrentQueue<ActivityJournalEvent>();
         static readonly ConcurrentDictionary<string, ManualResetEventSlim> FlushWaiters = new ConcurrentDictionary<string, ManualResetEventSlim>(StringComparer.Ordinal);
+        static readonly ConcurrentDictionary<string, ActivitySession> ActiveSessions = new ConcurrentDictionary<string, ActivitySession>(StringComparer.OrdinalIgnoreCase);
         static readonly AutoResetEvent WriterSignal = new AutoResetEvent(false);
         static readonly Thread WriterThread;
         static volatile bool _loaded;
@@ -136,6 +146,7 @@ namespace Optimizer {
                 ActivitySession session = new ActivitySession { Record = record, Previous = previous };
                 CurrentSession.Value = session;
                 lock (RecordsSync) Records[record.Id] = record;
+                ActiveSessions[record.Id] = session;
                 Enqueue(new ActivityJournalEvent
                 {
                     SchemaVersion = 1,
@@ -193,6 +204,41 @@ namespace Optimizer {
             return Enum.TryParse(snapshot.Kind, true, out kind) && kind != RegistryValueKind.Unknown;
         }
 
+        internal static void RecordAuditObservation(string resourceType, string resourceName, string valueName,
+            string registryView, ActivityValueSnapshot expectedState)
+        {
+            ActivitySession session = CurrentSession.Value;
+            if (session == null || string.IsNullOrWhiteSpace(resourceType) || string.IsNullOrWhiteSpace(resourceName)) return;
+
+            ActivityAuditObservation observation = new ActivityAuditObservation
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                ResourceType = resourceType,
+                ResourceName = resourceName,
+                ValueName = valueName ?? string.Empty,
+                RegistryView = string.IsNullOrWhiteSpace(registryView) ? RegistryView.Default.ToString() : registryView,
+                ExpectedState = Clone(expectedState),
+                CapturedAtUtc = DateTime.UtcNow
+            };
+
+            lock (RecordsSync)
+            lock (session.Sync)
+            {
+                if (session.Record.AuditObservations == null)
+                    session.Record.AuditObservations = new List<ActivityAuditObservation>();
+                session.Record.AuditObservations.Add(observation);
+            }
+
+            Enqueue(new ActivityJournalEvent
+            {
+                SchemaVersion = 1,
+                EventType = "AuditObservation",
+                ActivityId = session.Record.Id,
+                TimestampUtc = observation.CapturedAtUtc,
+                AuditObservation = Clone(observation)
+            });
+        }
+
         internal static void RecordServiceChange(string serviceName, string previousState, string appliedState)
         {
             if (string.IsNullOrWhiteSpace(serviceName)) return;
@@ -200,12 +246,29 @@ namespace Optimizer {
             if (session == null) return;
             if (previousState == null && appliedState == null)
                 return; // Callers distinguish an unavailable service from an unavailable state snapshot.
-            if (previousState == null || appliedState == null)
+            if (appliedState == null)
             {
                 MarkNonRestorable("Service state change", serviceName,
-                    "The service state could not be captured before or after the operation. Restoration is disabled.");
+                    "The applied service state could not be captured. Restoration and audit verification are unavailable.");
                 return;
             }
+
+            RecordAuditObservation(ActivityResourceType.ServiceStatus, serviceName, string.Empty,
+                RegistryView.Default.ToString(), new ActivityValueSnapshot
+                {
+                    KeyExists = true,
+                    Exists = true,
+                    Kind = "ServiceStatus",
+                    Data = appliedState
+                });
+
+            if (previousState == null)
+            {
+                MarkNonRestorable("Service state change", serviceName,
+                    "The previous service state was unavailable, but the applied state was captured for audit. Activity restoration is disabled.");
+                return;
+            }
+
             if (string.Equals(previousState, appliedState, StringComparison.OrdinalIgnoreCase)) return;
 
             bool restorable = IsStableServiceState(previousState) && IsStableServiceState(appliedState);
@@ -227,6 +290,23 @@ namespace Optimizer {
         internal static string CaptureServiceState(string serviceName)
         {
             if (!IsRecording || string.IsNullOrWhiteSpace(serviceName)) return null;
+            try
+            {
+                using (System.ServiceProcess.ServiceController controller = new System.ServiceProcess.ServiceController(serviceName))
+                {
+                    controller.Refresh();
+                    return controller.Status.ToString();
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        internal static string CaptureServiceStateForAudit(string serviceName)
+        {
+            if (string.IsNullOrWhiteSpace(serviceName)) return null;
             try
             {
                 using (System.ServiceProcess.ServiceController controller = new System.ServiceProcess.ServiceController(serviceName))
@@ -264,8 +344,8 @@ namespace Optimizer {
             if (session == null) return;
 
             lock (RecordsSync)
-                lock (session.Sync)
-                    session.Record.RestartRequired = true;
+            lock (session.Sync)
+                session.Record.RestartRequired = true;
 
             Enqueue(new ActivityJournalEvent
             {
@@ -284,17 +364,17 @@ namespace Optimizer {
             if (session == null) return;
 
             lock (RecordsSync)
-                lock (session.Sync)
-                {
-                    string summary = string.IsNullOrWhiteSpace(operation) ? message : operation + ": " + message;
-                    if (string.IsNullOrWhiteSpace(session.Record.FailureSummary))
-                        session.Record.FailureSummary = summary;
-                    else
-                        session.Record.FailureSummary += Environment.NewLine + summary;
+            lock (session.Sync)
+            {
+                string summary = string.IsNullOrWhiteSpace(operation) ? message : operation + ": " + message;
+                if (string.IsNullOrWhiteSpace(session.Record.FailureSummary))
+                    session.Record.FailureSummary = summary;
+                else
+                    session.Record.FailureSummary += Environment.NewLine + summary;
 
-                    if (session.Record.CompletedAtUtc.HasValue)
-                        session.Record.Outcome = session.Record.ResourceChanges.Count > 0 ? ActivityOutcome.Partial : ActivityOutcome.Failed;
-                }
+                if (session.Record.CompletedAtUtc.HasValue)
+                    session.Record.Outcome = session.Record.ResourceChanges.Count > 0 ? ActivityOutcome.Partial : ActivityOutcome.Failed;
+            }
 
             Enqueue(new ActivityJournalEvent
             {
@@ -310,20 +390,20 @@ namespace Optimizer {
         static void AddResourceChange(ActivitySession session, ActivityResourceChange change)
         {
             lock (RecordsSync)
-                lock (session.Sync)
+            lock (session.Sync)
+            {
+                if (session.Record.ResourceChanges == null)
+                    session.Record.ResourceChanges = new List<ActivityResourceChange>();
+                session.Record.ResourceChanges.Add(change);
+                session.Record.CanRestore = session.Record.ResourceChanges.Count > 0 &&
+                    session.Record.ResourceChanges.All(item => item.CanRestore);
+                if (session.Record.CompletedAtUtc.HasValue)
                 {
-                    if (session.Record.ResourceChanges == null)
-                        session.Record.ResourceChanges = new List<ActivityResourceChange>();
-                    session.Record.ResourceChanges.Add(change);
-                    session.Record.CanRestore = session.Record.ResourceChanges.Count > 0 &&
-                        session.Record.ResourceChanges.All(item => item.CanRestore);
-                    if (session.Record.CompletedAtUtc.HasValue)
-                    {
-                        session.Record.Outcome = string.IsNullOrWhiteSpace(session.Record.FailureSummary)
-                            ? ActivityOutcome.Applied
-                            : ActivityOutcome.Partial;
-                    }
+                    session.Record.Outcome = string.IsNullOrWhiteSpace(session.Record.FailureSummary)
+                        ? ActivityOutcome.Applied
+                        : ActivityOutcome.Partial;
                 }
+            }
 
             Enqueue(new ActivityJournalEvent
             {
@@ -336,37 +416,140 @@ namespace Optimizer {
             NotifyRecordsChanged();
         }
 
+        internal static Task RunBackgroundOperation(Action operation, string operationName)
+        {
+            if (operation == null) throw new ArgumentNullException("operation");
+
+            ActivitySession session = CurrentSession.Value;
+            if (session == null)
+            {
+                return Task.Run(() =>
+                {
+                    try { operation(); }
+                    catch (Exception ex)
+                    {
+                        Logger.LogError("ActivityLogService.RunBackgroundOperation | " + operationName, ex.Message, ex.StackTrace);
+                    }
+                });
+            }
+
+            lock (RecordsSync)
+            lock (session.Sync)
+            {
+                if (session.ScopeCompleted || session.CompletionPersisted)
+                    throw new InvalidOperationException("The activity scope has already completed and cannot accept background work.");
+                session.PendingOperations++;
+            }
+
+            try
+            {
+                return Task.Run(() =>
+                {
+                    ActivitySession previous = CurrentSession.Value;
+                    CurrentSession.Value = session;
+                    try
+                    {
+                        operation();
+                    }
+                    catch (Exception ex)
+                    {
+                        MarkFailure(operationName, ex.Message);
+                        Logger.LogError("ActivityLogService.RunBackgroundOperation | " + operationName, ex.Message, ex.StackTrace);
+                    }
+                    finally
+                    {
+                        CurrentSession.Value = previous;
+                        CompleteBackgroundOperation(session);
+                    }
+                });
+            }
+            catch
+            {
+                CompleteBackgroundOperation(session);
+                throw;
+            }
+        }
+
+        internal static bool HasPendingOperations(string tweakId)
+        {
+            if (string.IsNullOrWhiteSpace(tweakId)) return false;
+            return ActiveSessions.Values.Any(session => session != null && session.Record != null &&
+                string.Equals(session.Record.TweakId, tweakId, StringComparison.OrdinalIgnoreCase));
+        }
+
+        static void CompleteBackgroundOperation(ActivitySession session)
+        {
+            if (session == null) return;
+            bool shouldFinalize;
+            lock (RecordsSync)
+            lock (session.Sync)
+            {
+                if (session.PendingOperations > 0) session.PendingOperations--;
+                shouldFinalize = session.ScopeCompleted && session.PendingOperations == 0 && !session.CompletionPersisted;
+            }
+
+            if (shouldFinalize) FinalizeSession(session);
+        }
+
         internal static void Complete(ActivityLogScope scope, Exception exception, bool? resultingToggleState)
         {
             if (scope == null || scope.Session == null) return;
             ActivitySession session = scope.Session;
+            bool shouldFinalize;
+
+            lock (RecordsSync)
+            lock (session.Sync)
+            {
+                if (!session.ScopeCompleted)
+                {
+                    session.ScopeCompleted = true;
+                    session.CompletionException = exception;
+                    session.ResultingToggleState = resultingToggleState;
+                }
+                shouldFinalize = session.PendingOperations == 0 && !session.CompletionPersisted;
+            }
+
+            if (shouldFinalize) FinalizeSession(session);
+
+            if (ReferenceEquals(CurrentSession.Value, session))
+                CurrentSession.Value = session.Previous;
+        }
+
+        static void FinalizeSession(ActivitySession session)
+        {
+            if (session == null || session.Record == null) return;
             ActivityRecord record = session.Record;
 
             lock (RecordsSync)
-                lock (session.Sync)
-                {
-                    if (record.ResourceChanges == null)
-                        record.ResourceChanges = new List<ActivityResourceChange>();
-                    record.CompletedAtUtc = DateTime.UtcNow;
-                    record.ResultingToggleState = resultingToggleState;
-                    if (exception != null)
-                    {
-                        string summary = exception.GetType().Name + ": " + exception.Message;
-                        if (string.IsNullOrWhiteSpace(record.FailureSummary)) record.FailureSummary = summary;
-                        record.Outcome = record.ResourceChanges.Count > 0 ? ActivityOutcome.Partial : ActivityOutcome.Failed;
-                    }
-                    else if (!string.IsNullOrWhiteSpace(record.FailureSummary))
-                    {
-                        record.Outcome = record.ResourceChanges.Count > 0 ? ActivityOutcome.Partial : ActivityOutcome.Failed;
-                    }
-                    else
-                    {
-                        record.Outcome = record.ResourceChanges.Count > 0 ? ActivityOutcome.Applied : ActivityOutcome.Completed;
-                    }
+            lock (session.Sync)
+            {
+                if (session.CompletionPersisted || !session.ScopeCompleted || session.PendingOperations != 0) return;
 
-                    record.CanRestore = record.ResourceChanges.Count > 0 && record.ResourceChanges.All(item => item.CanRestore);
+                if (record.ResourceChanges == null)
+                    record.ResourceChanges = new List<ActivityResourceChange>();
+                record.CompletedAtUtc = DateTime.UtcNow;
+                record.ResultingToggleState = session.ResultingToggleState;
+                if (session.CompletionException != null)
+                {
+                    string summary = session.CompletionException.GetType().Name + ": " + session.CompletionException.Message;
+                    if (string.IsNullOrWhiteSpace(record.FailureSummary)) record.FailureSummary = summary;
+                    record.Outcome = record.ResourceChanges.Count > 0 ? ActivityOutcome.Partial : ActivityOutcome.Failed;
+                }
+                else if (!string.IsNullOrWhiteSpace(record.FailureSummary))
+                {
+                    record.Outcome = record.ResourceChanges.Count > 0 ? ActivityOutcome.Partial : ActivityOutcome.Failed;
+                }
+                else
+                {
+                    record.Outcome = record.ResourceChanges.Count > 0 ? ActivityOutcome.Applied : ActivityOutcome.Completed;
                 }
 
+                record.CanRestore = record.ResourceChanges.Count > 0 && record.ResourceChanges.All(item => item.CanRestore);
+                session.CompletionPersisted = true;
+            }
+
+            ActivitySession removed;
+            ActiveSessions.TryRemove(record.Id ?? string.Empty, out removed);
             Enqueue(new ActivityJournalEvent
             {
                 SchemaVersion = 1,
@@ -379,9 +562,6 @@ namespace Optimizer {
                 ResultingToggleState = record.ResultingToggleState
             });
             NotifyRecordsChanged();
-
-            if (ReferenceEquals(CurrentSession.Value, session))
-                CurrentSession.Value = session.Previous;
         }
 
         internal static void MarkRestored(string originalActivityId, string restoreActivityId)
@@ -524,6 +704,8 @@ namespace Optimizer {
                     {
                         if (journalEvent.Record.ResourceChanges == null)
                             journalEvent.Record.ResourceChanges = new List<ActivityResourceChange>();
+                        if (journalEvent.Record.AuditObservations == null)
+                            journalEvent.Record.AuditObservations = new List<ActivityAuditObservation>();
                         Records[journalEvent.ActivityId] = journalEvent.Record;
                     }
                     return;
@@ -533,6 +715,12 @@ namespace Optimizer {
 
                 switch (journalEvent.EventType)
                 {
+                    case "AuditObservation":
+                        if (record.AuditObservations == null)
+                            record.AuditObservations = new List<ActivityAuditObservation>();
+                        if (journalEvent.AuditObservation != null && !record.AuditObservations.Any(item => item.Id == journalEvent.AuditObservation.Id))
+                            record.AuditObservations.Add(Clone(journalEvent.AuditObservation));
+                        break;
                     case "ResourceChanged":
                         if (record.ResourceChanges == null)
                             record.ResourceChanges = new List<ActivityResourceChange>();
@@ -894,7 +1082,26 @@ namespace Optimizer {
                 RestoreOfActivityId = value.RestoreOfActivityId,
                 ResourceChanges = value.ResourceChanges == null
                     ? new List<ActivityResourceChange>()
-                    : value.ResourceChanges.Select(change => Clone(change)).ToList()
+                    : value.ResourceChanges.Select(change => Clone(change)).ToList(),
+                AuditObservations = value.AuditObservations == null
+                    ? new List<ActivityAuditObservation>()
+                    : value.AuditObservations.Select(observation => Clone(observation)).ToList()
+            };
+        }
+
+        static ActivityAuditObservation Clone(ActivityAuditObservation value)
+        {
+            if (value == null) return null;
+            return new ActivityAuditObservation
+            {
+                Id = value.Id,
+                ResourceType = value.ResourceType,
+                ResourceName = value.ResourceName,
+                ValueName = value.ValueName,
+                RegistryView = value.RegistryView,
+                ExpectedState = Clone(value.ExpectedState),
+                CapturedAtUtc = value.CapturedAtUtc,
+                IsOptional = value.IsOptional
             };
         }
 
@@ -928,7 +1135,8 @@ namespace Optimizer {
         }
     }
 
-    internal sealed class ActivityLogScope {
+    internal sealed class ActivityLogScope
+    {
         internal readonly ActivityLogService.ActivitySession Session;
         internal ActivityLogScope(ActivityLogService.ActivitySession session) { Session = session; }
 

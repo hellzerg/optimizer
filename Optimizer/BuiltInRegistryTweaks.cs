@@ -554,22 +554,46 @@ namespace Optimizer
             {
                 using (RegistryKey key = root.OpenSubKey(subKeyPath, true))
                 {
-                    if (key != null) ActivityRegistry.DeleteValue(key, valueName, false);
+                    if (key != null)
+                    {
+                        ActivityRegistry.DeleteValue(key, valueName, false);
+                    }
+                    else
+                    {
+                        // A missing value (including a missing parent key) is itself the expected
+                        // state for delete-based tweaks. Capture it rather than silently omitting
+                        // this component from the audit baseline.
+                        ActivityLogService.RecordAuditObservation(ActivityResourceType.RegistryValue,
+                            fullKeyPath, valueName, RegistryView.Default.ToString(),
+                            ActivityRegistry.CaptureValue(fullKeyPath, valueName));
+                    }
                 }
             }
             catch (Exception ex)
             {
                 Logger.LogError(operation + " | " + fullKeyPath + "\\" + valueName, ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure(operation, fullKeyPath + "\\" + valueName + ": " + ex.Message);
             }
         }
 
         private static void DeleteRegistryValue(RegistryKey root, string subKeyPath, string valueName, string operation)
         {
+            string fullKeyPath = root.Name + "\\" + subKeyPath;
             try
             {
                 using (RegistryKey key = root.OpenSubKey(subKeyPath, true))
                 {
-                    if (key != null) ActivityRegistry.DeleteValue(key, valueName, false);
+                    if (key != null)
+                    {
+                        ActivityRegistry.DeleteValue(key, valueName, false);
+                    }
+                    else
+                    {
+                        ActivityLogService.RecordAuditObservation(ActivityResourceType.RegistryValue,
+                            fullKeyPath, valueName, RegistryView.Default.ToString(),
+                            ActivityRegistry.CaptureValue(fullKeyPath, valueName));
+                    }
                 }
             }
             catch (Exception ex)
@@ -586,7 +610,14 @@ namespace Optimizer
             {
                 using (RegistryKey existing = root.OpenSubKey(subKeyPath, false))
                 {
-                    if (existing == null) return;
+                    if (existing == null)
+                    {
+                        string missingKeyPath = root.Name + "\\" + subKeyPath;
+                        ActivityLogService.RecordAuditObservation(ActivityResourceType.RegistryKey,
+                            missingKeyPath, string.Empty, RegistryView.Default.ToString(),
+                            ActivityRegistry.CaptureKey(missingKeyPath, RegistryView.Default.ToString()));
+                        return;
+                    }
                 }
                 ActivityRegistry.DeleteSubKeyTree(root, subKeyPath, false);
             }

@@ -188,14 +188,15 @@ namespace Optimizer {
         public static List<Motherboard> GetMotherboards()
         {
             List<Motherboard> mobos = new List<Motherboard>();
+            string systemManufacturer = string.Empty;
             string systemModel = string.Empty;
             string chipset = string.Empty;
-            string revision = string.Empty;
             string biosName = string.Empty;
             string biosManufacturer = string.Empty;
             string biosVersion = string.Empty;
             string biosBuildNumber = string.Empty;
 
+            // Keep each query independent so one unavailable WMI class does not suppress other data.
             try
             {
                 using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
@@ -216,92 +217,98 @@ namespace Optimizer {
                         }
                     }
                 }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("IndiciumHelper.GetMotherboards.BaseBoard", ex.Message, ex.StackTrace);
+            }
 
-                try
+            try
+            {
+                using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
+                    "SELECT Manufacturer, Model FROM Win32_ComputerSystem"))
+                using (ManagementObjectCollection results = searcher.Get())
                 {
-                    using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
-                        "SELECT Model FROM Win32_ComputerSystem"))
-                    using (ManagementObjectCollection results = searcher.Get())
+                    foreach (ManagementObject mo in results)
                     {
-                        foreach (ManagementObject mo in results)
+                        using (mo)
                         {
-                            using (mo)
-                            {
-                                systemModel = GetHardwareString(mo, "Model");
-                                break;
-                            }
+                            systemManufacturer = GetHardwareString(mo, "Manufacturer");
+                            systemModel = GetHardwareString(mo, "Model");
+                            break;
                         }
                     }
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogError("IndiciumHelper.GetMotherboards.ComputerSystem", ex.Message, ex.StackTrace);
-                }
-
-                try
-                {
-                    // Win32_IDEController does not expose RevisionNumber consistently across
-                    // Windows/provider versions. Query stable properties only and treat this
-                    // optional inventory as unavailable when the WMI provider rejects it.
-                    using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
-                        "SELECT Name, Manufacturer FROM Win32_IDEController"))
-                    using (ManagementObjectCollection results = searcher.Get())
-                    {
-                        foreach (ManagementObject mo in results)
-                        {
-                            using (mo)
-                            {
-                                string name = GetHardwareString(mo, "Name");
-                                string manufacturer = GetHardwareString(mo, "Manufacturer");
-                                if (!string.IsNullOrEmpty(name)) chipset = name;
-                                else if (!string.IsNullOrEmpty(manufacturer)) chipset = manufacturer;
-                            }
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogError("IndiciumHelper.GetMotherboards.IDEController", ex.Message, ex.StackTrace);
-                }
-
-                try
-                {
-                    using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
-                        "SELECT Name, Manufacturer, Version, BuildNumber FROM Win32_BIOS"))
-                    using (ManagementObjectCollection results = searcher.Get())
-                    {
-                        foreach (ManagementObject mo in results)
-                        {
-                            using (mo)
-                            {
-                                biosName = GetHardwareString(mo, "Name");
-                                biosManufacturer = GetHardwareString(mo, "Manufacturer");
-                                biosVersion = GetHardwareString(mo, "Version");
-                                biosBuildNumber = GetHardwareString(mo, "BuildNumber");
-                                break;
-                            }
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogError("IndiciumHelper.GetMotherboards.BIOS", ex.Message, ex.StackTrace);
-                }
-
-                foreach (Motherboard mobo in mobos)
-                {
-                    mobo.SystemModel = systemModel;
-                    mobo.Chipset = chipset;
-                    mobo.Revision = revision;
-                    mobo.BIOSName = biosName;
-                    mobo.BIOSManufacturer = biosManufacturer;
-                    mobo.BIOSVersion = biosVersion;
-                    mobo.BIOSBuildNumber = biosBuildNumber;
                 }
             }
             catch (Exception ex)
             {
-                Logger.LogError("IndiciumHelper.GetMotherboards", ex.Message, ex.StackTrace);
+                Logger.LogError("IndiciumHelper.GetMotherboards.ComputerSystem", ex.Message, ex.StackTrace);
+            }
+
+            try
+            {
+                using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
+                    "SELECT Name, Manufacturer FROM Win32_IDEController"))
+                using (ManagementObjectCollection results = searcher.Get())
+                {
+                    foreach (ManagementObject mo in results)
+                    {
+                        using (mo)
+                        {
+                            string name = GetHardwareString(mo, "Name");
+                            string manufacturer = GetHardwareString(mo, "Manufacturer");
+                            if (!string.IsNullOrEmpty(name)) chipset = name;
+                            else if (!string.IsNullOrEmpty(manufacturer)) chipset = manufacturer;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("IndiciumHelper.GetMotherboards.IDEController", ex.Message, ex.StackTrace);
+            }
+
+            try
+            {
+                using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
+                    "SELECT Name, Manufacturer, Version, BuildNumber FROM Win32_BIOS"))
+                using (ManagementObjectCollection results = searcher.Get())
+                {
+                    foreach (ManagementObject mo in results)
+                    {
+                        using (mo)
+                        {
+                            biosName = GetHardwareString(mo, "Name");
+                            biosManufacturer = GetHardwareString(mo, "Manufacturer");
+                            biosVersion = GetHardwareString(mo, "Version");
+                            biosBuildNumber = GetHardwareString(mo, "BuildNumber");
+                            break;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("IndiciumHelper.GetMotherboards.BIOS", ex.Message, ex.StackTrace);
+            }
+
+            if (mobos.Count == 0 && (!string.IsNullOrWhiteSpace(systemManufacturer) ||
+                !string.IsNullOrWhiteSpace(systemModel) || !string.IsNullOrWhiteSpace(chipset) ||
+                !string.IsNullOrWhiteSpace(biosName) || !string.IsNullOrWhiteSpace(biosManufacturer) ||
+                !string.IsNullOrWhiteSpace(biosVersion) || !string.IsNullOrWhiteSpace(biosBuildNumber)))
+            {
+                mobos.Add(new Motherboard());
+            }
+
+            foreach (Motherboard motherboard in mobos)
+            {
+                motherboard.SystemManufacturer = systemManufacturer;
+                motherboard.SystemModel = systemModel;
+                motherboard.Chipset = chipset;
+                motherboard.BIOSName = biosName;
+                motherboard.BIOSManufacturer = biosManufacturer;
+                motherboard.BIOSVersion = biosVersion;
+                motherboard.BIOSBuildNumber = biosBuildNumber;
             }
 
             return mobos;

@@ -185,11 +185,15 @@ namespace Optimizer {
                         bool isRunning = Convert.ToInt32(task.State) == 4; // TASK_STATE_RUNNING
                         bool shouldStop = stopRunning && isRunning;
 
-                        if (previousEnabled != enabled || shouldStop)
+                        if (previousEnabled != enabled && ActivityLogService.IsRecording)
                         {
-                            if (ActivityLogService.IsRecording)
-                                ActivityLogService.MarkNonRestorable("Scheduled task change", taskPath,
-                                    "The Task Scheduler enabled state and running state are not snapshotted by Optimizer, so this change cannot be restored automatically.");
+                            ActivityLogService.MarkNonRestorable("Scheduled task enabled-state change", taskPath,
+                                "The previous Task Scheduler enabled state is not captured for restoration. The current enabled state is captured for audit.");
+                        }
+                        if (shouldStop && ActivityLogService.IsRecording)
+                        {
+                            ActivityLogService.MarkNonRestorable("Scheduled task running-state change", taskPath,
+                                "The task was running and Optimizer requested a stop. Its transient running state is not captured for audit or restoration.");
                         }
 
                         if (shouldStop)
@@ -204,22 +208,49 @@ namespace Optimizer {
                             }
                         }
 
+                        bool enabledStateVerified = previousEnabled == enabled;
                         if (previousEnabled != enabled)
                         {
                             try
                             {
                                 task.Enabled = enabled;
+                                enabledStateVerified = Convert.ToBoolean(task.Enabled) == enabled;
                             }
                             catch (Exception ex)
                             {
                                 MarkScheduledTaskFailure(operation, taskPath + " (enable state)", ex.Message);
                             }
                         }
+
+                        if (enabledStateVerified)
+                        {
+                            ActivityLogService.RecordAuditObservation(ActivityResourceType.ScheduledTask, taskPath,
+                                string.Empty, RegistryView.Default.ToString(), new ActivityValueSnapshot
+                                {
+                                    KeyExists = true,
+                                    Exists = true,
+                                    Kind = "ScheduledTask",
+                                    Data = "Enabled=" + enabled.ToString()
+                                });
+                        }
                     }
                     catch (COMException ex)
                     {
-                        if (!IsScheduledTaskNotFound(ex))
+                        if (IsScheduledTaskNotFound(ex) && !enabled)
+                        {
+                            ActivityLogService.RecordAuditObservation(ActivityResourceType.ScheduledTask, taskPath,
+                                string.Empty, RegistryView.Default.ToString(), new ActivityValueSnapshot
+                                {
+                                    KeyExists = true,
+                                    Exists = false,
+                                    Kind = "ScheduledTask",
+                                    Data = string.Empty
+                                });
+                        }
+                        else
+                        {
                             MarkScheduledTaskFailure(operation, taskPath, ex.Message);
+                        }
                     }
                     catch (Exception ex)
                     {
@@ -286,10 +317,29 @@ namespace Optimizer {
                             ActivityLogService.MarkNonRestorable("Scheduled task deletion", taskPath,
                                 "The scheduled task definition is not backed up by Optimizer, so deletion cannot be restored automatically.");
                         folder.DeleteTask(taskName, 0);
+                        ActivityLogService.RecordAuditObservation(ActivityResourceType.ScheduledTask, taskPath,
+                            string.Empty, RegistryView.Default.ToString(), new ActivityValueSnapshot
+                            {
+                                KeyExists = true,
+                                Exists = false,
+                                Kind = "ScheduledTask",
+                                Data = string.Empty
+                            });
                     }
                     catch (COMException ex)
                     {
-                        if (!IsScheduledTaskNotFound(ex))
+                        if (IsScheduledTaskNotFound(ex))
+                        {
+                            ActivityLogService.RecordAuditObservation(ActivityResourceType.ScheduledTask, taskPath,
+                                string.Empty, RegistryView.Default.ToString(), new ActivityValueSnapshot
+                                {
+                                    KeyExists = true,
+                                    Exists = false,
+                                    Kind = "ScheduledTask",
+                                    Data = string.Empty
+                                });
+                        }
+                        else
                             MarkScheduledTaskFailure(operation, taskPath, ex.Message);
                     }
                     catch (Exception ex)
@@ -851,7 +901,17 @@ namespace Optimizer {
                     RegistryRights.ReadKey | RegistryRights.SetValue))
                 {
                     // A missing key/value is the expected state when returning Windows to defaults.
-                    if (key != null) ActivityRegistry.DeleteValue(key, valueName, false);
+                    if (key != null)
+                    {
+                        ActivityRegistry.DeleteValue(key, valueName, false);
+                    }
+                    else
+                    {
+                        string fullKeyPath = (localMachine ? Registry.LocalMachine.Name : Registry.CurrentUser.Name) + "\\" + path;
+                        ActivityLogService.RecordAuditObservation(ActivityResourceType.RegistryValue,
+                            fullKeyPath, valueName, RegistryView.Default.ToString(),
+                            ActivityRegistry.CaptureValue(fullKeyPath, valueName));
+                    }
                 }
 
                 return true;
@@ -873,7 +933,17 @@ namespace Optimizer {
                     RegistryRights.ReadKey | RegistryRights.SetValue))
                 {
                     // A missing .DEFAULT key/value is also a normal no-op during reset.
-                    if (key != null) ActivityRegistry.DeleteValue(key, valueName, false);
+                    if (key != null)
+                    {
+                        ActivityRegistry.DeleteValue(key, valueName, false);
+                    }
+                    else
+                    {
+                        string fullKeyPath = Registry.Users.Name + "\\" + path;
+                        ActivityLogService.RecordAuditObservation(ActivityResourceType.RegistryValue,
+                            fullKeyPath, valueName, RegistryView.Default.ToString(),
+                            ActivityRegistry.CaptureValue(fullKeyPath, valueName));
+                    }
                 }
 
                 return true;
@@ -1480,6 +1550,9 @@ namespace Optimizer {
                 {
                     if (ifeo == null) return;
 
+                    if (ActivityLogService.IsRecording)
+                        ActivityLogService.MarkNonRestorable("Registry security descriptor", ifeo.Name + @"\Image File Execution Options",
+                            "This operation changes registry key permissions. The security descriptor is not captured, so the complete tweak state cannot be verified.");
                     ifeo.GrantFullControlOnSubKey("Image File Execution Options");
 
                     using (RegistryKey k = ifeo.OpenSubKeyWritable("Image File Execution Options", RegistryRights.FullControl))
@@ -1494,6 +1567,9 @@ namespace Optimizer {
                             if (!string.Equals(debugger, @"%windir%\System32\taskkill.exe", StringComparison.OrdinalIgnoreCase)) return;
                         }
 
+                        if (ActivityLogService.IsRecording)
+                            ActivityLogService.MarkNonRestorable("Registry security descriptor", k.Name + @"\" + pName,
+                                "This operation changes registry key permissions. The security descriptor is not captured, so the complete tweak state cannot be verified.");
                         k.GrantFullControlOnSubKey(pName);
 
                         bool removeKey;
@@ -1522,6 +1598,9 @@ namespace Optimizer {
                 {
                     if (ifeo == null) return;
 
+                    if (ActivityLogService.IsRecording)
+                        ActivityLogService.MarkNonRestorable("Registry security descriptor", ifeo.Name + @"\Image File Execution Options",
+                            "This operation changes registry key permissions. The security descriptor is not captured, so the complete tweak state cannot be verified.");
                     ifeo.GrantFullControlOnSubKey("Image File Execution Options");
 
                     using (RegistryKey k = ifeo.OpenSubKeyWritable("Image File Execution Options", RegistryRights.FullControl))
@@ -1529,6 +1608,9 @@ namespace Optimizer {
                         if (k == null) return;
 
                         ActivityRegistry.CreateSubKey(k, pName);
+                        if (ActivityLogService.IsRecording)
+                            ActivityLogService.MarkNonRestorable("Registry security descriptor", k.Name + @"\" + pName,
+                                "This operation changes registry key permissions. The security descriptor is not captured, so the complete tweak state cannot be verified.");
                         k.GrantFullControlOnSubKey(pName);
 
                         using (RegistryKey f = k.OpenSubKeyWritable(pName, RegistryRights.FullControl))

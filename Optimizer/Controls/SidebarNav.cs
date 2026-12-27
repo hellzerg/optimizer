@@ -16,17 +16,24 @@ namespace Optimizer {
         int _expandedWidth = 240;
         int _hover = -2;
         int _pressed = -2;
+        int _scrollOffset;
+        bool _draggingScrollThumb;
+        int _scrollDragStartY;
+        int _scrollDragStartOffset;
+        int _wheelDeltaRemainder;
         readonly ToolTip _tip = new ToolTip();
         readonly List<TabPage> _items = new List<TabPage>();
         readonly Dictionary<string, Glyph> _glyphs = new Dictionary<string, Glyph>(StringComparer.OrdinalIgnoreCase);
 
         const int MenuIndex = -1;
+        const int ScrollbarHit = -3;
 
         public enum Glyph {
             Default, Shield, Windows, Gear, Apps, Rocket, Download, Broom, Pulse, Globe, Wrench, Chip, Puzzle, Options,
             Refresh, Search, Power, Help, Heart, Code, Chat, Document, Bug, Bulb, User, Lock, Eye, Drive,
             Save, Copy, Cpu, Memory, Graphics, Motherboard, HardDrive, NetworkAdapter, Audio, Devices,
-            OperatingSystem, Bios, Keyboard, Mouse, OpticalDisc, Partition, RemovableDrive, History
+            OperatingSystem, Bios, Keyboard, Mouse, OpticalDisc, Partition, RemovableDrive, History,
+            Audit, ActivityLog
         }
 
         public SidebarNav()
@@ -91,7 +98,58 @@ namespace Optimizer {
 
         int CollapsedWidth { get { return Draw.SI(56); } }
         int ItemHeight { get { return Draw.SI(40); } }
+        int ItemGap { get { return Draw.SI(2); } }
+        int ItemStride { get { return ItemHeight + ItemGap; } }
         int TopOffset { get { return Draw.SI(8); } }
+        int ListTop { get { return TopOffset + ItemHeight + ItemGap; } }
+        int ListBottom { get { return Math.Max(ListTop, Height - TopOffset); } }
+        int ViewportHeight { get { return Math.Max(0, ListBottom - ListTop); } }
+        int ContentHeight { get { return _items == null || _items.Count == 0 ? 0 : _items.Count * ItemHeight + (_items.Count - 1) * ItemGap; } }
+        int MaximumScrollOffset { get { return Math.Max(0, ContentHeight - ViewportHeight); } }
+        bool CanScroll { get { return MaximumScrollOffset > 0; } }
+
+        Rectangle ScrollTrackBounds
+        {
+            get
+            {
+                int width = Draw.SI(4);
+                return new Rectangle(Math.Max(0, Width - Draw.SI(7)), ListTop, width, ViewportHeight);
+            }
+        }
+
+        Rectangle ScrollTrackHitBounds
+        {
+            get
+            {
+                int width = Draw.SI(14);
+                return new Rectangle(Math.Max(0, Width - width), ListTop, Math.Min(Width, width), ViewportHeight);
+            }
+        }
+
+        Rectangle ScrollThumbBounds
+        {
+            get
+            {
+                Rectangle track = ScrollTrackBounds;
+                if (!CanScroll || track.Height <= 0 || ContentHeight <= 0) return Rectangle.Empty;
+                int thumbHeight = Math.Min(track.Height, Math.Max(Draw.SI(24),
+                    (int)Math.Round(track.Height * (double)ViewportHeight / ContentHeight)));
+                int travel = Math.Max(0, track.Height - thumbHeight);
+                int thumbTop = track.Top + (MaximumScrollOffset == 0 ? 0 :
+                    (int)Math.Round(travel * (double)_scrollOffset / MaximumScrollOffset));
+                return new Rectangle(track.Left - Draw.SI(1), thumbTop, track.Width + Draw.SI(2), thumbHeight);
+            }
+        }
+
+        Rectangle ScrollThumbHitBounds
+        {
+            get
+            {
+                Rectangle thumb = ScrollThumbBounds;
+                if (thumb.IsEmpty) return Rectangle.Empty;
+                return Rectangle.Intersect(ScrollTrackHitBounds, Rectangle.Inflate(thumb, Draw.SI(5), 0));
+            }
+        }
 
         public void SetGlyph(TabPage page, Glyph glyph)
         {
@@ -155,14 +213,90 @@ namespace Optimizer {
                     p.TextChanged += Page_TextChanged;
                 }
             }
+            ClampScrollOffset();
+            EnsureSelectedItemVisible();
             Invalidate();
         }
 
         void Page_TextChanged(object sender, EventArgs e) { Invalidate(); }
-        void Tabs_Changed(object sender, EventArgs e) { Invalidate(); }
+        void Tabs_Changed(object sender, EventArgs e)
+        {
+            EnsureSelectedItemVisible();
+            Invalidate();
+        }
         void Tabs_ControlChanged(object sender, ControlEventArgs e)
         {
             RefreshItems();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            ClampScrollOffset();
+            EnsureSelectedItemVisible();
+            Invalidate();
+        }
+
+        void SetScrollOffset(int value)
+        {
+            int next = Math.Max(0, Math.Min(MaximumScrollOffset, value));
+            if (_scrollOffset == next) return;
+            _scrollOffset = next;
+            Invalidate();
+        }
+
+        void ClampScrollOffset()
+        {
+            _scrollOffset = Math.Max(0, Math.Min(MaximumScrollOffset, _scrollOffset));
+        }
+
+        void EnsureSelectedItemVisible()
+        {
+            if (_tabs == null || _items == null || _items.Count == 0 || ViewportHeight <= 0) return;
+            int index = _items.IndexOf(_tabs.SelectedTab);
+            if (index < 0) return;
+
+            int itemTop = ListTop + index * ItemStride - _scrollOffset;
+            if (itemTop < ListTop)
+                _scrollOffset = index * ItemStride;
+            else if (itemTop + ItemHeight > ListBottom)
+                _scrollOffset = index * ItemStride + ItemHeight - ViewportHeight;
+            ClampScrollOffset();
+        }
+
+        void ScrollBy(int amount)
+        {
+            SetScrollOffset(_scrollOffset + amount);
+        }
+
+        void UpdateScrollDrag(int mouseY)
+        {
+            Rectangle track = ScrollTrackBounds;
+            Rectangle thumb = ScrollThumbBounds;
+            int travel = track.Height - thumb.Height;
+            if (travel <= 0 || MaximumScrollOffset <= 0) return;
+            int delta = mouseY - _scrollDragStartY;
+            int offsetDelta = (int)Math.Round(delta * (double)MaximumScrollOffset / travel);
+            SetScrollOffset(_scrollDragStartOffset + offsetDelta);
+        }
+
+        void DrawScrollbar(Graphics graphics, Palette palette)
+        {
+            if (!CanScroll) return;
+            Rectangle track = ScrollTrackBounds;
+            Rectangle thumb = ScrollThumbBounds;
+            if (track.Width <= 0 || track.Height <= 0 || thumb.IsEmpty) return;
+
+            Color trackColor = ColorMath.Blend(palette.Sidebar, palette.TextSecondary, 0.12);
+            Color thumbColor = _draggingScrollThumb ? palette.Accent
+                : _hover == ScrollbarHit ? palette.TextSecondary
+                : ColorMath.Blend(palette.TextSecondary, palette.Sidebar, 0.28);
+            using (System.Drawing.Drawing2D.GraphicsPath trackPath = Draw.RoundedRect(track, track.Width / 2f))
+            using (SolidBrush trackBrush = new SolidBrush(trackColor))
+                graphics.FillPath(trackBrush, trackPath);
+            using (System.Drawing.Drawing2D.GraphicsPath thumbPath = Draw.RoundedRect(thumb, thumb.Width / 2f))
+            using (SolidBrush thumbBrush = new SolidBrush(thumbColor))
+                graphics.FillPath(thumbBrush, thumbPath);
         }
 
         public void ApplyTheme(Palette palette)
@@ -175,22 +309,39 @@ namespace Optimizer {
         Rectangle ItemRect(int index)
         {
             int pad = Draw.SI(4);
-            int y = TopOffset + (index + 1) * (ItemHeight + Draw.SI(2));
-            if (index == MenuIndex) y = TopOffset;
-            return new Rectangle(pad, y, Width - pad * 2, ItemHeight);
+            int y = index == MenuIndex ? TopOffset : ListTop + index * ItemStride - _scrollOffset;
+            int rightInset = index != MenuIndex && CanScroll ? Draw.SI(16) : 0;
+            return new Rectangle(pad, y, Math.Max(0, Width - pad * 2 - rightInset), ItemHeight);
+        }
+
+        Rectangle ListViewportBounds
+        {
+            get { return new Rectangle(0, ListTop, Width, ViewportHeight); }
         }
 
         int HitTest(Point pt)
         {
             if (ItemRect(MenuIndex).Contains(pt)) return MenuIndex;
+            if (CanScroll && ScrollTrackHitBounds.Contains(pt)) return ScrollbarHit;
+            Rectangle viewport = ListViewportBounds;
+            if (!viewport.Contains(pt)) return -2;
             for (int i = 0; i < _items.Count; i++)
-                if (ItemRect(i).Contains(pt)) return i;
+            {
+                Rectangle item = ItemRect(i);
+                if (item.Bottom > viewport.Top && item.Top < viewport.Bottom && item.Contains(pt)) return i;
+            }
             return -2;
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (_draggingScrollThumb)
+            {
+                UpdateScrollDrag(e.Y);
+                return;
+            }
+
             int h = HitTest(e.Location);
             if (h != _hover)
             {
@@ -205,8 +356,11 @@ namespace Optimizer {
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
+            if (_draggingScrollThumb) return;
             _hover = -2;
             _pressed = -2;
+            Cursor = Cursors.Default;
+            _tip.SetToolTip(this, null);
             Invalidate();
         }
 
@@ -214,6 +368,28 @@ namespace Optimizer {
         {
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
+
+            if (CanScroll && ScrollTrackHitBounds.Contains(e.Location))
+            {
+                Focus();
+                Rectangle thumb = ScrollThumbBounds;
+                if (ScrollThumbHitBounds.Contains(e.Location))
+                {
+                    _draggingScrollThumb = true;
+                    _scrollDragStartY = e.Y;
+                    _scrollDragStartOffset = _scrollOffset;
+                    Capture = true;
+                }
+                else
+                {
+                    ScrollBy(e.Y < thumb.Top ? -ViewportHeight : ViewportHeight);
+                }
+                _hover = ScrollbarHit;
+                _pressed = -2;
+                Invalidate();
+                return;
+            }
+
             _pressed = HitTest(e.Location);
             Focus();
             Invalidate();
@@ -221,11 +397,55 @@ namespace Optimizer {
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
+            if (_draggingScrollThumb)
+            {
+                _draggingScrollThumb = false;
+                Capture = false;
+                _pressed = -2;
+                _hover = HitTest(e.Location);
+                Invalidate();
+                base.OnMouseUp(e);
+                return;
+            }
+
             base.OnMouseUp(e);
             int h = HitTest(e.Location);
-            if (e.Button == MouseButtons.Left && h == _pressed) Activate(h);
+            if (e.Button == MouseButtons.Left && h == _pressed && h != ScrollbarHit) Activate(h);
             _pressed = -2;
             Invalidate();
+        }
+
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            base.OnMouseCaptureChanged(e);
+            if (!Capture && _draggingScrollThumb)
+            {
+                _draggingScrollThumb = false;
+                _pressed = -2;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            if (CanScroll && e.Delta != 0 && ListViewportBounds.Contains(e.Location))
+            {
+                _wheelDeltaRemainder += e.Delta;
+                int notches = _wheelDeltaRemainder / 120;
+                _wheelDeltaRemainder %= 120;
+                if (notches != 0)
+                {
+                    int lines = SystemInformation.MouseWheelScrollLines;
+                    if (lines == -1)
+                        ScrollBy(notches > 0 ? -ViewportHeight : ViewportHeight);
+                    else
+                    {
+                        if (lines <= 0) lines = 3;
+                        ScrollBy(-notches * ItemStride * lines);
+                    }
+                }
+            }
+            base.OnMouseWheel(e);
         }
 
         void Activate(int index)
@@ -237,7 +457,8 @@ namespace Optimizer {
         protected override bool IsInputKey(Keys keyData)
         {
             Keys k = keyData & Keys.KeyCode;
-            return k == Keys.Up || k == Keys.Down || base.IsInputKey(keyData);
+            return k == Keys.Up || k == Keys.Down || k == Keys.PageUp || k == Keys.PageDown ||
+                k == Keys.Home || k == Keys.End || base.IsInputKey(keyData);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
@@ -245,8 +466,19 @@ namespace Optimizer {
             base.OnKeyDown(e);
             if (_tabs == null || _items.Count == 0) return;
             int sel = _items.IndexOf(_tabs.SelectedTab);
-            if (e.KeyCode == Keys.Down) { Activate(Math.Min(_items.Count - 1, sel + 1)); e.Handled = true; }
-            else if (e.KeyCode == Keys.Up) { Activate(Math.Max(0, sel - 1)); e.Handled = true; }
+            if (sel < 0) sel = 0;
+
+            if (e.KeyCode == Keys.Down) Activate(Math.Min(_items.Count - 1, sel + 1));
+            else if (e.KeyCode == Keys.Up) Activate(Math.Max(0, sel - 1));
+            else if (e.KeyCode == Keys.PageDown)
+                Activate(Math.Min(_items.Count - 1, sel + Math.Max(1, ViewportHeight / ItemStride - 1)));
+            else if (e.KeyCode == Keys.PageUp)
+                Activate(Math.Max(0, sel - Math.Max(1, ViewportHeight / ItemStride - 1)));
+            else if (e.KeyCode == Keys.Home) Activate(0);
+            else if (e.KeyCode == Keys.End) Activate(_items.Count - 1);
+            else return;
+
+            e.Handled = true;
         }
 
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
@@ -261,9 +493,20 @@ namespace Optimizer {
             DrawItem(g, p, MenuIndex, null, false);
 
             TabPage selected = _tabs != null ? _tabs.SelectedTab : null;
-            for (int i = 0; i < _items.Count; i++)
-                DrawItem(g, p, i, _items[i], _items[i] == selected);
+            GraphicsState listState = g.Save();
+            try
+            {
+                g.SetClip(ListViewportBounds);
+                for (int i = 0; i < _items.Count; i++)
+                {
+                    Rectangle item = ItemRect(i);
+                    if (item.Bottom <= ListTop || item.Top >= ListBottom) continue;
+                    DrawItem(g, p, i, _items[i], _items[i] == selected);
+                }
+            }
+            finally { g.Restore(listState); }
 
+            DrawScrollbar(g, p);
             using (Pen line = new Pen(p.Stroke))
                 g.DrawLine(line, Width - 1, 0, Width - 1, Height);
         }
@@ -690,6 +933,47 @@ namespace Optimizer {
                             float cy = y + h * 0.55f;
                             g.DrawLine(pen, cx, cy, cx, y + h * 0.34f);
                             g.DrawLine(pen, cx, cy, x + w * 0.72f, y + h * 0.66f);
+                        }
+                        break;
+                    case Glyph.Audit:
+                        {
+                            RectangleF sheet = new RectangleF(x + w * 0.2f, y + h * 0.16f, w * 0.6f, h * 0.78f);
+                            using (GraphicsPath sheetPath = Draw.RoundedRect(sheet, Draw.S(1.4f)))
+                                g.DrawPath(pen, sheetPath);
+                            using (GraphicsPath clipPath = Draw.RoundedRect(new RectangleF(x + w * 0.37f, y + 1, w * 0.26f, h * 0.22f), Draw.S(1.2f)))
+                                g.DrawPath(pen, clipPath);
+                            g.DrawLines(pen, new[] {
+                                new PointF(x + w * 0.31f, y + h * 0.43f),
+                                new PointF(x + w * 0.37f, y + h * 0.49f),
+                                new PointF(x + w * 0.47f, y + h * 0.36f) });
+                            g.DrawLine(pen, x + w * 0.53f, y + h * 0.43f, x + w * 0.7f, y + h * 0.43f);
+                            g.DrawLine(pen, x + w * 0.31f, y + h * 0.65f, x + w * 0.37f, y + h * 0.71f);
+                            g.DrawLine(pen, x + w * 0.37f, y + h * 0.71f, x + w * 0.47f, y + h * 0.59f);
+                            g.DrawLine(pen, x + w * 0.53f, y + h * 0.65f, x + w * 0.7f, y + h * 0.65f);
+                        }
+                        break;
+                    case Glyph.ActivityLog:
+                        {
+                            using (GraphicsPath pagePath = new GraphicsPath())
+                            {
+                                pagePath.AddLines(new[] {
+                                    new PointF(x + w * 0.24f, y + h * 0.08f),
+                                    new PointF(x + w * 0.62f, y + h * 0.08f),
+                                    new PointF(x + w * 0.8f, y + h * 0.27f),
+                                    new PointF(x + w * 0.8f, y + h * 0.92f),
+                                    new PointF(x + w * 0.24f, y + h * 0.92f),
+                                    new PointF(x + w * 0.24f, y + h * 0.08f) });
+                                pagePath.CloseFigure();
+                                g.DrawPath(pen, pagePath);
+                            }
+                            g.DrawLine(pen, x + w * 0.62f, y + h * 0.08f, x + w * 0.62f, y + h * 0.27f);
+                            g.DrawLine(pen, x + w * 0.62f, y + h * 0.27f, x + w * 0.8f, y + h * 0.27f);
+                            float[] rows = { 0.39f, 0.57f, 0.75f };
+                            foreach (float row in rows)
+                            {
+                                g.FillEllipse(brush, x + w * 0.32f, y + h * row, w * 0.08f, h * 0.08f);
+                                g.DrawLine(pen, x + w * 0.46f, y + h * (row + 0.04f), x + w * 0.71f, y + h * (row + 0.04f));
+                            }
                         }
                         break;
                     default:

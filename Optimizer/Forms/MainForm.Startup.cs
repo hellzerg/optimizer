@@ -23,7 +23,14 @@ namespace Optimizer {
             internal List<GPU> GPUs = new List<GPU>();
             internal List<Motherboard> Motherboards = new List<Motherboard>();
             internal List<Disk> Disks = new List<Disk>();
+            internal List<Volume> Volumes = new List<Volume>();
+            internal List<Volume> Opticals = new List<Volume>();
+            internal List<Volume> Removables = new List<Volume>();
+            internal List<NetworkDevice> PhysicalAdapters = new List<NetworkDevice>();
+            internal List<NetworkDevice> VirtualAdapters = new List<NetworkDevice>();
             internal List<AudioDevice> Audio = new List<AudioDevice>();
+            internal List<Keyboard> Keyboards = new List<Keyboard>();
+            internal List<PointingDevice> PointingDevices = new List<PointingDevice>();
 
             static T Safe<T>(Func<T> query, T fallback, string what) where T : class
             {
@@ -51,9 +58,19 @@ namespace Optimizer {
                 hw.Motherboards = Safe(IndiciumHelper.GetMotherboards, hw.Motherboards, "Motherboards");
                 hw.Disks = Safe(IndiciumHelper.GetDisks, hw.Disks, "Disks");
                 Safe(IndiciumHelper.GetVolumes, "Volumes");
+                hw.Volumes = Safe(() => new List<Volume>(IndiciumHelper.Volumes ?? new List<Volume>()), hw.Volumes, "VolumeSnapshot");
+                hw.Opticals = Safe(() => new List<Volume>(IndiciumHelper.Opticals ?? new List<Volume>()), hw.Opticals, "OpticalSnapshot");
+                hw.Removables = Safe(() => new List<Volume>(IndiciumHelper.Removables ?? new List<Volume>()), hw.Removables, "RemovableSnapshot");
+
                 Safe(IndiciumHelper.GetNetworkAdapters, "NetworkAdapters");
+                hw.PhysicalAdapters = Safe(() => new List<NetworkDevice>(IndiciumHelper.PhysicalAdapters ?? new List<NetworkDevice>()), hw.PhysicalAdapters, "PhysicalAdapterSnapshot");
+                hw.VirtualAdapters = Safe(() => new List<NetworkDevice>(IndiciumHelper.VirtualAdapters ?? new List<NetworkDevice>()), hw.VirtualAdapters, "VirtualAdapterSnapshot");
+
                 hw.Audio = Safe(IndiciumHelper.GetAudioDevices, hw.Audio, "Audio");
+
                 Safe(IndiciumHelper.GetPeripherals, "Peripherals");
+                hw.Keyboards = Safe(() => new List<Keyboard>(IndiciumHelper.Keyboards ?? new List<Keyboard>()), hw.Keyboards, "KeyboardSnapshot");
+                hw.PointingDevices = Safe(() => new List<PointingDevice>(IndiciumHelper.PointingDevices ?? new List<PointingDevice>()), hw.PointingDevices, "PointingDeviceSnapshot");
                 return hw;
             }
         }
@@ -88,11 +105,11 @@ namespace Optimizer {
                 {
                     try
                     {
-                        BuildHardwareTree(hw);
+                        BuildHardwareCards(hw);
                     }
                     catch (Exception ex)
                     {
-                        Logger.LogError("MainForm.BuildHardwareTree", ex.Message, ex.StackTrace);
+                        Logger.LogError("MainForm.BuildHardwareCards", ex.Message, ex.StackTrace);
                     }
                     finally
                     {
@@ -129,8 +146,8 @@ namespace Optimizer {
             }
             if (_hwLoadingText != null) _hwLoadingText.Text = T("hwLoading", "Inspecting hardware…");
 
-            specsTree.Visible = !loading;
-            hwDetailed.Enabled = !loading;
+            if (specsTree != null) specsTree.Visible = false;
+            if (_hardwareHost != null) _hardwareHost.Visible = !loading;
             btnCopyHW.Enabled = !loading;
             btnSaveHW.Enabled = !loading;
 

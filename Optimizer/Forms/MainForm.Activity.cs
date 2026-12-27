@@ -4,8 +4,10 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace Optimizer {
-    public sealed partial class MainForm {
+namespace Optimizer
+{
+    public sealed partial class MainForm
+    {
         TabPage activityTab;
         ActivityHistoryControl _activityHistory;
         readonly Dictionary<ToggleCard, ActivityLogScope> _toggleActivityScopes = new Dictionary<ToggleCard, ActivityLogScope>();
@@ -76,31 +78,40 @@ namespace Optimizer {
 
             RegisterToggleOptionMappings();
             foreach (ToggleCard toggle in EnumerateControls<ToggleCard>(tabCollection))
+                RegisterToggleActivityTracking(toggle);
+        }
+
+        // Keep activity registration idempotent and reusable by Auditing. This also covers
+        // controls added to a supported page after the initial form setup without creating
+        // a second activity scope or duplicate event subscriptions.
+        void RegisterToggleActivityTracking(ToggleCard toggle)
+        {
+            if (toggle == null || toggle.IsDisposed || _toggleTweakIds.ContainsKey(toggle)) return;
+
+            TabPage page = FindContainingTab(toggle);
+            if (page == null || IsExcludedActivityPage(toggle) ||
+                string.Equals(toggle.Name, "hwDetailed", StringComparison.OrdinalIgnoreCase)) return;
+
+            string category = page.Text;
+            string categoryId = CreateStableSlug(page.Name);
+            if (string.IsNullOrWhiteSpace(categoryId)) categoryId = CreateStableSlug(category);
+            if (string.IsNullOrWhiteSpace(categoryId)) categoryId = "general";
+            string controlId = CreateStableSlug(toggle.Name);
+            if (string.IsNullOrWhiteSpace(controlId)) controlId = CreateStableSlug(toggle.LabelText);
+            string tweakId = categoryId + "." + (string.IsNullOrWhiteSpace(controlId) ? "setting" : controlId);
+            _toggleTweakIds.Add(toggle, tweakId);
+
+            ActivityTweakRegistry.Register(new ActivityTweakDefinition
             {
-                TabPage page = FindContainingTab(toggle);
-                if (page == null || IsExcludedActivityPage(toggle) ||
-                    string.Equals(toggle.Name, "hwDetailed", StringComparison.OrdinalIgnoreCase)) continue;
+                Id = tweakId,
+                DisplayName = toggle.LabelText,
+                Description = toggle.Description,
+                Category = category
+            });
 
-                string category = page.Text;
-                string categoryId = CreateStableSlug(page.Name);
-                if (string.IsNullOrWhiteSpace(categoryId)) categoryId = CreateStableSlug(category);
-                if (string.IsNullOrWhiteSpace(categoryId)) categoryId = "general";
-                string controlId = CreateStableSlug(toggle.Name);
-                if (string.IsNullOrWhiteSpace(controlId)) controlId = CreateStableSlug(toggle.LabelText);
-                string tweakId = categoryId + "." + (string.IsNullOrWhiteSpace(controlId) ? "setting" : controlId);
-                _toggleTweakIds[toggle] = tweakId;
-                ActivityTweakRegistry.Register(new ActivityTweakDefinition
-                {
-                    Id = tweakId,
-                    DisplayName = toggle.LabelText,
-                    Description = toggle.Description,
-                    Category = category
-                });
-
-                toggle.ActivityActionStarting += Toggle_ActivityActionStarting;
-                toggle.ActivityActionCompleted += Toggle_ActivityActionCompleted;
-                toggle.EnableActivityTracking();
-            }
+            toggle.ActivityActionStarting += Toggle_ActivityActionStarting;
+            toggle.ActivityActionCompleted += Toggle_ActivityActionCompleted;
+            toggle.EnableActivityTracking();
         }
 
         void RegisterToggleOptionMappings()
@@ -302,6 +313,14 @@ namespace Optimizer {
             if (e != null && e.Exception == null && e.ResultingChecked != e.RequestedChecked)
                 ActivityLogService.MarkFailure("Toggle state", "The toggle ended in a different state than requested.");
             scope.Complete(e == null ? null : e.Exception, e == null ? (bool?)null : e.ResultingChecked);
+
+            TabPage page = FindContainingTab(toggle);
+            if (IsTweakAuditPage(page))
+            {
+                string tweakId;
+                if (_toggleTweakIds.TryGetValue(toggle, out tweakId))
+                    TweakAuditEngine.InvalidateBaseline(tweakId);
+            }
         }
 
         static string CreateStableSlug(string value)

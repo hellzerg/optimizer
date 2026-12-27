@@ -186,8 +186,12 @@ namespace Optimizer {
             ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\dmwappushservice", "Start", "4", RegistryValueKind.DWord);
             ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\DcpSvc", "Start", "4", RegistryValueKind.DWord);
 
-            Utilities.RunCommand("reg add \"HKLM\\Software\\Microsoft\\PolicyManager\\default\\WiFi\\AllowAutoConnectToWiFiSenseHotspots\" /v value /t REG_DWORD /d 0 /f");
-            Utilities.RunCommand("reg add \"HKLM\\Software\\Microsoft\\PolicyManager\\default\\WiFi\\AllowWiFiHotSpotReporting\" /v value /t REG_DWORD /d 0 /f");
+            ActivityRegistry.SetValue(
+                @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\PolicyManager\default\WiFi\AllowAutoConnectToWiFiSenseHotspots",
+                "value", 0, RegistryValueKind.DWord);
+            ActivityRegistry.SetValue(
+                @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\PolicyManager\default\WiFi\AllowWiFiHotSpotReporting",
+                "value", 0, RegistryValueKind.DWord);
 
             ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\AppCompat", "DisableEngine", 1, RegistryValueKind.DWord);
             ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\AppCompat", "SbEnable", 0, RegistryValueKind.DWord);
@@ -2182,7 +2186,9 @@ namespace Optimizer {
         {
             try
             {
-                Utilities.RunCommand("REG ADD \"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Blocked\" /V {7AD84985-87B4-4a16-BE58-8B72A5B390F7} /T REG_SZ /D \"Play to Menu\" /F");
+                ActivityRegistry.SetValue(
+                @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked",
+                "{7AD84985-87B4-4a16-BE58-8B72A5B390F7}", "Play to Menu", RegistryValueKind.String);
                 //Utilities.RestartExplorer();
             }
             catch (Exception ex)
@@ -2197,7 +2203,9 @@ namespace Optimizer {
         {
             try
             {
-                Utilities.RunCommand("REG Delete \"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Blocked\" /V {7AD84985-87B4-4a16-BE58-8B72A5B390F7} /F");
+                Utilities.TryDeleteRegistryValue(true,
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked",
+                "{7AD84985-87B4-4a16-BE58-8B72A5B390F7}");
                 //Utilities.RestartExplorer();
             }
             catch (Exception ex)
@@ -2524,12 +2532,13 @@ namespace Optimizer {
         {
             ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\NvTelemetryContainer", "Start", 4);
 
-            Utilities.RunCommand("schtasks.exe /change /tn NvTmRepOnLogon_{B2FE1952-0186-46C3-BAEC-A80AA35AC5B8} /disable");
-            Utilities.RunCommand("schtasks.exe /change /tn NvTmRep_{B2FE1952-0186-46C3-BAEC-A80AA35AC5B8} /disable");
-            Utilities.RunCommand("schtasks.exe /change /tn NvTmMon_{B2FE1952-0186-46C3-BAEC-A80AA35AC5B8} /disable");
-            Utilities.RunCommand("net.exe stop NvTelemetryContainer");
-            Utilities.RunCommand("sc.exe config NvTelemetryContainer start= disabled");
-            Utilities.RunCommand("sc.exe stop NvTelemetryContainer");
+            Utilities.SetScheduledTasksEnabled("Disable NVIDIA telemetry tasks", new[]
+            {
+                @"\NvTmRepOnLogon_{B2FE1952-0186-46C3-BAEC-A80AA35AC5B8}",
+                @"\NvTmRep_{B2FE1952-0186-46C3-BAEC-A80AA35AC5B8}",
+                @"\NvTmMon_{B2FE1952-0186-46C3-BAEC-A80AA35AC5B8}"
+            }, false, false);
+            Utilities.StopService("NvTelemetryContainer");
         }
 
         internal static void EnableNvidiaTelemetry()
@@ -2537,9 +2546,12 @@ namespace Optimizer {
             // Restore the NVIDIA service to its normal automatic startup configuration.
             Utilities.TrySetServiceStartupType("NvTelemetryContainer", 2);
 
-            Utilities.RunCommand("schtasks.exe /change /tn NvTmRepOnLogon_{B2FE1952-0186-46C3-BAEC-A80AA35AC5B8} /enable");
-            Utilities.RunCommand("schtasks.exe /change /tn NvTmRep_{B2FE1952-0186-46C3-BAEC-A80AA35AC5B8} /enable");
-            Utilities.RunCommand("schtasks.exe /change /tn NvTmMon_{B2FE1952-0186-46C3-BAEC-A80AA35AC5B8} /enable");
+            Utilities.SetScheduledTasksEnabled("Enable NVIDIA telemetry tasks", new[]
+            {
+                @"\NvTmRepOnLogon_{B2FE1952-0186-46C3-BAEC-A80AA35AC5B8}",
+                @"\NvTmRep_{B2FE1952-0186-46C3-BAEC-A80AA35AC5B8}",
+                @"\NvTmMon_{B2FE1952-0186-46C3-BAEC-A80AA35AC5B8}"
+            }, true, false);
             Utilities.StartService("NvTelemetryContainer");
         }
 
@@ -2573,8 +2585,11 @@ namespace Optimizer {
             ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Mozilla\Firefox", "DisableTelemetry", 1);
             ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Mozilla\Firefox", "DisableDefaultBrowserAgent", 1);
 
-            Utilities.RunCommand("schtasks.exe /change /disable /tn \"\\Mozilla\\Firefox Default Browser Agent 308046B0AF4A39CB\"");
-            Utilities.RunCommand("schtasks.exe /change /disable /tn \"\\Mozilla\\Firefox Default Browser Agent D2CEEC440E2074BD\"");
+            Utilities.SetScheduledTasksEnabled("Disable Firefox telemetry tasks", new[]
+            {
+                @"\Mozilla\Firefox Default Browser Agent 308046B0AF4A39CB",
+                @"\Mozilla\Firefox Default Browser Agent D2CEEC440E2074BD"
+            }, false, false);
         }
 
         internal static void EnableFirefoxTelemetry()
@@ -2582,8 +2597,11 @@ namespace Optimizer {
             Utilities.TryDeleteRegistryValue(true, @"SOFTWARE\Policies\Mozilla\Firefox", "DisableTelemetry");
             Utilities.TryDeleteRegistryValue(true, @"SOFTWARE\Policies\Mozilla\Firefox", "DisableDefaultBrowserAgent");
 
-            Utilities.RunCommand("schtasks.exe /change /enable /tn \"\\Mozilla\\Firefox Default Browser Agent 308046B0AF4A39CB\"");
-            Utilities.RunCommand("schtasks.exe /change /enable /tn \"\\Mozilla\\Firefox Default Browser Agent D2CEEC440E2074BD\"");
+            Utilities.SetScheduledTasksEnabled("Enable Firefox telemetry tasks", new[]
+            {
+                @"\Mozilla\Firefox Default Browser Agent 308046B0AF4A39CB",
+                @"\Mozilla\Firefox Default Browser Agent D2CEEC440E2074BD"
+            }, true, false);
         }
 
         // Actually useful for dual-booting machines

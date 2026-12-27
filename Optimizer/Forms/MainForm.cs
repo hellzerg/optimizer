@@ -1,4 +1,4 @@
-using Newtonsoft.Json;
+﻿using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -89,9 +89,6 @@ namespace Optimizer {
         List<string> _systemVariables = new List<string>();
 
         ColorOverrider _colorOverrider;
-
-        List<TreeNode> _hwDetailed;
-        TreeNode[] _hwSummarized;
 
         bool _cleanSelectAll = true;
 
@@ -1930,12 +1927,8 @@ namespace Optimizer {
                 GetPeripherals(hw);
                 GetOSInfo();
 
-                _hwDetailed = specsTree.Nodes.Cast<TreeNode>().ToList();
-                _hwSummarized = BuildHardwareSummaryNodes();
-
-                // Match the displayed tree to the toggle state. Summary is the default view.
-                specsTree.Nodes.Clear();
-                specsTree.Nodes.AddRange(hwDetailed.ToggleChecked ? _hwDetailed.ToArray() : _hwSummarized);
+                // The hardware UI always presents full device details; retain the legacy
+                // TreeView fallback in its expanded, fully detailed state as well.
                 specsTree.ExpandAll();
                 if (specsTree.Nodes.Count > 0) specsTree.Nodes[0].EnsureVisible();
             }
@@ -1943,62 +1936,6 @@ namespace Optimizer {
             {
                 specsTree.EndUpdate();
             }
-        }
-
-        private TreeNode[] BuildHardwareSummaryNodes()
-        {
-            TreeNode osNode = new TreeNode("Operating System");
-            osNode.Name = "os";
-            osNode.Tag = _primaryItemTag;
-            osNode.SelectedImageIndex = 8;
-            HardwareSummary.OSInfo.ForEach(x => osNode.Nodes.Add(x));
-
-            TreeNode cpuNode = new TreeNode("Processors");
-            cpuNode.Name = "scpu";
-            cpuNode.Tag = _primaryItemTag;
-            cpuNode.SelectedImageIndex = 0;
-            HardwareSummary.CPUs.ForEach(x => cpuNode.Nodes.Add(x));
-
-            TreeNode ramNode = new TreeNode("Memory");
-            ramNode.Name = "sram";
-            ramNode.Tag = _primaryItemTag;
-            ramNode.SelectedImageIndex = 1;
-            ramNode.Nodes.Add(HardwareSummary.TotalRAM);
-
-            TreeNode moboNode = new TreeNode("Motherboards");
-            moboNode.Name = "smobo";
-            moboNode.Tag = _primaryItemTag;
-            moboNode.SelectedImageIndex = 3;
-            HardwareSummary.Motherboards.ForEach(x => moboNode.Nodes.Add(x));
-
-            TreeNode gpuNode = new TreeNode("Graphics");
-            gpuNode.Name = "sgpu";
-            gpuNode.Tag = _primaryItemTag;
-            gpuNode.SelectedImageIndex = 2;
-            HardwareSummary.GPUs.ForEach(x => gpuNode.Nodes.Add(x));
-
-            TreeNode diskNode = new TreeNode("Disk Drives");
-            diskNode.Name = "sdisk";
-            diskNode.Tag = _primaryItemTag;
-            diskNode.SelectedImageIndex = 4;
-            HardwareSummary.Disks.ForEach(x => diskNode.Nodes.Add(x));
-
-            TreeNode networkNode = new TreeNode("Network Adapters");
-            networkNode.Name = "sinet";
-            networkNode.Tag = _primaryItemTag;
-            networkNode.SelectedImageIndex = 5;
-            HardwareSummary.NetworkAdapters.ForEach(x => networkNode.Nodes.Add(x));
-
-            TreeNode biosNode = new TreeNode("BIOS");
-            biosNode.Name = "bios";
-            biosNode.Tag = _primaryItemTag;
-            biosNode.SelectedImageIndex = 3;
-            HardwareSummary.BIOS.ForEach(x => biosNode.Nodes.Add(x));
-
-            return new TreeNode[]
-            {
-                osNode, cpuNode, ramNode, moboNode, gpuNode, diskNode, networkNode, biosNode
-            };
         }
 
         private void GetOSInfo()
@@ -3010,7 +2947,8 @@ namespace Optimizer {
             sidebarNav.SetGlyph(indiciumTab, SidebarNav.Glyph.Chip);
             sidebarNav.SetGlyph(integratorTab, SidebarNav.Glyph.Puzzle);
             sidebarNav.SetGlyph(profilesTab, SidebarNav.Glyph.Document);
-            sidebarNav.SetGlyph(activityTab, SidebarNav.Glyph.History);
+            sidebarNav.SetGlyph(activityTab, SidebarNav.Glyph.ActivityLog);
+            sidebarNav.SetGlyph(tweakAuditTab, SidebarNav.Glyph.Audit);
             sidebarNav.SetGlyph(optionsTab, SidebarNav.Glyph.Options);
 
             foreach (TabPage page in tabCollection.TabPages)
@@ -4795,15 +4733,13 @@ namespace Optimizer {
 
                 _skipOneDrive = false;
 
-                Task t = new Task(() => OptimizeHelper.UninstallOneDrive());
-                t.Start();
+                ActivityLogService.RunBackgroundOperation(() => OptimizeHelper.UninstallOneDrive(), "Uninstall OneDrive");
             }
             else
             {
                 if (_skipOneDrive) return;
 
-                Task t = new Task(() => OptimizeHelper.InstallOneDrive());
-                t.Start();
+                ActivityLogService.RunBackgroundOperation(() => OptimizeHelper.InstallOneDrive(), "Install OneDrive");
             }
 
             if (!_skipOneDrive) OptionsHelper.CurrentOptions.UninstallOneDrive = uODSw.ToggleChecked;
@@ -4866,13 +4802,11 @@ namespace Optimizer {
         {
             if (privacySw.ToggleChecked)
             {
-                Task t = new Task(() => OptimizeHelper.EnhancePrivacy());
-                t.Start();
+                ActivityLogService.RunBackgroundOperation(() => OptimizeHelper.EnhancePrivacy(), "Enhance Privacy");
             }
             else
             {
-                Task t = new Task(() => OptimizeHelper.CompromisePrivacy());
-                t.Start();
+                ActivityLogService.RunBackgroundOperation(() => OptimizeHelper.CompromisePrivacy(), "Restore Privacy Defaults");
             }
             OptionsHelper.CurrentOptions.DisablePrivacyOptions = privacySw.ToggleChecked;
             ShowRestartNeeded();
@@ -5604,28 +5538,6 @@ namespace Optimizer {
             CheckForUpdate();
         }
 
-        private void hwDetailed_ToggleClicked(object sender, EventArgs e)
-        {
-            if (_hwDetailed == null || _hwSummarized == null) return;
-
-            specsTree.BeginUpdate();
-            specsTree.Nodes.Clear();
-
-            if (hwDetailed.ToggleChecked)
-            {
-                specsTree.Nodes.AddRange(_hwDetailed.ToArray());
-            }
-            else
-            {
-                specsTree.Nodes.AddRange(_hwSummarized);
-            }
-
-            //TranslateIndicium();
-            specsTree.ExpandAll();
-            specsTree.EndUpdate();
-            if (specsTree.Nodes.Count > 0) specsTree.Nodes[0].EnsureVisible();
-        }
-
         private void trayHW_Click(object sender, EventArgs e)
         {
             tabCollection.SelectedTab = indiciumTab;
@@ -5636,14 +5548,16 @@ namespace Optimizer {
         {
             try
             {
-                Clipboard.SetText(specsTree.SelectedNode.Text);
+                string selected = _hardwareSelectedText ?? (specsTree.SelectedNode == null ? string.Empty : specsTree.SelectedNode.Text);
+                if (!string.IsNullOrWhiteSpace(selected)) Clipboard.SetText(selected);
             }
             catch { }
         }
 
         private void toolStripMenuItem2_Click(object sender, EventArgs e)
         {
-            if (specsTree.Nodes.Count > 0)
+            if (!string.IsNullOrWhiteSpace(_hardwareSelectedText)) Utilities.SearchWith(_hardwareSelectedText, false);
+            else if (specsTree.SelectedNode != null)
             {
                 Utilities.SearchWith(specsTree.SelectedNode.Text, false);
             }
@@ -5651,7 +5565,8 @@ namespace Optimizer {
 
         private void toolStripMenuItem3_Click(object sender, EventArgs e)
         {
-            if (specsTree.Nodes.Count > 0)
+            if (!string.IsNullOrWhiteSpace(_hardwareSelectedText)) Utilities.SearchWith(_hardwareSelectedText, true);
+            else if (specsTree.SelectedNode != null)
             {
                 Utilities.SearchWith(specsTree.SelectedNode.Text, true);
             }
@@ -5700,7 +5615,8 @@ namespace Optimizer {
         {
             try
             {
-                Clipboard.SetText(GetSpecsToString(specsTree));
+                string report = GetHardwareReport(_hardwareSnapshot);
+                if (!string.IsNullOrWhiteSpace(report)) Clipboard.SetText(report);
             }
             catch { }
         }
@@ -5712,7 +5628,7 @@ namespace Optimizer {
             d.Filter = "Text files (*.txt)|*.txt|All files (*.*)|*.*";
             d.FileName = $"Optimizer_Hardware_{Environment.MachineName}_{DateTime.Now.ToString("dd-MM-yyyy")}.txt";
 
-            if (d.ShowDialog() == DialogResult.OK) File.WriteAllText(d.FileName, GetSpecsToString(specsTree), Encoding.UTF8);
+            if (d.ShowDialog() == DialogResult.OK) File.WriteAllText(d.FileName, GetHardwareReport(_hardwareSnapshot), Encoding.UTF8);
         }
 
         private async Task<string> ParseChangelogAsync()

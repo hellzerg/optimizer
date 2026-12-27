@@ -4,12 +4,14 @@ using System;
 using System.Globalization;
 using System.Linq;
 
-namespace Optimizer {
+namespace Optimizer
+{
     /// <summary>
     /// Registry mutation facade. Calls are transparent when no audit scope is active; during an
     /// audited operation the previous and applied values are captured for conflict-safe restoration.
     /// </summary>
-    internal static class ActivityRegistry {
+    internal static class ActivityRegistry
+    {
         internal static void SetValue(string keyName, string valueName, object value)
         {
             if (!ActivityLogService.IsRecording)
@@ -29,7 +31,10 @@ namespace Optimizer {
             try
             {
                 Registry.SetValue(keyName, valueName, value);
-                RecordMutation(keyName, valueName, previous, CaptureValue(keyName, valueName), RegistryView.Default);
+                ActivityValueSnapshot applied = CaptureValue(keyName, valueName);
+                ActivityLogService.RecordAuditObservation(ActivityResourceType.RegistryValue, keyName, valueName,
+                    RegistryView.Default.ToString(), applied);
+                RecordMutation(keyName, valueName, previous, applied, RegistryView.Default);
             }
             catch (Exception ex)
             {
@@ -57,7 +62,10 @@ namespace Optimizer {
             try
             {
                 Registry.SetValue(keyName, valueName, value, valueKind);
-                RecordMutation(keyName, valueName, previous, CaptureValue(keyName, valueName), RegistryView.Default);
+                ActivityValueSnapshot applied = CaptureValue(keyName, valueName);
+                ActivityLogService.RecordAuditObservation(ActivityResourceType.RegistryValue, keyName, valueName,
+                    RegistryView.Default.ToString(), applied);
+                RecordMutation(keyName, valueName, previous, applied, RegistryView.Default);
             }
             catch (Exception ex)
             {
@@ -91,7 +99,10 @@ namespace Optimizer {
             try
             {
                 key.SetValue(valueName, value);
-                RecordMutation(keyPath, valueName, previous, CaptureValue(keyPath, valueName, effectiveView.ToString()), effectiveView);
+                ActivityValueSnapshot applied = CaptureValue(keyPath, valueName, effectiveView.ToString());
+                ActivityLogService.RecordAuditObservation(ActivityResourceType.RegistryValue, keyPath, valueName,
+                    effectiveView.ToString(), applied);
+                RecordMutation(keyPath, valueName, previous, applied, effectiveView);
             }
             catch (Exception ex)
             {
@@ -125,7 +136,10 @@ namespace Optimizer {
             try
             {
                 key.SetValue(valueName, value, valueKind);
-                RecordMutation(keyPath, valueName, previous, CaptureValue(keyPath, valueName, effectiveView.ToString()), effectiveView);
+                ActivityValueSnapshot applied = CaptureValue(keyPath, valueName, effectiveView.ToString());
+                ActivityLogService.RecordAuditObservation(ActivityResourceType.RegistryValue, keyPath, valueName,
+                    effectiveView.ToString(), applied);
+                RecordMutation(keyPath, valueName, previous, applied, effectiveView);
             }
             catch (Exception ex)
             {
@@ -167,7 +181,10 @@ namespace Optimizer {
             try
             {
                 key.DeleteValue(valueName, throwOnMissing);
-                RecordMutation(keyPath, valueName, previous, CaptureValue(keyPath, valueName, effectiveView.ToString()), effectiveView);
+                ActivityValueSnapshot applied = CaptureValue(keyPath, valueName, effectiveView.ToString());
+                ActivityLogService.RecordAuditObservation(ActivityResourceType.RegistryValue, keyPath, valueName,
+                    effectiveView.ToString(), applied);
+                RecordMutation(keyPath, valueName, previous, applied, effectiveView);
             }
             catch (Exception ex)
             {
@@ -189,6 +206,10 @@ namespace Optimizer {
             catch { }
 
             RegistryKey result = root.CreateSubKey(subKey);
+            string keyPath = GetKeyPath(result);
+            string view = GetEffectiveView(root, RegistryView.Default).ToString();
+            ActivityLogService.RecordAuditObservation(ActivityResourceType.RegistryKey, keyPath, string.Empty,
+                view, CaptureKey(keyPath, view));
             if (!existed)
                 ActivityLogService.MarkNonRestorable("Registry key creation", GetKeyPath(result),
                     "The operation created a registry key. Its complete original subtree was not captured, so automatic restoration is disabled for this activity.");
@@ -208,6 +229,10 @@ namespace Optimizer {
             catch { }
 
             RegistryKey result = root.CreateSubKey(subKey, permissionCheck);
+            string keyPath = GetKeyPath(result);
+            string view = GetEffectiveView(root, RegistryView.Default).ToString();
+            ActivityLogService.RecordAuditObservation(ActivityResourceType.RegistryKey, keyPath, string.Empty,
+                view, CaptureKey(keyPath, view));
             if (!existed)
                 ActivityLogService.MarkNonRestorable("Registry key creation", GetKeyPath(result),
                     "The operation created a registry key. Its complete original subtree was not captured, so automatic restoration is disabled for this activity.");
@@ -227,6 +252,10 @@ namespace Optimizer {
             catch { }
 
             RegistryKey result = root.CreateSubKey(subKey, writable);
+            string keyPath = GetKeyPath(result);
+            string view = GetEffectiveView(root, RegistryView.Default).ToString();
+            ActivityLogService.RecordAuditObservation(ActivityResourceType.RegistryKey, keyPath, string.Empty,
+                view, CaptureKey(keyPath, view));
             if (!existed)
                 ActivityLogService.MarkNonRestorable("Registry key creation", GetKeyPath(result),
                     "The operation created a registry key. Its complete original subtree was not captured, so automatic restoration is disabled for this activity.");
@@ -240,6 +269,12 @@ namespace Optimizer {
                 ActivityLogService.MarkNonRestorable("Registry key deletion", root.Name + "\\" + subKey,
                     "The operation deletes a registry key. Its full original subtree is not snapshotted, so automatic restoration is disabled.");
             root.DeleteSubKey(subKey, throwOnMissing);
+            if (ActivityLogService.IsRecording)
+            {
+                string keyPath = root.Name.TrimEnd('\\') + "\\" + subKey.Trim('\\');
+                ActivityLogService.RecordAuditObservation(ActivityResourceType.RegistryKey, keyPath, string.Empty,
+                    GetEffectiveView(root, RegistryView.Default).ToString(), CaptureKey(keyPath, GetEffectiveView(root, RegistryView.Default).ToString()));
+            }
         }
 
         internal static void DeleteSubKeyTree(RegistryKey root, string subKey, bool throwOnMissing)
@@ -249,6 +284,12 @@ namespace Optimizer {
                 ActivityLogService.MarkNonRestorable("Registry subtree deletion", root.Name + "\\" + subKey,
                     "The operation deletes a registry subtree. Its full original contents are not snapshotted, so automatic restoration is disabled.");
             root.DeleteSubKeyTree(subKey, throwOnMissing);
+            if (ActivityLogService.IsRecording)
+            {
+                string keyPath = root.Name.TrimEnd('\\') + "\\" + subKey.Trim('\\');
+                ActivityLogService.RecordAuditObservation(ActivityResourceType.RegistryKey, keyPath, string.Empty,
+                    GetEffectiveView(root, RegistryView.Default).ToString(), CaptureKey(keyPath, GetEffectiveView(root, RegistryView.Default).ToString()));
+            }
         }
 
         static bool SubKeyMayExist(RegistryKey root, string subKey)
@@ -261,6 +302,34 @@ namespace Optimizer {
             catch
             {
                 return true; // If existence cannot be inspected, remain conservative.
+            }
+        }
+
+        internal static ActivityValueSnapshot CaptureKey(string fullKeyPath, string registryViewName)
+        {
+            RegistryHive hive;
+            string subKey;
+            RegistryView registryView;
+            if (!TryResolveRoot(fullKeyPath, registryViewName, out hive, out subKey, out registryView)) return null;
+
+            try
+            {
+                using (RegistryKey root = RegistryKey.OpenBaseKey(hive, registryView))
+                using (RegistryKey key = string.IsNullOrEmpty(subKey) ? null : root.OpenSubKey(subKey, false))
+                {
+                    bool exists = string.IsNullOrEmpty(subKey) || key != null;
+                    return new ActivityValueSnapshot
+                    {
+                        KeyExists = exists,
+                        Exists = exists,
+                        Kind = "RegistryKey",
+                        Data = string.Empty
+                    };
+                }
+            }
+            catch
+            {
+                return null;
             }
         }
 

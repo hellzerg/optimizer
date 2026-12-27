@@ -169,6 +169,51 @@ namespace Optimizer {
             set { Toggle.Checked = value; }
         }
 
+        /// <summary>
+        /// Re-executes the existing ON handler without changing the checked state. This is used
+        /// by Tweak Audit so repairs follow exactly the same implementation and activity lifecycle
+        /// as the normal toggle action.
+        /// </summary>
+        internal void ReapplyCurrentState()
+        {
+            if (!Toggle.Checked)
+                throw new InvalidOperationException("The toggle must be ON before its current configuration can be reapplied.");
+            if (_toggleActionActive)
+                throw new InvalidOperationException("This toggle is already processing an action.");
+
+            bool current = Toggle.Checked;
+            ToggleActivityEventArgs activity = _activityTrackingEnabled
+                ? new ToggleActivityEventArgs(current, current, false)
+                : null;
+
+            _toggleActionActive = true;
+            try
+            {
+                if (activity != null)
+                    ActivityActionStarting?.Invoke(this, activity);
+                ToggleClicked?.Invoke(Toggle, EventArgs.Empty);
+            }
+            catch (Exception ex)
+            {
+                if (activity != null) activity.Exception = ex;
+                throw;
+            }
+            finally
+            {
+                _lastActivityChecked = Toggle.Checked;
+                if (activity != null)
+                {
+                    activity.ResultingChecked = Toggle.Checked;
+                    try { ActivityActionCompleted?.Invoke(this, activity); }
+                    finally { _toggleActionActive = false; }
+                }
+                else
+                {
+                    _toggleActionActive = false;
+                }
+            }
+        }
+
         /// <summary>Updates the visual state without treating it as a user action.</summary>
         public void SetToggleCheckedSilently(bool value)
         {

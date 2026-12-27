@@ -154,6 +154,7 @@
     <Compile Include="Activity\ActivityRegistry.cs" />
     <Compile Include="Activity\ActivityRestoreService.cs" />
     <Compile Include="Activity\ActivityTweakRegistry.cs" />
+    <Compile Include="Activity\TweakAuditEngine.cs" />
     <Compile Include="Controls\MoonCheck.cs">
       <SubType>Component</SubType>
     </Compile>
@@ -218,6 +219,10 @@
       <DependentUpon>MainForm.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Forms\MainForm.Hardware.cs">
+      <DependentUpon>MainForm.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Forms\MainForm.ModernTabs.cs">
       <DependentUpon>MainForm.cs</DependentUpon>
       <SubType>Form</SubType>
@@ -272,6 +277,9 @@
     </Compile>
     <Compile Include="Forms\MainForm.DiskActivity.cs">
       <DependentUpon>MainForm.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\MainForm.TweakAudit.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\MainForm.Activity.cs">
@@ -350,7 +358,6 @@
     <Compile Include="StartupApproval.cs" />
     <Compile Include="StartupHelper.cs" />
     <Compile Include="Models\StartupItem.cs" />
-    <Compile Include="Models\TelemetryData.cs" />
     <Compile Include="Models\UwpApp.cs" />
     <Compile Include="TokenPrivilegeHelper.cs" />
     <Compile Include="Utilities.cs" />

@@ -88,7 +88,7 @@ namespace Optimizer {
     }
 
     /// <summary>Plain auto-scrolling host that blends into its parent surface.</summary>
-    internal sealed class ScrollHost : Panel, IThemeable {
+    internal class ScrollHost : Panel, IThemeable {
         public ScrollHost()
         {
             AutoScroll = true;
@@ -99,6 +99,169 @@ namespace Optimizer {
         {
             BackColor = Parent != null ? Parent.BackColor : palette.WindowBg;
             ThemeManager.ThemeScrollbars(this);
+        }
+    }
+
+    /// <summary>
+    /// Double-buffered scroll host with eased wheel scrolling. Used by long, card-based views
+    /// where rebuilding and moving many child controls can otherwise make wheel scrolling feel abrupt.
+    /// </summary>
+    internal sealed class SmoothScrollHost : ScrollHost, IMessageFilter
+    {
+        const int WmMouseWheel = 0x020A;
+        readonly Timer _scrollTimer;
+        bool _messageFilterRegistered;
+        bool _timerDisposed;
+        int _targetScrollY;
+        double _wheelPixelRemainder;
+
+        internal SmoothScrollHost()
+        {
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.ResizeRedraw, true);
+            _scrollTimer = new Timer { Interval = 15 };
+            _scrollTimer.Tick += ScrollTimer_Tick;
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            if (!_messageFilterRegistered)
+            {
+                Application.AddMessageFilter(this);
+                _messageFilterRegistered = true;
+            }
+        }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            RemoveMessageFilter();
+            if (!_timerDisposed) _scrollTimer.Stop();
+            _wheelPixelRemainder = 0;
+            base.OnHandleDestroyed(e);
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (!Visible)
+            {
+                if (!_timerDisposed) _scrollTimer.Stop();
+                _wheelPixelRemainder = 0;
+                _targetScrollY = GetCurrentScrollY();
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && !_timerDisposed)
+            {
+                RemoveMessageFilter();
+                _scrollTimer.Stop();
+            }
+
+            try
+            {
+                base.Dispose(disposing);
+            }
+            finally
+            {
+                if (disposing && !_timerDisposed)
+                {
+                    _timerDisposed = true;
+                    _scrollTimer.Tick -= ScrollTimer_Tick;
+                    _scrollTimer.Dispose();
+                }
+            }
+        }
+
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (m.Msg != WmMouseWheel) return false;
+
+            Form owner = FindForm();
+            if (_timerDisposed || IsDisposed || Disposing || !IsHandleCreated ||
+                !Visible || !Enabled || !AutoScroll || owner == null || !owner.ContainsFocus ||
+                !RectangleToScreen(ClientRectangle).Contains(Control.MousePosition))
+                return false;
+
+            int delta = unchecked((short)((m.WParam.ToInt64() >> 16) & 0xffff));
+            if (delta == 0) return false;
+
+            int maximum = GetMaximumScrollY();
+            if (maximum <= 0) return false;
+
+            int lines = SystemInformation.MouseWheelScrollLines;
+            if (lines == 0) return true;
+
+            double distance = lines == -1
+                ? Math.Max(1, ClientSize.Height - Draw.SI(32))
+                : Math.Max(1, lines) * Draw.SI(24);
+            _wheelPixelRemainder += -(delta / 120.0) * distance;
+            int movement = (int)_wheelPixelRemainder;
+            if (movement == 0) return true;
+            _wheelPixelRemainder -= movement;
+
+            int current = GetCurrentScrollY();
+            int baseline = _scrollTimer.Enabled ? _targetScrollY : current;
+            _targetScrollY = ClampScroll(baseline + movement, maximum);
+            if (_targetScrollY == current)
+            {
+                _scrollTimer.Stop();
+                return true;
+            }
+
+            if (!_scrollTimer.Enabled) _scrollTimer.Start();
+            return true;
+        }
+
+        void ScrollTimer_Tick(object sender, EventArgs e)
+        {
+            if (_timerDisposed || IsDisposed || Disposing || !IsHandleCreated || !Visible)
+            {
+                if (!_timerDisposed) _scrollTimer.Stop();
+                return;
+            }
+
+            int current = GetCurrentScrollY();
+            _targetScrollY = ClampScroll(_targetScrollY, GetMaximumScrollY());
+            int distance = _targetScrollY - current;
+            if (distance == 0)
+            {
+                _scrollTimer.Stop();
+                return;
+            }
+
+            int step = Math.Max(1, (int)Math.Ceiling(Math.Abs(distance) * 0.32));
+            int next = current + (distance > 0 ? step : -step);
+            if ((distance > 0 && next > _targetScrollY) || (distance < 0 && next < _targetScrollY))
+                next = _targetScrollY;
+
+            int horizontal = Math.Max(0, -AutoScrollPosition.X);
+            AutoScrollPosition = new Point(horizontal, next);
+            if (next == _targetScrollY) _scrollTimer.Stop();
+        }
+
+        int GetCurrentScrollY()
+        {
+            return Math.Max(0, -AutoScrollPosition.Y);
+        }
+
+        int GetMaximumScrollY()
+        {
+            return Math.Max(0, VerticalScroll.Maximum - VerticalScroll.LargeChange + 1);
+        }
+
+        int ClampScroll(int value, int maximum)
+        {
+            return Math.Max(0, Math.Min(value, Math.Max(0, maximum)));
+        }
+
+        void RemoveMessageFilter()
+        {
+            if (!_messageFilterRegistered) return;
+            Application.RemoveMessageFilter(this);
+            _messageFilterRegistered = false;
         }
     }
 
