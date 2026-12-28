@@ -8,6 +8,7 @@ using System.Linq;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Reflection;
+using System.Text;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.ServiceProcess;
@@ -138,11 +139,12 @@ namespace Optimizer {
         //    ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Edge", "DownloadDirectory", path, RegistryValueKind.String);
         //}
 
-        internal static void SetScheduledTasksEnabled(string operation, string[] taskPaths, bool enabled, bool stopRunning)
+        internal static bool SetScheduledTasksEnabled(string operation, string[] taskPaths, bool enabled, bool stopRunning)
         {
-            if (taskPaths == null || taskPaths.Length == 0) return;
+            if (taskPaths == null || taskPaths.Length == 0) return true;
 
             object serviceObject = null;
+            bool succeeded = true;
             Dictionary<string, object> folders = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
             try
             {
@@ -161,6 +163,7 @@ namespace Optimizer {
                     if (separator < 0 || separator == taskPath.Length - 1)
                     {
                         MarkScheduledTaskFailure(operation, taskPath, "The scheduled task path is invalid.");
+                        succeeded = false;
                         continue;
                     }
 
@@ -205,6 +208,7 @@ namespace Optimizer {
                             catch (Exception ex)
                             {
                                 MarkScheduledTaskFailure(operation, taskPath + " (stop)", ex.Message);
+                                succeeded = false;
                             }
                         }
 
@@ -215,10 +219,16 @@ namespace Optimizer {
                             {
                                 task.Enabled = enabled;
                                 enabledStateVerified = Convert.ToBoolean(task.Enabled) == enabled;
+                                if (!enabledStateVerified)
+                                {
+                                    MarkScheduledTaskFailure(operation, taskPath + " (enable state)", "The Task Scheduler did not report the requested enabled state after the update.");
+                                    succeeded = false;
+                                }
                             }
                             catch (Exception ex)
                             {
                                 MarkScheduledTaskFailure(operation, taskPath + " (enable state)", ex.Message);
+                                succeeded = false;
                             }
                         }
 
@@ -250,11 +260,13 @@ namespace Optimizer {
                         else
                         {
                             MarkScheduledTaskFailure(operation, taskPath, ex.Message);
+                            succeeded = false;
                         }
                     }
                     catch (Exception ex)
                     {
                         MarkScheduledTaskFailure(operation, taskPath, ex.Message);
+                        succeeded = false;
                     }
                     finally
                     {
@@ -265,12 +277,14 @@ namespace Optimizer {
             catch (Exception ex)
             {
                 MarkScheduledTaskFailure(operation, "Task Scheduler", ex.Message);
+                succeeded = false;
             }
             finally
             {
                 foreach (object folder in folders.Values) ReleaseComObject(folder);
                 ReleaseComObject(serviceObject);
             }
+            return succeeded;
         }
 
         internal static void DeleteScheduledTasks(string operation, string[] taskPaths)
@@ -396,19 +410,37 @@ namespace Optimizer {
         internal static void Reboot()
         {
             OptionsHelper.SaveSettings();
-            Process.Start("shutdown.exe", "/r /t 0");
+            if (!StartProcess(SystemToolPath("shutdown.exe"), "/r", "/t", "0"))
+                Logger.LogError("Utilities.Reboot", "Windows shutdown could not be started.", string.Empty);
         }
 
-        internal static void DisableHibernation()
+        internal static bool DisableHibernation()
         {
-            Utilities.RunCommand("powercfg -h off");
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled", "0", RegistryValueKind.DWord);
+            if (ActivityLogService.IsRecording)
+                ActivityLogService.MarkNonRestorable("Power configuration", "Hibernation state", "The powercfg hibernation state is not captured in a reversible Activity History snapshot.");
+            ProcessExecutionResult result = RunProcess(SystemToolPath("powercfg.exe"), "-h", "off");
+            if (!result.Succeeded) return false;
+
+            try
+            {
+                ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled", 0, RegistryValueKind.DWord);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("Utilities.DisableHibernation", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording) ActivityLogService.MarkFailure("Disable hibernation", ex.Message);
+                return false;
+            }
         }
 
-        internal static void EnableHibernation()
+        internal static bool EnableHibernation()
         {
-            Utilities.TryDeleteRegistryValue(true, @"SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled");
-            Utilities.RunCommand("powercfg -h on");
+            if (ActivityLogService.IsRecording)
+                ActivityLogService.MarkNonRestorable("Power configuration", "Hibernation state", "The powercfg hibernation state is not captured in a reversible Activity History snapshot.");
+            ProcessExecutionResult result = RunProcess(SystemToolPath("powercfg.exe"), "-h", "on");
+            if (!result.Succeeded) return false;
+            return Utilities.TryDeleteRegistryValue(true, @"SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled");
         }
 
         internal static void ActivateMainForm()
@@ -552,9 +584,11 @@ namespace Optimizer {
             }
         }
 
-        internal static void EnableFirewall()
+        internal static bool EnableFirewall()
         {
-            RunCommand("netsh advfirewall set currentprofile state on");
+            if (ActivityLogService.IsRecording)
+                ActivityLogService.MarkNonRestorable("Firewall configuration", "Windows Defender Firewall current profile", "The previous firewall profile state is not captured for automatic restoration.");
+            return RunProcess(SystemToolPath("netsh.exe"), "advfirewall", "set", "currentprofile", "state", "on").Succeeded;
         }
 
         internal static void EnableCommandPrompt()
@@ -613,50 +647,216 @@ namespace Optimizer {
             }
         }
 
-        internal static void RunCommand(string command)
+        internal sealed class ProcessExecutionResult
         {
-            if (string.IsNullOrEmpty(command)) return;
-            if (ActivityLogService.IsRecording)
-                ActivityLogService.MarkNonRestorable("External command", command,
-                    "This action invokes an external Windows command. Its full side effects are not snapshotted, so automatic restoration is disabled.");
+            internal bool Started { get; set; }
+            internal bool TimedOut { get; set; }
+            internal int? ExitCode { get; set; }
+            internal string StandardOutput { get; set; }
+            internal string StandardError { get; set; }
+            internal Exception Exception { get; set; }
+            internal bool Succeeded { get { return Started && !TimedOut && Exception == null && ExitCode == 0; } }
 
-            using (Process p = new Process())
+            internal string FailureMessage
             {
-                p.StartInfo.WindowStyle = ProcessWindowStyle.Hidden;
-                p.StartInfo.FileName = "cmd.exe";
-                p.StartInfo.Arguments = "/C " + command;
-                p.StartInfo.CreateNoWindow = true;
+                get
+                {
+                    if (TimedOut) return "The process exceeded its execution timeout.";
+                    if (Exception != null) return Exception.Message;
+                    if (!Started) return "The process could not be started.";
+                    string details = string.IsNullOrWhiteSpace(StandardError) ? StandardOutput : StandardError;
+                    return "The process exited with code " + (ExitCode.HasValue ? ExitCode.Value.ToString() : "unknown") +
+                        (string.IsNullOrWhiteSpace(details) ? string.Empty : ": " + details.Trim());
+                }
+            }
+        }
 
-                try
+        const int DefaultProcessTimeoutMilliseconds = 60000;
+
+        internal static string SystemToolPath(string executableName)
+        {
+            if (string.IsNullOrWhiteSpace(executableName)) throw new ArgumentException("An executable name is required.", "executableName");
+            return Path.Combine(Environment.SystemDirectory, executableName);
+        }
+
+        internal static string JoinCommandLineArguments(IEnumerable<string> arguments)
+        {
+            return string.Join(" ", (arguments ?? Enumerable.Empty<string>()).Select(QuoteCommandLineArgument));
+        }
+
+        static string QuoteCommandLineArgument(string argument)
+        {
+            argument = argument ?? string.Empty;
+            StringBuilder quoted = new StringBuilder(argument.Length + 2);
+            quoted.Append('"');
+
+            int backslashCount = 0;
+            foreach (char character in argument)
+            {
+                if (character == '\\')
                 {
-                    if (!p.Start()) throw new InvalidOperationException("The command processor could not be started.");
-                    p.WaitForExit();
-                    if (p.ExitCode != 0)
+                    backslashCount++;
+                    continue;
+                }
+
+                if (character == '"')
+                {
+                    quoted.Append('\\', backslashCount * 2 + 1);
+                    quoted.Append('"');
+                }
+                else
+                {
+                    quoted.Append('\\', backslashCount);
+                    quoted.Append(character);
+                }
+
+                backslashCount = 0;
+            }
+
+            quoted.Append('\\', backslashCount * 2);
+            quoted.Append('"');
+            return quoted.ToString();
+        }
+
+        internal static ProcessExecutionResult RunProcess(string executable, params string[] arguments)
+        {
+            return RunProcess(executable, DefaultProcessTimeoutMilliseconds, arguments);
+        }
+
+        internal static ProcessExecutionResult RunProcess(string executable, int timeoutMilliseconds, params string[] arguments)
+        {
+            ProcessExecutionResult result = new ProcessExecutionResult
+            {
+                StandardOutput = string.Empty,
+                StandardError = string.Empty
+            };
+
+            if (string.IsNullOrWhiteSpace(executable))
+            {
+                result.Exception = new ArgumentException("An executable path is required.", "executable");
+                return result;
+            }
+            if (timeoutMilliseconds <= 0)
+            {
+                result.Exception = new ArgumentOutOfRangeException("timeoutMilliseconds");
+                return result;
+            }
+
+            StringBuilder standardOutput = new StringBuilder();
+            StringBuilder standardError = new StringBuilder();
+            object outputSync = new object();
+
+            try
+            {
+                using (Process process = new Process())
+                {
+                    process.StartInfo = new ProcessStartInfo
                     {
-                        string failure = "Command exited with code " + p.ExitCode + ": " + command;
-                        Logger.LogError("Utilities.RunCommand", failure, null);
-                        if (ActivityLogService.IsRecording)
-                            ActivityLogService.MarkFailure("External command", failure);
+                        FileName = executable,
+                        Arguments = JoinCommandLineArguments(arguments),
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        WindowStyle = ProcessWindowStyle.Hidden,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true
+                    };
+                    process.OutputDataReceived += (sender, eventArgs) =>
+                    {
+                        if (eventArgs.Data == null) return;
+                        lock (outputSync) standardOutput.AppendLine(eventArgs.Data);
+                    };
+                    process.ErrorDataReceived += (sender, eventArgs) =>
+                    {
+                        if (eventArgs.Data == null) return;
+                        lock (outputSync) standardError.AppendLine(eventArgs.Data);
+                    };
+
+                    if (!process.Start()) throw new InvalidOperationException("The process could not be started.");
+                    result.Started = true;
+                    process.BeginOutputReadLine();
+                    process.BeginErrorReadLine();
+
+                    bool exited = process.WaitForExit(timeoutMilliseconds);
+                    if (!exited)
+                    {
+                        result.TimedOut = true;
+                        try { process.Kill(); }
+                        catch (Exception killException)
+                        {
+                            Logger.LogError("Utilities.RunProcess.Kill", killException.Message, killException.StackTrace);
+                        }
+
+                        exited = process.WaitForExit(5000);
                     }
-                    p.Close();
+
+                    if (exited)
+                    {
+                        process.WaitForExit(); // Flush asynchronous output callbacks after exit.
+                        if (!result.TimedOut) result.ExitCode = process.ExitCode;
+                    }
                 }
-                catch (Exception ex)
+            }
+            catch (Exception ex)
+            {
+                result.Exception = ex;
+            }
+            finally
+            {
+                lock (outputSync)
                 {
-                    Logger.LogError("Utilities.RunCommand", ex.Message, ex.StackTrace);
-                    if (ActivityLogService.IsRecording)
-                        ActivityLogService.MarkFailure("External command", ex.Message);
+                    result.StandardOutput = standardOutput.ToString();
+                    result.StandardError = standardError.ToString();
                 }
+            }
+
+            if (!result.Succeeded)
+            {
+                string failure = result.FailureMessage;
+                Logger.LogError("Utilities.RunProcess | " + Path.GetFileName(executable), failure,
+                    result.Exception == null ? result.StandardError : result.Exception.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("External process " + Path.GetFileName(executable), failure);
+            }
+
+            return result;
+        }
+
+        internal static bool StartProcess(string executable, params string[] arguments)
+        {
+            if (string.IsNullOrWhiteSpace(executable)) return false;
+            try
+            {
+                ProcessStartInfo startInfo = new ProcessStartInfo
+                {
+                    FileName = executable,
+                    Arguments = JoinCommandLineArguments(arguments),
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                using (Process process = Process.Start(startInfo))
+                {
+                    return process != null;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("Utilities.StartProcess | " + Path.GetFileName(executable), ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Start process " + Path.GetFileName(executable), ex.Message);
+                return false;
             }
         }
 
         internal static void FindFile(string fileName)
         {
-            if (File.Exists(fileName)) Process.Start("explorer.exe", $"/select, \"{fileName}\"");
+            if (File.Exists(fileName))
+                StartProcess(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "/select,", fileName);
         }
 
         internal static void FindFolder(string folder)
         {
-            if (Directory.Exists(folder)) RunCommand($"explorer.exe \"{folder}\"");
+            if (Directory.Exists(folder))
+                StartProcess(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), folder);
         }
 
         internal static string GetShortcutTargetFile(string shortcutFilename)
@@ -835,50 +1035,30 @@ namespace Optimizer {
                 if (packageFiles.Length == 0)
                     throw new FileNotFoundException("No Group Policy Editor client packages were found.", packagesFolder);
 
-                string dismPath = Path.Combine(Environment.SystemDirectory, "dism.exe");
+                string dismPath = SystemToolPath("dism.exe");
                 foreach (string packageFile in packageFiles)
                 {
                     if (ActivityLogService.IsRecording)
                         ActivityLogService.MarkNonRestorable("DISM package installation", packageFile,
                             "DISM package installation changes the Windows component store and cannot be reversed by Optimizer.");
 
-                    try
+                    ProcessExecutionResult result = RunProcess(
+                        dismPath,
+                        300000,
+                        "/Online",
+                        "/NoRestart",
+                        "/Add-Package:" + packageFile);
+
+                    if (!result.Succeeded)
                     {
-                        using (Process process = new Process())
-                        {
-                            process.StartInfo.FileName = dismPath;
-                            process.StartInfo.Arguments = "/Online /NoRestart /Add-Package:\"" + packageFile + "\"";
-                            process.StartInfo.UseShellExecute = false;
-                            process.StartInfo.CreateNoWindow = true;
-                            process.StartInfo.WindowStyle = ProcessWindowStyle.Hidden;
-                            process.StartInfo.RedirectStandardOutput = true;
-                            process.StartInfo.RedirectStandardError = true;
-
-                            if (!process.Start())
-                                throw new InvalidOperationException("DISM could not be started for package " + packageFile + ".");
-
-                            Task<string> standardOutput = process.StandardOutput.ReadToEndAsync();
-                            Task<string> standardError = process.StandardError.ReadToEndAsync();
-                            process.WaitForExit();
-                            Task.WaitAll(standardOutput, standardError);
-
-                            if (process.ExitCode != 0)
-                            {
-                                string detail = standardError.Result.Trim();
-                                if (string.IsNullOrEmpty(detail)) detail = standardOutput.Result.Trim();
-                                string failure = "DISM exited with code " + process.ExitCode + " for package " + packageFile +
-                                    (string.IsNullOrEmpty(detail) ? "." : ": " + detail);
-                                Logger.LogError("Utilities.EnableGPEDitor", failure, null);
-                                if (ActivityLogService.IsRecording)
-                                    ActivityLogService.MarkFailure("Enable Group Policy Editor", failure);
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger.LogError("Utilities.EnableGPEDitor | " + packageFile, ex.Message, ex.StackTrace);
+                        string detail = string.IsNullOrWhiteSpace(result.StandardError)
+                            ? result.StandardOutput
+                            : result.StandardError;
+                        string failure = "DISM failed for package " + packageFile + ": " + result.FailureMessage +
+                            (string.IsNullOrWhiteSpace(detail) ? string.Empty : " " + detail.Trim());
+                        Logger.LogError("Utilities.EnableGPEDitor", failure, result.Exception == null ? string.Empty : result.Exception.StackTrace);
                         if (ActivityLogService.IsRecording)
-                            ActivityLogService.MarkFailure("Enable Group Policy Editor", packageFile + ": " + ex.Message);
+                            ActivityLogService.MarkFailure("Enable Group Policy Editor", failure);
                     }
                 }
             }
@@ -1274,21 +1454,24 @@ namespace Optimizer {
             catch { }
         }
 
-        internal static void EnableLoginVerbose()
+        internal static bool EnableLoginVerbose()
         {
             try
             {
                 ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "verbosestatus", 1, RegistryValueKind.DWord);
+                return true;
             }
             catch (Exception ex)
             {
                 Logger.LogError("Utilities.EnableLoginVerbose", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording) ActivityLogService.MarkFailure("Enable login verbose status", ex.Message);
+                return false;
             }
         }
 
-        internal static void DisableLoginVerbose()
+        internal static bool DisableLoginVerbose()
         {
-            Utilities.TryDeleteRegistryValue(true, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "verbosestatus");
+            return Utilities.TryDeleteRegistryValue(true, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "verbosestatus");
         }
 
         // [!!!]
@@ -1499,132 +1682,164 @@ namespace Optimizer {
             }
         }
 
-        internal static void DisableHPET()
+        internal static bool DisableHPET()
         {
-            Utilities.RunCommand("bcdedit /deletevalue useplatformclock");
-            Thread.Sleep(500);
-            Utilities.RunCommand("bcdedit /set disabledynamictick yes");
+            if (ActivityLogService.IsRecording)
+                ActivityLogService.MarkNonRestorable("Boot configuration", "HPET and dynamic tick settings", "BCD values are modified, but the complete previous boot configuration is not captured for automatic restoration.");
+            bool clockRemoved = DeleteBcdValueIfPresent("useplatformclock");
+            if (!clockRemoved) return false;
+
+            ProcessExecutionResult tickResult = RunProcess(SystemToolPath("bcdedit.exe"), "/set", "{current}", "disabledynamictick", "yes");
+            return tickResult.Succeeded;
         }
 
-        internal static void EnableHPET()
+        internal static bool EnableHPET()
         {
-            Utilities.RunCommand("bcdedit /deletevalue useplatformclock");
-            Utilities.RunCommand("bcdedit /deletevalue disabledynamictick");
+            if (ActivityLogService.IsRecording)
+                ActivityLogService.MarkNonRestorable("Boot configuration", "HPET and dynamic tick settings", "BCD values are modified, but the complete previous boot configuration is not captured for automatic restoration.");
+            bool clockRemoved = DeleteBcdValueIfPresent("useplatformclock");
+            bool tickRemoved = DeleteBcdValueIfPresent("disabledynamictick");
+            return clockRemoved && tickRemoved;
         }
 
-        internal static void RegisterAutoStart()
+        static bool DeleteBcdValueIfPresent(string valueName)
+        {
+            ProcessExecutionResult query = RunProcess(SystemToolPath("bcdedit.exe"), "/enum", "{current}");
+            if (!query.Succeeded) return false;
+
+            string output = (query.StandardOutput ?? string.Empty) + Environment.NewLine + (query.StandardError ?? string.Empty);
+            bool exists = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Any(line => line.TrimStart().StartsWith(valueName, StringComparison.OrdinalIgnoreCase));
+            if (!exists) return true;
+
+            return RunProcess(SystemToolPath("bcdedit.exe"), "/deletevalue", "{current}", valueName).Succeeded;
+        }
+
+        internal static bool RegisterAutoStart()
         {
             try
             {
-                using (RegistryKey k = Registry.CurrentUser.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", true))
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", true))
                 {
-                    ActivityRegistry.SetValue(k, "Optimizer", Assembly.GetEntryAssembly().Location);
+                    if (key == null) throw new InvalidOperationException("The current-user Run registry key could not be opened.");
+                    string executablePath = Assembly.GetEntryAssembly() == null ? null : Assembly.GetEntryAssembly().Location;
+                    if (string.IsNullOrWhiteSpace(executablePath))
+                        throw new InvalidOperationException("The Optimizer executable path could not be resolved.");
+                    ActivityRegistry.SetValue(key, "Optimizer", JoinCommandLineArguments(new[] { executablePath }));
                 }
+                return true;
             }
             catch (Exception ex)
             {
-                Logger.LogError("Utilities.AddToStartup", ex.Message, ex.StackTrace);
+                Logger.LogError("Utilities.RegisterAutoStart", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording) ActivityLogService.MarkFailure("Register Optimizer at startup", ex.Message);
+                return false;
             }
         }
 
-        internal static void UnregisterAutoStart()
+        internal static bool UnregisterAutoStart()
         {
             try
             {
-                using (RegistryKey k = Registry.CurrentUser.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", true))
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", true))
                 {
-                    ActivityRegistry.DeleteValue(k, "Optimizer", false);
+                    if (key == null) throw new InvalidOperationException("The current-user Run registry key could not be opened.");
+                    ActivityRegistry.DeleteValue(key, "Optimizer", false);
                 }
+                return true;
             }
             catch (Exception ex)
             {
-                Logger.LogError("Utilities.DeleteFromStartup", ex.Message, ex.StackTrace);
+                Logger.LogError("Utilities.UnregisterAutoStart", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording) ActivityLogService.MarkFailure("Unregister Optimizer at startup", ex.Message);
+                return false;
             }
         }
 
-        internal static void AllowProcessToRun(string pName)
+        internal static bool AllowProcessToRun(string pName)
         {
             try
             {
                 using (RegistryKey ifeo = Registry.LocalMachine.OpenSubKeyWritable(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion", RegistryRights.FullControl))
                 {
-                    if (ifeo == null) return;
+                    if (ifeo == null) return false;
 
                     if (ActivityLogService.IsRecording)
                         ActivityLogService.MarkNonRestorable("Registry security descriptor", ifeo.Name + @"\Image File Execution Options",
                             "This operation changes registry key permissions. The security descriptor is not captured, so the complete tweak state cannot be verified.");
                     ifeo.GrantFullControlOnSubKey("Image File Execution Options");
 
-                    using (RegistryKey k = ifeo.OpenSubKeyWritable("Image File Execution Options", RegistryRights.FullControl))
+                    using (RegistryKey key = ifeo.OpenSubKeyWritable("Image File Execution Options", RegistryRights.FullControl))
                     {
-                        if (k == null) return;
+                        if (key == null) return false;
 
-                        using (RegistryKey existingKey = k.OpenSubKey(pName, false))
+                        using (RegistryKey existingKey = key.OpenSubKey(pName, false))
                         {
-                            if (existingKey == null) return;
+                            if (existingKey == null) return true;
 
                             string debugger = existingKey.GetValue("Debugger", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
-                            if (!string.Equals(debugger, @"%windir%\System32\taskkill.exe", StringComparison.OrdinalIgnoreCase)) return;
+                            if (!string.Equals(debugger, @"%windir%\System32\taskkill.exe", StringComparison.OrdinalIgnoreCase))
+                                return string.IsNullOrEmpty(debugger);
                         }
 
                         if (ActivityLogService.IsRecording)
-                            ActivityLogService.MarkNonRestorable("Registry security descriptor", k.Name + @"\" + pName,
+                            ActivityLogService.MarkNonRestorable("Registry security descriptor", key.Name + @"\" + pName,
                                 "This operation changes registry key permissions. The security descriptor is not captured, so the complete tweak state cannot be verified.");
-                        k.GrantFullControlOnSubKey(pName);
+                        key.GrantFullControlOnSubKey(pName);
 
-                        bool removeKey;
-                        using (RegistryKey processKey = k.OpenSubKeyWritable(pName, RegistryRights.FullControl))
+                        using (RegistryKey processKey = key.OpenSubKeyWritable(pName, RegistryRights.FullControl))
                         {
-                            if (processKey == null) return;
+                            if (processKey == null) return false;
                             ActivityRegistry.DeleteValue(processKey, "Debugger", false);
-                            removeKey = processKey.ValueCount == 0 && processKey.SubKeyCount == 0;
                         }
 
-                        if (removeKey) ActivityRegistry.DeleteSubKey(k, pName, false);
+                        return true;
                     }
                 }
             }
             catch (Exception ex)
             {
                 Logger.LogError("Utilities.AllowProcessToRun", ex.Message, ex.StackTrace);
+                return false;
             }
         }
 
-        internal static void PreventProcessFromRunning(string pName)
+        internal static bool PreventProcessFromRunning(string pName)
         {
             try
             {
                 using (RegistryKey ifeo = Registry.LocalMachine.OpenSubKeyWritable(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion", RegistryRights.FullControl))
                 {
-                    if (ifeo == null) return;
+                    if (ifeo == null) return false;
 
                     if (ActivityLogService.IsRecording)
                         ActivityLogService.MarkNonRestorable("Registry security descriptor", ifeo.Name + @"\Image File Execution Options",
                             "This operation changes registry key permissions. The security descriptor is not captured, so the complete tweak state cannot be verified.");
                     ifeo.GrantFullControlOnSubKey("Image File Execution Options");
 
-                    using (RegistryKey k = ifeo.OpenSubKeyWritable("Image File Execution Options", RegistryRights.FullControl))
+                    using (RegistryKey key = ifeo.OpenSubKeyWritable("Image File Execution Options", RegistryRights.FullControl))
                     {
-                        if (k == null) return;
+                        if (key == null) return false;
 
-                        ActivityRegistry.CreateSubKey(k, pName);
+                        ActivityRegistry.CreateSubKey(key, pName);
                         if (ActivityLogService.IsRecording)
-                            ActivityLogService.MarkNonRestorable("Registry security descriptor", k.Name + @"\" + pName,
+                            ActivityLogService.MarkNonRestorable("Registry security descriptor", key.Name + @"\" + pName,
                                 "This operation changes registry key permissions. The security descriptor is not captured, so the complete tweak state cannot be verified.");
-                        k.GrantFullControlOnSubKey(pName);
+                        key.GrantFullControlOnSubKey(pName);
 
-                        using (RegistryKey f = k.OpenSubKeyWritable(pName, RegistryRights.FullControl))
+                        using (RegistryKey processKey = key.OpenSubKeyWritable(pName, RegistryRights.FullControl))
                         {
-                            if (f == null) return;
-
-                            ActivityRegistry.SetValue(f, "Debugger", @"%windir%\System32\taskkill.exe");
+                            if (processKey == null) return false;
+                            ActivityRegistry.SetValue(processKey, "Debugger", @"%windir%\System32\taskkill.exe");
                         }
                     }
                 }
+                return true;
             }
             catch (Exception ex)
             {
                 Logger.LogError("Utilities.PreventProcessFromRunning", ex.Message, ex.StackTrace);
+                return false;
             }
         }
 

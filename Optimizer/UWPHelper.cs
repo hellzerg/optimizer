@@ -5,6 +5,7 @@ using System.Collections.ObjectModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Management.Automation;
@@ -400,21 +401,45 @@ namespace Optimizer {
         /// <summary>Removes every installed architecture of the app for the current user. Returns true when an error occurred.</summary>
         internal static bool UninstallUWPApp(UwpApp app)
         {
-            bool failed = app.FullNames.Count == 0;
+            ActivityLogScope activity = ActivityLogService.BeginGroup(
+                "uwp.package.remove", "Remove packaged application",
+                "Attempted to remove a packaged application for the current Windows installation.",
+                "Applications", ActivityLogService.IsRecording ? "Programmatic" : "Manual");
+            Exception failure = null;
             try
             {
-                foreach (string fullName in app.FullNames)
+                ActivityLogService.MarkNonRestorable("Appx package removal", app == null ? "Packaged application" : app.Name,
+                    "Removing Appx packages is not automatically reversible. Optimizer does not retain package installation payloads or registration state.");
+                if (app == null) throw new ArgumentNullException("app");
+
+                bool failed = app.FullNames == null || app.FullNames.Count == 0;
+                if (!failed)
                 {
-                    if (!RemoveWithPackageManager(fullName)) failed = true;
+                    foreach (string fullName in app.FullNames)
+                    {
+                        if (!RemoveWithPackageManager(fullName)) failed = true;
+                    }
                 }
+
+                if (failed) failed = RemoveWithPowerShell(app.Name);
+                if (failed)
+                {
+                    failure = new InvalidOperationException("The packaged application could not be removed completely.");
+                    ActivityLogService.MarkFailure("Remove packaged application", failure.Message);
+                }
+                return failed;
             }
             catch (Exception ex)
             {
-                Logger.LogError("UWPHelper.UninstallUWPApp-WinRT", ex.Message, ex.StackTrace);
-                failed = true;
+                failure = ex;
+                ActivityLogService.MarkFailure("Remove packaged application", ex.Message);
+                Logger.LogError("UWPHelper.UninstallUWPApp", ex.Message, ex.StackTrace);
+                return true;
             }
-
-            return failed ? RemoveWithPowerShell(app.Name) : false;
+            finally
+            {
+                if (activity != null) activity.Complete(failure);
+            }
         }
 
         static bool RemoveWithPackageManager(string fullName)
@@ -427,8 +452,34 @@ namespace Optimizer {
             PropertyInfo status = asyncInfo.GetProperty("Status");
 
             string state;
+            Stopwatch timeout = Stopwatch.StartNew();
             while ((state = status.GetValue(operation, null).ToString()) == "Started")
             {
+                if (timeout.Elapsed >= TimeSpan.FromMinutes(2))
+                {
+                    try
+                    {
+                        asyncInfo.GetMethod("Cancel").Invoke(operation, null);
+                    }
+                    catch (Exception cancelException)
+                    {
+                        Logger.LogError("UWPHelper.RemovePackage.Cancel", fullName + ": " + cancelException.Message, cancelException.StackTrace);
+                    }
+
+                    Stopwatch cancellationTimeout = Stopwatch.StartNew();
+                    while ((state = status.GetValue(operation, null).ToString()) == "Started" &&
+                        cancellationTimeout.Elapsed < TimeSpan.FromSeconds(10))
+                    {
+                        Thread.Sleep(100);
+                    }
+
+                    string timeoutMessage = fullName + ": package removal exceeded the two-minute timeout. Final operation state: " + state + ".";
+                    Logger.LogError("UWPHelper.RemovePackage", timeoutMessage, string.Empty);
+                    if (string.Equals(state, "Started", StringComparison.OrdinalIgnoreCase))
+                        throw new TimeoutException(timeoutMessage);
+                    return false;
+                }
+
                 Thread.Sleep(100);
             }
 
@@ -443,31 +494,93 @@ namespace Optimizer {
         {
             using (PowerShell script = PowerShell.Create())
             {
-                script.AddScript(string.Format("Get-AppxPackage -AllUsers '{0}' | Remove-AppxPackage", appName));
-                script.Invoke();
-                return script.Streams.Error.Count > 0;
+                script.AddCommand("Get-AppxPackage");
+                script.AddParameter("AllUsers");
+                script.AddParameter("Name", appName);
+                script.AddCommand("Remove-AppxPackage");
 
-                // not working on Windows 7 anymore
-                //return script.HadErrors;
+                return !InvokePowerShellBounded(script, "UWPHelper.RemoveWithPowerShell");
+            }
+        }
+
+        static bool InvokePowerShellBounded(PowerShell script, string operation)
+        {
+            WaitHandle waitHandle = null;
+            try
+            {
+                IAsyncResult invocation = script.BeginInvoke();
+                waitHandle = invocation.AsyncWaitHandle;
+                if (!waitHandle.WaitOne(TimeSpan.FromMinutes(2)))
+                {
+                    try
+                    {
+                        script.Stop();
+                        waitHandle.WaitOne(TimeSpan.FromSeconds(5));
+                    }
+                    catch (Exception stopException)
+                    {
+                        Logger.LogError(operation + ".Stop", stopException.Message, stopException.StackTrace);
+                    }
+
+                    Logger.LogError(operation, "PowerShell execution exceeded the two-minute timeout.", string.Empty);
+                    return false;
+                }
+
+                script.EndInvoke(invocation);
+                foreach (ErrorRecord error in script.Streams.Error)
+                {
+                    string location = error.InvocationInfo == null ? string.Empty : error.InvocationInfo.PositionMessage;
+                    Logger.LogError(operation, error.ToString(), location);
+                }
+
+                return script.Streams.Error.Count == 0;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(operation, ex.Message, ex.StackTrace);
+                return false;
+            }
+            finally
+            {
+                if (waitHandle != null) waitHandle.Dispose();
             }
         }
 
         internal static bool RestoreAllUWPApps()
         {
-            string cmd = "Get-AppxPackage -AllUsers | Foreach {Add-AppxPackage -DisableDevelopmentMode -Register \"$($_.InstallLocation)\\AppXManifest.xml\"}";
-
-            using (PowerShell script = PowerShell.Create())
+            ActivityLogScope activity = ActivityLogService.BeginGroup(
+                "uwp.package.restore-all", "Restore built-in packaged applications",
+                "Attempted to re-register installed Appx packages using their existing manifests.",
+                "Applications", ActivityLogService.IsRecording ? "Programmatic" : "Manual");
+            Exception failure = null;
+            try
             {
-                script.AddScript(cmd);
-                script.Invoke();
+                ActivityLogService.MarkNonRestorable("Appx package re-registration", "Installed packaged applications",
+                    "Package re-registration can partially fail and does not capture each package's previous registration state.");
+                const string command = "Get-AppxPackage -AllUsers | Foreach {Add-AppxPackage -DisableDevelopmentMode -Register \"$($_.InstallLocation)\\AppXManifest.xml\"}";
 
-                foreach (ErrorRecord error in script.Streams.Error)
+                using (PowerShell script = PowerShell.Create())
                 {
-                    string location = error.InvocationInfo == null ? string.Empty : error.InvocationInfo.PositionMessage;
-                    Logger.LogError("UWPHelper.RestoreAllUWPApps", error.ToString(), location);
+                    script.AddScript(command);
+                    if (!InvokePowerShellBounded(script, "UWPHelper.RestoreAllUWPApps"))
+                    {
+                        failure = new InvalidOperationException("One or more packaged applications could not be re-registered, or the operation timed out.");
+                        ActivityLogService.MarkFailure("Restore packaged applications", failure.Message);
+                        return true;
+                    }
                 }
-
-                return script.Streams.Error.Count > 0;
+                return false;
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+                ActivityLogService.MarkFailure("Restore packaged applications", ex.Message);
+                Logger.LogError("UWPHelper.RestoreAllUWPApps", ex.Message, ex.StackTrace);
+                return true;
+            }
+            finally
+            {
+                if (activity != null) activity.Complete(failure);
             }
         }
     }

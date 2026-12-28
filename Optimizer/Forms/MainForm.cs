@@ -104,6 +104,7 @@ namespace Optimizer {
         bool _disableCleaner;
         bool _disableIntegrator;
         bool _disablePinger;
+        bool _syncingHostsReadOnly;
 
         private int GetItemPadding()
         {
@@ -601,15 +602,17 @@ namespace Optimizer {
 
         private void RegBackupSw_ToggleClicked(object sender, EventArgs e)
         {
-            if (regBackupSw.ToggleChecked)
+            bool requestedState = regBackupSw.ToggleChecked;
+            bool succeeded = requestedState
+                ? OptimizeHelper.EnablePeriodicRegistryBackup()
+                : OptimizeHelper.DisablePeriodicRegistryBackup();
+            if (!succeeded)
             {
-                OptimizeHelper.EnablePeriodicRegistryBackup();
+                regBackupSw.SetToggleCheckedSilently(!requestedState);
+                return;
             }
-            else
-            {
-                OptimizeHelper.DisablePeriodicRegistryBackup();
-            }
-            OptionsHelper.CurrentOptions.EnableRegistryBackups = regBackupSw.ToggleChecked;
+
+            OptionsHelper.CurrentOptions.EnableRegistryBackups = requestedState;
         }
 
         private void EnableUtcSw_ToggleClicked(object sender, EventArgs e)
@@ -733,28 +736,28 @@ namespace Optimizer {
 
         private void LoginVerboseSw_ToggleClicked(object sender, EventArgs e)
         {
-            if (loginVerboseSw.ToggleChecked)
+            bool requestedState = loginVerboseSw.ToggleChecked;
+            bool succeeded = requestedState ? Utilities.EnableLoginVerbose() : Utilities.DisableLoginVerbose();
+            if (!succeeded)
             {
-                Utilities.EnableLoginVerbose();
+                loginVerboseSw.SetToggleCheckedSilently(!requestedState);
+                return;
             }
-            else
-            {
-                Utilities.DisableLoginVerbose();
-            }
-            OptionsHelper.CurrentOptions.EnableLoginVerbose = loginVerboseSw.ToggleChecked;
+
+            OptionsHelper.CurrentOptions.EnableLoginVerbose = requestedState;
         }
 
         private void HpetSw_ToggleClicked(object sender, EventArgs e)
         {
-            if (hpetSw.ToggleChecked)
+            bool requestedState = hpetSw.ToggleChecked;
+            bool succeeded = requestedState ? Utilities.DisableHPET() : Utilities.EnableHPET();
+            if (!succeeded)
             {
-                Utilities.DisableHPET();
+                hpetSw.SetToggleCheckedSilently(!requestedState);
+                return;
             }
-            else
-            {
-                Utilities.EnableHPET();
-            }
-            OptionsHelper.CurrentOptions.DisableHPET = hpetSw.ToggleChecked;
+
+            OptionsHelper.CurrentOptions.DisableHPET = requestedState;
         }
 
         private void EdgeTelemetrySw_ToggleClicked(object sender, EventArgs e)
@@ -826,15 +829,17 @@ namespace Optimizer {
 
         private void NtfsStampSw_ToggleClicked(object sender, EventArgs e)
         {
-            if (ntfsStampSw.ToggleChecked)
+            bool requestedState = ntfsStampSw.ToggleChecked;
+            bool succeeded = requestedState
+                ? OptimizeHelper.DisableNTFSTimeStamp()
+                : OptimizeHelper.EnableNTFSTimeStamp();
+            if (!succeeded)
             {
-                OptimizeHelper.DisableNTFSTimeStamp();
+                ntfsStampSw.SetToggleCheckedSilently(!requestedState);
+                return;
             }
-            else
-            {
-                OptimizeHelper.EnableNTFSTimeStamp();
-            }
-            OptionsHelper.CurrentOptions.DisableNTFSTimeStamp = ntfsStampSw.ToggleChecked;
+
+            OptionsHelper.CurrentOptions.DisableNTFSTimeStamp = requestedState;
             ShowRestartNeeded();
         }
 
@@ -886,15 +891,15 @@ namespace Optimizer {
 
         private void HibernateSw_ToggleClicked(object sender, EventArgs e)
         {
-            if (hibernateSw.ToggleChecked)
+            bool requestedState = hibernateSw.ToggleChecked;
+            bool succeeded = requestedState ? Utilities.DisableHibernation() : Utilities.EnableHibernation();
+            if (!succeeded)
             {
-                Utilities.DisableHibernation();
+                hibernateSw.SetToggleCheckedSilently(!requestedState);
+                return;
             }
-            else
-            {
-                Utilities.EnableHibernation();
-            }
-            OptionsHelper.CurrentOptions.DisableHibernation = hibernateSw.ToggleChecked;
+
+            OptionsHelper.CurrentOptions.DisableHibernation = requestedState;
             ShowRestartNeeded();
         }
 
@@ -1764,32 +1769,48 @@ namespace Optimizer {
             linkDNSv6A.Text = v6.Length > 1 ? v6[1] : "-";
             if (_dnsCurrentCard != null) LayoutDnsTab();
         }
-        private void SetDNS(string[] v4, string[] v6)
+        private bool SetDNS(string[] v4, string[] v6)
         {
+            bool succeeded;
             if (chkAllNics.Checked)
             {
-                PingerHelper.SetDNSForAllNICs(v4, v6);
+                succeeded = PingerHelper.SetDNSForAllNICs(v4, v6);
+            }
+            else if (PingerHelper.NetworkAdapters != null && boxAdapter.SelectedIndex >= 0 &&
+                boxAdapter.SelectedIndex < PingerHelper.NetworkAdapters.Length)
+            {
+                succeeded = PingerHelper.SetDNS(PingerHelper.NetworkAdapters[boxAdapter.SelectedIndex].Name, v4, v6);
             }
             else
             {
-                PingerHelper.SetDNS(PingerHelper.NetworkAdapters[boxAdapter.SelectedIndex].Name, v4, v6);
+                return false;
             }
+
             PingerHelper.GetActiveNetworkAdapters();
             DisplayCurrentDNS();
+            return succeeded;
         }
 
-        private void ResetDNS()
+        private bool ResetDNS()
         {
+            bool succeeded;
             if (chkAllNics.Checked)
             {
-                PingerHelper.ResetDefaultDNSForAllNICs();
+                succeeded = PingerHelper.ResetDefaultDNSForAllNICs();
+            }
+            else if (PingerHelper.NetworkAdapters != null && boxAdapter.SelectedIndex >= 0 &&
+                boxAdapter.SelectedIndex < PingerHelper.NetworkAdapters.Length)
+            {
+                succeeded = PingerHelper.ResetDefaultDNS(PingerHelper.NetworkAdapters[boxAdapter.SelectedIndex].Name);
             }
             else
             {
-                PingerHelper.ResetDefaultDNS(PingerHelper.NetworkAdapters[boxAdapter.SelectedIndex].Name);
+                return false;
             }
+
             PingerHelper.GetActiveNetworkAdapters();
             DisplayCurrentDNS();
+            return succeeded;
         }
 
         private void ApplyCustomDNS()
@@ -1810,7 +1831,7 @@ namespace Optimizer {
                 return;
             }
 
-            SetDNS(customDns4, customDns6);
+            if (!SetDNS(customDns4, customDns6)) return;
 
             txtDns4A.Text = string.Empty;
             txtDns4B.Text = string.Empty;
@@ -2715,7 +2736,7 @@ namespace Optimizer {
             {
                 if (checkFirewall.Checked)
                 {
-                    Utilities.EnableFirewall();
+                    if (!Utilities.EnableFirewall()) throw new InvalidOperationException("Windows Firewall could not be enabled.");
                     changeDetected = true;
                 }
                 if (checkCommandPrompt.Checked)
@@ -4555,7 +4576,8 @@ namespace Optimizer {
 
         private void toggleSwitch4_Click(object sender, EventArgs e)
         {
-            if (systemRestoreSw.ToggleChecked)
+            bool requestedState = systemRestoreSw.ToggleChecked;
+            if (requestedState)
             {
                 if (FluentMessageBox.Show(OptionsHelper.TranslationList["systemRestoreM"].ToString(), "Optimizer", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.No)
                 {
@@ -4565,15 +4587,22 @@ namespace Optimizer {
                 }
 
                 _skipSystemRestore = false;
-                OptimizeHelper.DisableSystemRestore();
             }
-            else
+            else if (_skipSystemRestore)
             {
-                if (_skipSystemRestore) return;
-
-                OptimizeHelper.EnableSystemRestore();
+                return;
             }
-            if (!_skipSystemRestore) OptionsHelper.CurrentOptions.DisableSystemRestore = systemRestoreSw.ToggleChecked;
+
+            bool succeeded = requestedState
+                ? OptimizeHelper.DisableSystemRestore()
+                : OptimizeHelper.EnableSystemRestore();
+            if (!succeeded)
+            {
+                systemRestoreSw.SetToggleCheckedSilently(!requestedState);
+                return;
+            }
+
+            OptionsHelper.CurrentOptions.DisableSystemRestore = requestedState;
         }
 
         private void toggleSwitch5_Click(object sender, EventArgs e)
@@ -4643,15 +4672,17 @@ namespace Optimizer {
 
         private void toggleSwitch11_Click(object sender, EventArgs e)
         {
-            if (telemetryTasksSw.ToggleChecked)
+            bool requestedState = telemetryTasksSw.ToggleChecked;
+            bool succeeded = requestedState
+                ? OptimizeHelper.DisableTelemetryTasks()
+                : OptimizeHelper.EnableTelemetryTasks();
+            if (!succeeded)
             {
-                OptimizeHelper.DisableTelemetryTasks();
+                telemetryTasksSw.SetToggleCheckedSilently(!requestedState);
+                return;
             }
-            else
-            {
-                OptimizeHelper.EnableTelemetryTasks();
-            }
-            OptionsHelper.CurrentOptions.DisableTelemetryTasks = telemetryTasksSw.ToggleChecked;
+
+            OptionsHelper.CurrentOptions.DisableTelemetryTasks = requestedState;
         }
 
         private void DefenderTelemetrySw_ToggleClicked(object sender, EventArgs e)
@@ -4956,14 +4987,23 @@ namespace Optimizer {
 
         private void chkReadOnly_CheckedChanged(object sender, EventArgs e)
         {
-            HostsHelper.ReadOnly(chkReadOnly.Checked);
+            if (_syncingHostsReadOnly) return;
 
-            addHostB.Enabled = !chkReadOnly.Checked;
-            removeAllHostsB.Enabled = !chkReadOnly.Checked;
-            removeHostB.Enabled = !chkReadOnly.Checked;
-            linkRestoreDefault.Enabled = !chkReadOnly.Checked;
-            txtDomain.Enabled = !chkReadOnly.Checked;
-            txtIP.Enabled = !chkReadOnly.Checked;
+            bool requestedState = chkReadOnly.Checked;
+            if (!HostsHelper.ReadOnly(requestedState))
+            {
+                _syncingHostsReadOnly = true;
+                try { chkReadOnly.Checked = HostsHelper.GetReadOnly(); }
+                finally { _syncingHostsReadOnly = false; }
+            }
+
+            bool actualState = HostsHelper.GetReadOnly();
+            addHostB.Enabled = !actualState;
+            removeAllHostsB.Enabled = !actualState;
+            removeHostB.Enabled = !actualState;
+            linkRestoreDefault.Enabled = !actualState;
+            txtDomain.Enabled = !actualState;
+            txtIP.Enabled = !actualState;
 
             txtIP.Focus();
         }
@@ -5937,16 +5977,45 @@ namespace Optimizer {
 
         private void autoStartToggle_ToggleClicked(object sender, EventArgs e)
         {
-            OptionsHelper.CurrentOptions.AutoStart = autoStartToggle.ToggleChecked;
-            OptionsHelper.SaveSettings();
+            bool requestedState = autoStartToggle.ToggleChecked;
+            bool previousState = OptionsHelper.CurrentOptions.AutoStart;
+            ActivityLogScope activity = ActivityLogService.BeginGroup(
+                "settings.autostart", "Change Optimizer startup registration",
+                requestedState ? "Enable Optimizer automatic startup." : "Disable Optimizer automatic startup.",
+                "Settings", "Manual");
+            Exception failure = null;
 
-            if (OptionsHelper.CurrentOptions.AutoStart)
+            try
             {
-                Utilities.RegisterAutoStart();
+                bool changed = requestedState ? Utilities.RegisterAutoStart() : Utilities.UnregisterAutoStart();
+                if (!changed)
+                {
+                    failure = new InvalidOperationException("The Windows startup registration could not be updated.");
+                    ActivityLogService.MarkFailure("Change Optimizer startup registration", failure.Message);
+                    autoStartToggle.SetToggleCheckedSilently(previousState);
+                    return;
+                }
+
+                OptionsHelper.CurrentOptions.AutoStart = requestedState;
+                if (!OptionsHelper.SaveSettings())
+                    throw new InvalidOperationException("The startup preference could not be saved to the Optimizer settings file.");
             }
-            else
+            catch (Exception ex)
             {
-                Utilities.UnregisterAutoStart();
+                failure = ex;
+                bool rolledBack = previousState ? Utilities.RegisterAutoStart() : Utilities.UnregisterAutoStart();
+                if (rolledBack)
+                {
+                    OptionsHelper.CurrentOptions.AutoStart = previousState;
+                    autoStartToggle.SetToggleCheckedSilently(previousState);
+                }
+
+                ActivityLogService.MarkFailure("Save Optimizer startup preference", ex.Message);
+                Logger.LogError("MainForm.autoStartToggle_ToggleClicked", ex.Message, ex.StackTrace);
+            }
+            finally
+            {
+                if (activity != null) activity.Complete(failure);
             }
         }
 

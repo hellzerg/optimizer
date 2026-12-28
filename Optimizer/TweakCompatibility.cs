@@ -41,15 +41,16 @@ namespace Optimizer {
             "printSw", "faxSw", "stickySw", "smartScreenSw", "enableUtcSw", "mouseWheelSw",
             "officeTelemetrySw", "ffTelemetrySw", "chromeTelemetrySw", "nvidiaTelemetrySw", "vsSw",
             "telemetryTasksSw", "mediaSharingSw", "homegroupSw", "smb1Sw", "smb2Sw", "disableOneDriveSw",
-            "defenderTelemetrySw", "systemRestoreSw", "superfetchSw", "hibernateSw", "ntfsStampSw", "winSearchSw"
+            "defenderTelemetrySw", "systemRestoreSw", "superfetchSw", "hibernateSw", "ntfsStampSw", "winSearchSw",
+            "hpetSw", "loginVerboseSw", "regBackupSw"
         };
 
         static readonly HashSet<string> Windows10And11Settings = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
-            "oldExplorerSw", "hideWeatherSw", "hideSearchSw", "peopleSw", "longPathsSw", "tpmSw", "sensorSw", "uODSw",
+            "oldExplorerSw", "hideWeatherSw", "hideSearchSw", "peopleSw", "longPathsSw", "tpmSw", "sensorSw",
             "castSw", "oldMixerSw", "vbsSw", "classicPhotoViewerSw", "modernStandbySw",
             "telemetryServicesSw", "cortanaSw", "privacySw", "biometricsSw", "locationServicesSw", "newsInterestsSw",
             "adsSw", "edgeTelemetrySw", "edgeAiSw", "gameModeSw", "hagsSw", "xboxSw", "gameBarSw",
-            "inkSw", "spellSw", "ccSw", "autoUpdatesSw", "storeUpdatesSw", "insiderSw", "driversSw"
+            "inkSw", "spellSw", "ccSw", "autoUpdatesSw", "storeUpdatesSw", "insiderSw", "driversSw", "uODSw"
         };
 
         static readonly HashSet<string> Windows11Settings = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
@@ -105,6 +106,11 @@ namespace Optimizer {
             {
                 case "allTrayIconsSw":
                     return isWindows10 ? Supported() : NotApplicable(TweakCompatibilityReason.Windows10Only);
+
+                case "hpetSw":
+                case "loginVerboseSw":
+                case "regBackupSw":
+                    return Supported();
 
                 case "homegroupSw":
                     if (windows.OptimizerVersion == WindowsVersion.Windows7 || windows.OptimizerVersion == WindowsVersion.Windows8)

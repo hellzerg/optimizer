@@ -85,7 +85,7 @@ namespace Optimizer {
                 string file = Process.GetCurrentProcess().MainModule.FileName;
                 ProcessStartInfo p = new ProcessStartInfo(file);
                 p.Verb = "runas";
-                p.Arguments = string.Join(" ", switches);
+                p.Arguments = Utilities.JoinCommandLineArguments(switches);
                 Process.Start(p);
                 Environment.Exit(0);
                 return;
@@ -121,13 +121,13 @@ namespace Optimizer {
 
                 if (arg == "/disablehpet")
                 {
-                    Utilities.DisableHPET();
+                    RunHpetCommand(true);
                     Environment.Exit(0);
                     return;
                 }
                 if (arg == "/enablehpet")
                 {
-                    Utilities.EnableHPET();
+                    RunHpetCommand(false);
                     Environment.Exit(0);
                     return;
                 }
@@ -199,7 +199,7 @@ namespace Optimizer {
                 if (arg.StartsWith("/config="))
                 {
                     UNSAFE_MODE = true;
-                    string fileName = arg.Replace("/config=", string.Empty);
+                    string fileName = switches[0].Trim().Substring("/config=".Length);
 
                     if (!File.Exists(fileName))
                     {
@@ -242,9 +242,6 @@ namespace Optimizer {
 
         private static void LoadSettings()
         {
-            // for backward compatibility
-            OptionsHelper.LegacyCheck();
-
             // load settings, if there is no settings, load defaults
             try
             {
@@ -290,21 +287,77 @@ namespace Optimizer {
             }
         }
 
+
+        private static void RunHpetCommand(bool disable)
+        {
+            string operation = disable ? "Disable HPET" : "Enable HPET";
+            ActivityLogScope activity = ActivityLogService.BeginGroup(
+                disable ? "boot.hpet.disable" : "boot.hpet.enable",
+                operation,
+                disable ? "Updated HPET-related Windows boot configuration." : "Restored default HPET-related Windows boot configuration.",
+                "System",
+                "Command line");
+            Exception failure = null;
+
+            try
+            {
+                bool succeeded = disable ? Utilities.DisableHPET() : Utilities.EnableHPET();
+                if (!succeeded)
+                    throw new InvalidOperationException("The Windows boot configuration update did not complete successfully.");
+
+                ActivityLogService.MarkRestartRequired();
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+                ActivityLogService.MarkFailure(operation, ex.Message);
+                Logger.LogError("Program.RunHpetCommand", ex.Message, ex.StackTrace);
+            }
+            finally
+            {
+                if (activity != null) activity.Complete(failure);
+            }
+        }
+
         internal static void RestartInSafeMode()
         {
-            Utilities.RunCommand("bcdedit /set {current} safeboot Minimal");
+            ActivityLogScope activity = ActivityLogService.BeginGroup(
+                "system.boot.safe-mode", "Configure Safe Mode startup",
+                "Configured Windows to start in Safe Mode on the next boot.", "System", "Programmatic");
+            ActivityLogService.MarkNonRestorable("Boot configuration", "Windows Safe Mode setting", "The prior BCD configuration is not snapshotted for automatic restoration.");
+            Utilities.ProcessExecutionResult result = Utilities.RunProcess(
+                Utilities.SystemToolPath("bcdedit.exe"), "/set", "{current}", "safeboot", "Minimal");
+            if (!result.Succeeded)
+            {
+                if (activity != null) activity.Complete(result.Exception ?? new InvalidOperationException(result.FailureMessage));
+                return;
+            }
+
+            ActivityLogService.MarkRestartRequired();
+            if (activity != null) activity.Complete();
             Thread.Sleep(500);
             Utilities.Reboot();
-
             Environment.Exit(0);
         }
 
         internal static void RestartInNormalMode()
         {
-            Utilities.RunCommand("bcdedit /deletevalue {current} safeboot");
+            ActivityLogScope activity = ActivityLogService.BeginGroup(
+                "system.boot.normal-mode", "Restore normal startup",
+                "Removed the Safe Mode startup override from Windows Boot Configuration Data.", "System", "Programmatic");
+            ActivityLogService.MarkNonRestorable("Boot configuration", "Windows Safe Mode setting", "The prior BCD configuration is not snapshotted for automatic restoration.");
+            Utilities.ProcessExecutionResult result = Utilities.RunProcess(
+                Utilities.SystemToolPath("bcdedit.exe"), "/deletevalue", "{current}", "safeboot");
+            if (!result.Succeeded)
+            {
+                if (activity != null) activity.Complete(result.Exception ?? new InvalidOperationException(result.FailureMessage));
+                return;
+            }
+
+            ActivityLogService.MarkRestartRequired();
+            if (activity != null) activity.Complete();
             Thread.Sleep(500);
             Utilities.Reboot();
-
             Environment.Exit(0);
         }
 

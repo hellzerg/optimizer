@@ -24,41 +24,62 @@ namespace Optimizer {
         internal static void ProcessAllActions()
         {
             Logger.InitializeSilentReport();
+            ActivityLogScope activity = ActivityLogService.BeginGroup(
+                "configuration.apply", "Apply Optimizer configuration",
+                "Applied the requested settings from a silent configuration profile.",
+                "Configuration", "Silent/config");
+            Exception failure = null;
 
-            if (Utilities.CurrentWindowsVersion == WindowsVersion.Windows7)
+            try
             {
-                ProcessTweaksGeneral();
-                Logger.LogInfoSilent("Tweaks | Windows 7");
+                ActivityLogService.MarkNonRestorable("Silent configuration batch", "Windows configuration profile",
+                    "The profile can contain external commands, destructive cleanup and system changes that do not all expose complete restoration snapshots.");
+
+                if (Utilities.CurrentWindowsVersion == WindowsVersion.Windows7)
+                {
+                    ProcessTweaksGeneral();
+                    Logger.LogInfoSilent("Tweaks | Windows 7");
+                }
+                if (Utilities.CurrentWindowsVersion == WindowsVersion.Windows8)
+                {
+                    ProcessTweaksGeneral();
+                    ProcessTweaksWindows8();
+                    Logger.LogInfoSilent("Tweaks | Windows 8.1");
+                }
+                if (Utilities.CurrentWindowsVersion == WindowsVersion.Windows10)
+                {
+                    ProcessTweaksGeneral();
+                    ProcessTweaksWindows10();
+                    Logger.LogInfoSilent("Tweaks | Windows 10");
+                }
+                if (Utilities.CurrentWindowsVersion == WindowsVersion.Windows11)
+                {
+                    ProcessTweaksGeneral();
+                    ProcessTweaksWindows10();
+                    ProcessTweaksWindows11();
+                    Logger.LogInfoSilent("Tweaks | Windows 11");
+                }
+
+                ProcessAdvancedTweaks();
+                ProcessHosts();
+                ProcessPinger();
+                ProcessProcessControl();
+                ProcessIntegrator();
+                ProcessRegistryFix();
+                ProcessCleaner();
             }
-            if (Utilities.CurrentWindowsVersion == WindowsVersion.Windows8)
+            catch (Exception ex)
             {
-                ProcessTweaksGeneral();
-                ProcessTweaksWindows8();
-                Logger.LogInfoSilent("Tweaks | Windows 8.1");
+                failure = ex;
+                ActivityLogService.MarkFailure("Apply silent configuration", ex.Message);
+                Logger.LogError("SilentOps.ProcessAllActions", ex.Message, ex.StackTrace);
             }
-            if (Utilities.CurrentWindowsVersion == WindowsVersion.Windows10)
+            finally
             {
-                ProcessTweaksGeneral();
-                ProcessTweaksWindows10();
-                Logger.LogInfoSilent("Tweaks | Windows 10");
-            }
-            if (Utilities.CurrentWindowsVersion == WindowsVersion.Windows11)
-            {
-                ProcessTweaksGeneral();
-                ProcessTweaksWindows10();
-                ProcessTweaksWindows11();
-                Logger.LogInfoSilent("Tweaks | Windows 11");
+                if (activity != null) activity.Complete(failure);
             }
 
-            ProcessAdvancedTweaks();
-            ProcessHosts();
-            ProcessPinger();
-            ProcessProcessControl();
-            ProcessIntegrator();
-            ProcessRegistryFix();
-            ProcessCleaner();
             Logger.GenerateSilentReport();
-
             ProcessPostAction();
         }
 
@@ -228,58 +249,47 @@ namespace Optimizer {
 
                 if (atLeastOnePrimary4 && atLeastOnePrimary6 && notEmptyDNS4 && notEmptyDNS6)
                 {
-                    PingerHelper.SetDNSForAllNICs(CurrentSilentConfig.Pinger.CustomDNSv4, CurrentSilentConfig.Pinger.CustomDNSv6);
-                    Logger.LogInfoSilent("Pinger | Set DNS to custom:");
-                    Logger.LogInfoSilent($"Pinger | IPv4: {string.Join(", ", CurrentSilentConfig.Pinger.CustomDNSv4)}");
-                    Logger.LogInfoSilent($"Pinger | IPv6: {string.Join(", ", CurrentSilentConfig.Pinger.CustomDNSv6)}");
+                    bool succeeded = PingerHelper.SetDNSForAllNICs(CurrentSilentConfig.Pinger.CustomDNSv4, CurrentSilentConfig.Pinger.CustomDNSv6);
+                    if (succeeded)
+                    {
+                        Logger.LogInfoSilent("Pinger | Set DNS to custom:");
+                        Logger.LogInfoSilent($"Pinger | IPv4: {string.Join(", ", CurrentSilentConfig.Pinger.CustomDNSv4)}");
+                        Logger.LogInfoSilent($"Pinger | IPv6: {string.Join(", ", CurrentSilentConfig.Pinger.CustomDNSv6)}");
+                    }
+                    else ActivityLogService.MarkFailure("Apply custom DNS configuration", "One or more network adapters could not be updated.");
                 }
             }
 
             if (!string.IsNullOrEmpty(dnsOption) && PingerHelper.DNSOptions.Contains(dnsOption))
             {
+                bool succeeded = false;
                 if (dnsOption == Constants.AutomaticDNS)
-                {
-                    PingerHelper.ResetDefaultDNSForAllNICs();
-                }
-                if (dnsOption == Constants.CloudflareDNS)
-                {
-                    PingerHelper.SetDNSForAllNICs(PingerHelper.CloudflareDNSv4, PingerHelper.CloudflareDNSv6);
-                }
-                if (dnsOption == Constants.OpenDNS)
-                {
-                    PingerHelper.SetDNSForAllNICs(PingerHelper.OpenDNSv4, PingerHelper.OpenDNSv6);
-                }
-                if (dnsOption == Constants.Quad9DNS)
-                {
-                    PingerHelper.SetDNSForAllNICs(PingerHelper.Quad9DNSv4, PingerHelper.Quad9DNSv6);
-                }
-                if (dnsOption == Constants.GoogleDNS)
-                {
-                    PingerHelper.SetDNSForAllNICs(PingerHelper.GoogleDNSv4, PingerHelper.GoogleDNSv6);
-                }
-                if (dnsOption == Constants.AlternateDNS)
-                {
-                    PingerHelper.SetDNSForAllNICs(PingerHelper.AlternateDNSv4, PingerHelper.AlternateDNSv6);
-                }
-                if (dnsOption == Constants.AdguardDNS)
-                {
-                    PingerHelper.SetDNSForAllNICs(PingerHelper.AdguardDNSv4, PingerHelper.AdguardDNSv6);
-                }
-                if (dnsOption == Constants.CleanBrowsingDNS)
-                {
-                    PingerHelper.SetDNSForAllNICs(PingerHelper.CleanBrowsingDNSv4, PingerHelper.CleanBrowsingDNSv6);
-                }
-                if (dnsOption == Constants.CleanBrowsingAdultFilterDNS)
-                {
-                    PingerHelper.SetDNSForAllNICs(PingerHelper.CleanBrowsingAdultDNSv4, PingerHelper.CleanBrowsingAdultDNSv6);
-                }
-                Logger.LogInfoSilent($"Pinger | Set DNS to: {dnsOption}");
+                    succeeded = PingerHelper.ResetDefaultDNSForAllNICs();
+                else if (dnsOption == Constants.CloudflareDNS)
+                    succeeded = PingerHelper.SetDNSForAllNICs(PingerHelper.CloudflareDNSv4, PingerHelper.CloudflareDNSv6);
+                else if (dnsOption == Constants.OpenDNS)
+                    succeeded = PingerHelper.SetDNSForAllNICs(PingerHelper.OpenDNSv4, PingerHelper.OpenDNSv6);
+                else if (dnsOption == Constants.Quad9DNS)
+                    succeeded = PingerHelper.SetDNSForAllNICs(PingerHelper.Quad9DNSv4, PingerHelper.Quad9DNSv6);
+                else if (dnsOption == Constants.GoogleDNS)
+                    succeeded = PingerHelper.SetDNSForAllNICs(PingerHelper.GoogleDNSv4, PingerHelper.GoogleDNSv6);
+                else if (dnsOption == Constants.AlternateDNS)
+                    succeeded = PingerHelper.SetDNSForAllNICs(PingerHelper.AlternateDNSv4, PingerHelper.AlternateDNSv6);
+                else if (dnsOption == Constants.AdguardDNS)
+                    succeeded = PingerHelper.SetDNSForAllNICs(PingerHelper.AdguardDNSv4, PingerHelper.AdguardDNSv6);
+                else if (dnsOption == Constants.CleanBrowsingDNS)
+                    succeeded = PingerHelper.SetDNSForAllNICs(PingerHelper.CleanBrowsingDNSv4, PingerHelper.CleanBrowsingDNSv6);
+                else if (dnsOption == Constants.CleanBrowsingAdultFilterDNS)
+                    succeeded = PingerHelper.SetDNSForAllNICs(PingerHelper.CleanBrowsingAdultDNSv4, PingerHelper.CleanBrowsingAdultDNSv6);
+
+                if (succeeded) Logger.LogInfoSilent("Pinger | Set DNS to: " + dnsOption);
+                else ActivityLogService.MarkFailure("Apply DNS provider", "The DNS provider configuration was not fully applied: " + dnsOption);
             }
             if (CurrentSilentConfig.Pinger.FlushDnsCache.HasValue &&
                 CurrentSilentConfig.Pinger.FlushDnsCache.Value == true)
             {
-                PingerHelper.FlushDNSCache();
-                Logger.LogInfoSilent($"Pinger | Flush DNS cache");
+                if (PingerHelper.FlushDNSCache()) Logger.LogInfoSilent("Pinger | Flush DNS cache");
+                else ActivityLogService.MarkFailure("Flush DNS cache", "The DNS resolver cache could not be flushed.");
             }
         }
 
@@ -341,8 +351,8 @@ namespace Optimizer {
             if (CurrentSilentConfig.RegistryFix.WindowsFirewall.HasValue &&
                 CurrentSilentConfig.RegistryFix.WindowsFirewall.Value == true)
             {
-                Utilities.EnableFirewall();
-                Logger.LogInfoSilent($"RegistryFix | EnableFirewall");
+                if (Utilities.EnableFirewall()) Logger.LogInfoSilent("RegistryFix | EnableFirewall");
+                else ActivityLogService.MarkFailure("Enable Windows Firewall", "netsh did not report success.");
             }
             if (CurrentSilentConfig.RegistryFix.RegistryEditor.HasValue &&
                 CurrentSilentConfig.RegistryFix.RegistryEditor.Value == true)
@@ -401,40 +411,28 @@ namespace Optimizer {
 
             if (CurrentSilentConfig.AdvancedTweaks.DisableHPET.HasValue)
             {
-                if (CurrentSilentConfig.AdvancedTweaks.DisableHPET.Value)
-                {
-                    Utilities.DisableHPET();
-                }
-                else
-                {
-                    Utilities.EnableHPET();
-                }
-                OptionsHelper.CurrentOptions.DisableHPET = CurrentSilentConfig.AdvancedTweaks.DisableHPET.Value;
+                bool requestedState = CurrentSilentConfig.AdvancedTweaks.DisableHPET.Value;
+                bool completed = requestedState ? Utilities.DisableHPET() : Utilities.EnableHPET();
+                if (completed) OptionsHelper.CurrentOptions.DisableHPET = requestedState;
+                else ActivityLogService.MarkFailure("Apply HPET configuration", "The boot configuration update did not complete successfully.");
             }
 
             if (CurrentSilentConfig.AdvancedTweaks.EnableLoginVerbose.HasValue)
             {
-                if (CurrentSilentConfig.AdvancedTweaks.EnableLoginVerbose.Value)
-                {
-                    Utilities.EnableLoginVerbose();
-                }
-                else
-                {
-                    Utilities.DisableLoginVerbose();
-                }
-                OptionsHelper.CurrentOptions.EnableLoginVerbose = CurrentSilentConfig.AdvancedTweaks.EnableLoginVerbose.Value;
+                bool requestedState = CurrentSilentConfig.AdvancedTweaks.EnableLoginVerbose.Value;
+                bool completed = requestedState ? Utilities.EnableLoginVerbose() : Utilities.DisableLoginVerbose();
+                if (completed) OptionsHelper.CurrentOptions.EnableLoginVerbose = requestedState;
+                else ActivityLogService.MarkFailure("Apply login verbose status", "The registry update did not complete successfully.");
             }
 
             if (CurrentSilentConfig.AdvancedTweaks.EnableRegistryBackups.HasValue)
             {
-                if (CurrentSilentConfig.AdvancedTweaks.EnableRegistryBackups.Value)
-                {
-                    OptimizeHelper.EnablePeriodicRegistryBackup();
-                }
-                else
-                {
-                    OptimizeHelper.DisablePeriodicRegistryBackup();
-                }
+                bool requestedState = CurrentSilentConfig.AdvancedTweaks.EnableRegistryBackups.Value;
+                bool completed = requestedState
+                    ? OptimizeHelper.EnablePeriodicRegistryBackup()
+                    : OptimizeHelper.DisablePeriodicRegistryBackup();
+                if (completed) OptionsHelper.CurrentOptions.EnableRegistryBackups = requestedState;
+                else ActivityLogService.MarkFailure("Apply periodic registry backups", "The registry backup setting could not be updated.");
             }
         }
 
@@ -470,15 +468,12 @@ namespace Optimizer {
 
             if (CurrentSilentConfig.Tweaks.DisableSystemRestore.HasValue)
             {
-                if (CurrentSilentConfig.Tweaks.DisableSystemRestore.Value)
-                {
-                    OptimizeHelper.DisableSystemRestore();
-                }
-                else
-                {
-                    OptimizeHelper.EnableSystemRestore();
-                }
-                OptionsHelper.CurrentOptions.DisableSystemRestore = CurrentSilentConfig.Tweaks.DisableSystemRestore.Value;
+                bool requestedState = CurrentSilentConfig.Tweaks.DisableSystemRestore.Value;
+                bool completed = requestedState
+                    ? OptimizeHelper.DisableSystemRestore()
+                    : OptimizeHelper.EnableSystemRestore();
+                if (completed) OptionsHelper.CurrentOptions.DisableSystemRestore = requestedState;
+                else ActivityLogService.MarkFailure("Apply System Restore configuration", "The System Restore configuration update did not complete successfully.");
             }
 
             if (CurrentSilentConfig.Tweaks.DisablePrintService.HasValue)
@@ -561,15 +556,12 @@ namespace Optimizer {
 
             if (CurrentSilentConfig.Tweaks.DisableTelemetryTasks.HasValue)
             {
-                if (CurrentSilentConfig.Tweaks.DisableTelemetryTasks.Value)
-                {
-                    OptimizeHelper.DisableTelemetryTasks();
-                }
-                else
-                {
-                    OptimizeHelper.EnableTelemetryTasks();
-                }
-                OptionsHelper.CurrentOptions.DisableTelemetryTasks = CurrentSilentConfig.Tweaks.DisableTelemetryTasks.Value;
+                bool requestedState = CurrentSilentConfig.Tweaks.DisableTelemetryTasks.Value;
+                bool completed = requestedState
+                    ? OptimizeHelper.DisableTelemetryTasks()
+                    : OptimizeHelper.EnableTelemetryTasks();
+                if (completed) OptionsHelper.CurrentOptions.DisableTelemetryTasks = requestedState;
+                else ActivityLogService.MarkFailure("Apply telemetry scheduled-task configuration", "The telemetry task permissions or registry settings could not be updated completely.");
             }
 
             if (CurrentSilentConfig.Tweaks.DisableOffice2016Telemetry.HasValue)
@@ -639,15 +631,10 @@ namespace Optimizer {
 
             if (CurrentSilentConfig.Tweaks.DisableHibernation.HasValue)
             {
-                if (CurrentSilentConfig.Tweaks.DisableHibernation.Value)
-                {
-                    Utilities.DisableHibernation();
-                }
-                else
-                {
-                    Utilities.EnableHibernation();
-                }
-                OptionsHelper.CurrentOptions.DisableHibernation = CurrentSilentConfig.Tweaks.DisableHibernation.Value;
+                bool requestedState = CurrentSilentConfig.Tweaks.DisableHibernation.Value;
+                bool completed = requestedState ? Utilities.DisableHibernation() : Utilities.EnableHibernation();
+                if (completed) OptionsHelper.CurrentOptions.DisableHibernation = requestedState;
+                else ActivityLogService.MarkFailure("Apply hibernation configuration", "The power configuration update did not complete successfully.");
             }
 
             if (CurrentSilentConfig.Tweaks.DisableSMB1.HasValue)
@@ -686,15 +673,10 @@ namespace Optimizer {
 
             if (CurrentSilentConfig.Tweaks.DisableNTFSTimeStamp.HasValue)
             {
-                if (CurrentSilentConfig.Tweaks.DisableNTFSTimeStamp.Value)
-                {
-                    OptimizeHelper.DisableNTFSTimeStamp();
-                }
-                else
-                {
-                    OptimizeHelper.EnableNTFSTimeStamp();
-                }
-                OptionsHelper.CurrentOptions.DisableNTFSTimeStamp = CurrentSilentConfig.Tweaks.DisableNTFSTimeStamp.Value;
+                bool requestedState = CurrentSilentConfig.Tweaks.DisableNTFSTimeStamp.Value;
+                bool completed = requestedState ? OptimizeHelper.DisableNTFSTimeStamp() : OptimizeHelper.EnableNTFSTimeStamp();
+                if (completed) OptionsHelper.CurrentOptions.DisableNTFSTimeStamp = requestedState;
+                else ActivityLogService.MarkFailure("Apply NTFS last-access configuration", "The system configuration update did not complete successfully.");
             }
 
             if (CurrentSilentConfig.Tweaks.DisableSearch.HasValue)

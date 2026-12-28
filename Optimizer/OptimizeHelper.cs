@@ -12,20 +12,31 @@ namespace Optimizer {
     public static class OptimizeHelper {
         readonly static string DiagnosisAutoLoggerFolder = Path.Combine(CleanHelper.ProgramData, @"Microsoft\Diagnosis\ETLLogs\AutoLogger");
 
-        internal static void DisableTelemetryRunner()
+        internal static bool DisableTelemetryRunner()
         {
-            Utilities.PreventProcessFromRunning("CompatTelRunner.exe");
-            Utilities.PreventProcessFromRunning("DeviceCensus.exe");
+            bool compatTelRunner = Utilities.PreventProcessFromRunning("CompatTelRunner.exe");
+            bool deviceCensus = Utilities.PreventProcessFromRunning("DeviceCensus.exe");
+            return compatTelRunner && deviceCensus;
         }
 
-        internal static void EnablePeriodicRegistryBackup()
+        internal static bool EnablePeriodicRegistryBackup()
         {
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager\Configuration Manager", "EnablePeriodicBackup", 1);
+            try
+            {
+                ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager\Configuration Manager", "EnablePeriodicBackup", 1);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("Optimize.EnablePeriodicRegistryBackup", ex.Message, ex.StackTrace);
+                if (ActivityLogService.IsRecording) ActivityLogService.MarkFailure("Enable periodic registry backups", ex.Message);
+                return false;
+            }
         }
 
-        internal static void DisablePeriodicRegistryBackup()
+        internal static bool DisablePeriodicRegistryBackup()
         {
-            Utilities.TryDeleteRegistryValue(true, @"SYSTEM\CurrentControlSet\Control\Session Manager\Configuration Manager", "EnablePeriodicBackup");
+            return Utilities.TryDeleteRegistryValue(true, @"SYSTEM\CurrentControlSet\Control\Session Manager\Configuration Manager", "EnablePeriodicBackup");
         }
 
         internal static void EnablePerformanceTweaks()
@@ -359,49 +370,46 @@ namespace Optimizer {
             ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\PcaSvc", "Start", "4", RegistryValueKind.DWord);
         }
 
-        internal static void DisableSystemRestore()
+        internal static bool DisableSystemRestore()
         {
             if (ActivityLogService.IsRecording)
-                ActivityLogService.MarkNonRestorable("Delete restore points", "Volume Shadow Copy", 
+                ActivityLogService.MarkNonRestorable("Delete restore points", "Volume Shadow Copy",
                     "Existing restore points are deleted by this action. That destructive operation cannot be reconstructed by Optimizer.");
+            Utilities.ProcessExecutionResult deletion = Utilities.RunProcess(
+                Utilities.SystemToolPath("vssadmin.exe"),
+                300000,
+                "delete", "shadows", "/for=c:", "/all", "/quiet");
+            if (!deletion.Succeeded)
+            {
+                Logger.LogError("Optimize.DisableSystemRestore", deletion.FailureMessage, deletion.StandardError);
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Delete restore points", deletion.FailureMessage);
+                return false;
+            }
+
+            Utilities.StopService("VSS");
             try
             {
-                using (Process p = new Process())
-                {
-                    p.StartInfo.CreateNoWindow = true;
-                    p.StartInfo.FileName = "vssadmin";
-                    p.StartInfo.Arguments = "delete shadows /for=c: /all /quiet";
-                    p.StartInfo.UseShellExecute = false;
-
-                    if (!p.Start())
-                        throw new InvalidOperationException("The Volume Shadow Copy command could not be started.");
-
-                    p.WaitForExit();
-                    if (p.ExitCode != 0 && ActivityLogService.IsRecording)
-                        ActivityLogService.MarkFailure("Delete restore points", "vssadmin exited with code " + p.ExitCode + ".");
-                    p.Close();
-                }
+                ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore", "DisableSR", 1, RegistryValueKind.DWord);
+                ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore", "DisableConfig", "1", RegistryValueKind.DWord);
+                return true;
             }
             catch (Exception ex)
             {
                 Logger.LogError("Optimize.DisableSystemRestore", ex.Message, ex.StackTrace);
-                if (ActivityLogService.IsRecording)
-                    ActivityLogService.MarkFailure("Delete restore points", ex.Message);
+                if (ActivityLogService.IsRecording) ActivityLogService.MarkFailure("Disable System Restore", ex.Message);
+                return false;
             }
-
-            Utilities.StopService("VSS");
-
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore", "DisableSR", 1, RegistryValueKind.DWord);
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore", "DisableConfig", "1", RegistryValueKind.DWord);
         }
 
-        internal static void EnableSystemRestore()
+        internal static bool EnableSystemRestore()
         {
-            Utilities.TryDeleteRegistryValue(true, @"SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore", "DisableSR");
-            Utilities.TryDeleteRegistryValue(true, @"SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore", "DisableConfig");
+            bool disableRestoreRemoved = Utilities.TryDeleteRegistryValue(true, @"SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore", "DisableSR");
+            bool disableConfigRemoved = Utilities.TryDeleteRegistryValue(true, @"SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore", "DisableConfig");
 
             // VSS is demand-start; removing the policy is sufficient. Do not force it
             // to run when Windows normally starts it only for backup/restore operations.
+            return disableRestoreRemoved && disableConfigRemoved;
         }
 
         internal static void DisableDefenderTelemetry()
@@ -704,31 +712,25 @@ namespace Optimizer {
                     "The SMB configuration command runs through PowerShell. Its complete system side effects are not snapshotted.");
             string powerShellPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
 
-            using (Process process = new Process())
+            string executable = File.Exists(powerShellPath) ? powerShellPath : "powershell.exe";
+            Utilities.ProcessExecutionResult result = Utilities.RunProcess(
+                executable,
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                script);
+
+            if (!result.Succeeded)
             {
-                process.StartInfo.FileName = File.Exists(powerShellPath) ? powerShellPath : "powershell.exe";
-                process.StartInfo.Arguments = "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + script + "\"";
-                process.StartInfo.CreateNoWindow = true;
-                process.StartInfo.UseShellExecute = false;
-                process.StartInfo.RedirectStandardOutput = true;
-                process.StartInfo.RedirectStandardError = true;
-
-                if (!process.Start())
-                    throw new InvalidOperationException("Windows PowerShell could not be started.");
-
-                Task<string> standardOutput = process.StandardOutput.ReadToEndAsync();
-                Task<string> standardError = process.StandardError.ReadToEndAsync();
-                process.WaitForExit();
-                Task.WaitAll(standardOutput, standardError);
-
-                if (process.ExitCode != 0)
-                {
-                    string error = standardError.Result.Trim();
-                    if (string.IsNullOrEmpty(error)) error = standardOutput.Result.Trim();
-                    throw new InvalidOperationException(string.IsNullOrEmpty(error)
-                        ? "The SMB server configuration command failed with exit code " + process.ExitCode + "."
-                        : error);
-                }
+                string error = string.IsNullOrWhiteSpace(result.StandardError)
+                    ? result.StandardOutput
+                    : result.StandardError;
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(error)
+                    ? "The SMB server configuration command failed: " + result.FailureMessage
+                    : error.Trim());
             }
         }
 
@@ -738,15 +740,17 @@ namespace Optimizer {
                 throw new ArgumentOutOfRangeException("version", version, "Only SMBv1 and SMBv2 are supported.");
         }
 
-        internal static void DisableNTFSTimeStamp()
+        internal static bool DisableNTFSTimeStamp()
         {
-            Utilities.RunCommand("fsutil behavior set disablelastaccess 1");
+            if (ActivityLogService.IsRecording)
+                ActivityLogService.MarkNonRestorable("Filesystem configuration", "NTFS last-access timestamps", "The fsutil behavior change is not captured as a reversible registry or filesystem snapshot.");
+            return Utilities.RunProcess(Utilities.SystemToolPath("fsutil.exe"), "behavior", "set", "disablelastaccess", "1").Succeeded;
         }
 
-        internal static void EnableNTFSTimeStamp()
+        internal static bool EnableNTFSTimeStamp()
         {
             // Remove the explicit NTFS override so Windows applies its system-managed default.
-            Utilities.TryDeleteRegistryValue(
+            return Utilities.TryDeleteRegistryValue(
                 true,
                 @"SYSTEM\CurrentControlSet\Control\FileSystem",
                 "NtfsDisableLastAccessUpdate");
@@ -1396,19 +1400,27 @@ namespace Optimizer {
             ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\SensorService", "Start", "4", RegistryValueKind.DWord);
         }
 
-        internal static void DisableTelemetryTasks()
+        internal static bool DisableTelemetryTasks()
         {
-            Utilities.RunCommand("icacls \"" + DiagnosisAutoLoggerFolder + "\" /deny \"SYSTEM:(OI)(CI)F\"");
-            DisableTelemetryRunner();
-            BuiltInRegistryTweaks.DisableTelemetryTasks();
+            if (ActivityLogService.IsRecording)
+                ActivityLogService.MarkNonRestorable("Filesystem permissions", "Windows Diagnostic AutoLogger folder", "The folder access-control list is not captured for automatic restoration.");
+            Utilities.ProcessExecutionResult permissions = Utilities.RunProcess(
+                Utilities.SystemToolPath("icacls.exe"), DiagnosisAutoLoggerFolder, "/deny", "SYSTEM:(OI)(CI)F");
+            bool runners = DisableTelemetryRunner();
+            bool scheduledTasks = BuiltInRegistryTweaks.DisableTelemetryTasks();
+            return permissions.Succeeded && runners && scheduledTasks;
         }
 
-        internal static void EnableTelemetryTasks()
+        internal static bool EnableTelemetryTasks()
         {
-            Utilities.AllowProcessToRun("CompatTelRunner.exe");
-            Utilities.AllowProcessToRun("DeviceCensus.exe");
-            Utilities.RunCommand("icacls \"" + DiagnosisAutoLoggerFolder + "\" /remove:d SYSTEM");
-            BuiltInRegistryTweaks.EnableTelemetryTasks();
+            if (ActivityLogService.IsRecording)
+                ActivityLogService.MarkNonRestorable("Filesystem permissions", "Windows Diagnostic AutoLogger folder", "The folder access-control list is not captured for automatic restoration.");
+            bool compatTelRunner = Utilities.AllowProcessToRun("CompatTelRunner.exe");
+            bool deviceCensus = Utilities.AllowProcessToRun("DeviceCensus.exe");
+            Utilities.ProcessExecutionResult permissions = Utilities.RunProcess(
+                Utilities.SystemToolPath("icacls.exe"), DiagnosisAutoLoggerFolder, "/remove:d", "SYSTEM");
+            bool scheduledTasks = BuiltInRegistryTweaks.EnableTelemetryTasks();
+            return compatTelRunner && deviceCensus && permissions.Succeeded && scheduledTasks;
         }
 
         internal static void DisableOffice2016Telemetry()

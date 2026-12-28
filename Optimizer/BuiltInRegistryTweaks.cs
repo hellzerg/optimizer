@@ -481,14 +481,14 @@ namespace Optimizer
             DeleteRegistryTree(Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows Photo Viewer\Capabilities\FileAssociations", "Disable Classic Photo Viewer");
         }
 
-        internal static void DisableTelemetryTasks()
+        internal static bool DisableTelemetryTasks()
         {
-            Utilities.SetScheduledTasksEnabled("Disable telemetry scheduled tasks", TelemetryTasks, false, true);
+            return Utilities.SetScheduledTasksEnabled("Disable telemetry scheduled tasks", TelemetryTasks, false, true);
         }
 
-        internal static void EnableTelemetryTasks()
+        internal static bool EnableTelemetryTasks()
         {
-            Utilities.SetScheduledTasksEnabled("Enable telemetry scheduled tasks", TelemetryTasks, true, false);
+            return Utilities.SetScheduledTasksEnabled("Enable telemetry scheduled tasks", TelemetryTasks, true, false);
         }
 
         internal static void DisableXboxTasks()

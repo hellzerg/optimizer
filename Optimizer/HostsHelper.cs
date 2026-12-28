@@ -235,10 +235,18 @@ namespace Optimizer {
 
         static void WriteHostsAtomically(byte[] contents)
         {
-            string directory = Path.GetDirectoryName(HostsFile);
-            string temporaryFile = Path.Combine(directory, ".hosts." + Guid.NewGuid().ToString("N") + ".tmp");
+            ActivityLogScope activity = ActivityLogService.BeginGroup(
+                "hosts.update", "Update Windows hosts file",
+                "Updated the Windows hosts file using an atomic file replacement.",
+                "Network", ActivityLogService.IsRecording ? "Programmatic" : "Manual");
+            Exception failure = null;
+            string temporaryFile = null;
             try
             {
+                ActivityLogService.MarkNonRestorable("Hosts file update", HostsFile,
+                    "The hosts file is replaced atomically, but its previous contents are not stored in the Activity History journal.");
+                string directory = Path.GetDirectoryName(HostsFile);
+                temporaryFile = Path.Combine(directory, ".hosts." + Guid.NewGuid().ToString("N") + ".tmp");
                 using (FileStream stream = new FileStream(temporaryFile, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
                 {
                     stream.Write(contents, 0, contents.Length);
@@ -250,9 +258,30 @@ namespace Optimizer {
                 else
                     File.Move(temporaryFile, HostsFile);
             }
+            catch (Exception ex)
+            {
+                failure = ex;
+                ActivityLogService.MarkFailure("Update Windows hosts file", ex.Message);
+                throw;
+            }
             finally
             {
-                if (File.Exists(temporaryFile)) File.Delete(temporaryFile);
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(temporaryFile) && File.Exists(temporaryFile))
+                        File.Delete(temporaryFile);
+                }
+                catch (Exception cleanupException)
+                {
+                    Logger.LogError("HostsHelper.WriteHostsAtomically.Cleanup", cleanupException.Message, cleanupException.StackTrace);
+                    if (failure == null) failure = cleanupException;
+                    if (ActivityLogService.IsRecording)
+                        ActivityLogService.MarkFailure("Clean up temporary hosts file", cleanupException.Message);
+                }
+                finally
+                {
+                    if (activity != null) activity.Complete(failure);
+                }
             }
         }
 
@@ -275,16 +304,35 @@ namespace Optimizer {
             }
         }
 
-        internal static void ReadOnly(bool enable)
+        internal static bool ReadOnly(bool enable)
         {
+            ActivityLogScope activity = ActivityLogService.BeginGroup(
+                enable ? "hosts.read-only.enable" : "hosts.read-only.disable",
+                enable ? "Protect hosts file from edits" : "Allow hosts file edits",
+                enable ? "Enabled the read-only attribute on the Windows hosts file." : "Removed the read-only attribute from the Windows hosts file.",
+                "Network", ActivityLogService.IsRecording ? "Programmatic" : "Manual");
+            Exception failure = null;
             try
             {
+                ActivityLogService.MarkNonRestorable("Hosts file attributes", HostsFile,
+                    "The previous file attributes are not captured for automatic restoration.");
                 FileInfo fi = new FileInfo(HostsFile);
                 fi.IsReadOnly = enable;
+                fi.Refresh();
+                if (fi.IsReadOnly != enable)
+                    throw new IOException("The hosts file read-only attribute did not match the requested state.");
+                return true;
             }
             catch (Exception ex)
             {
+                failure = ex;
+                ActivityLogService.MarkFailure("Change hosts file attributes", ex.Message);
                 Logger.LogError("HostsHelper.ReadOnly", ex.Message, ex.StackTrace);
+                return false;
+            }
+            finally
+            {
+                if (activity != null) activity.Complete(failure);
             }
         }
     }

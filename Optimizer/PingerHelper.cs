@@ -84,55 +84,180 @@ namespace Optimizer {
             }
         }
 
-        internal static void SetDNS(string nic, string[] dnsv4, string[] dnsv6)
+        internal static bool SetDNS(string nic, string[] dnsv4, string[] dnsv6)
         {
-            // netsh parses an interface alias as a single argument only when it is
-            // quoted. Adapter names commonly contain spaces (for example, "Ethernet 7").
-            string quotedNic = "\"" + nic + "\"";
-            string cmdv4Alternate = string.Empty;
-            string cmdv6Alternate = string.Empty;
-
-            string cmdv4Primary = $"netsh interface ipv4 set dnsservers {quotedNic} static {dnsv4[0]} primary";
-            if (dnsv4.Length == 2 && !string.IsNullOrWhiteSpace(dnsv4[1]))
-            {
-                cmdv4Alternate = $"netsh interface ipv4 add dnsservers {quotedNic} {dnsv4[1]} index=2";
-            }
-
-            string cmdv6Primary = $"netsh interface ipv6 set dnsservers {quotedNic} static {dnsv6[0]} primary";
-            if (dnsv6.Length == 2 && !string.IsNullOrWhiteSpace(dnsv6[1]))
-            {
-                cmdv6Alternate = $"netsh interface ipv6 add dnsservers {quotedNic} {dnsv6[1]} index=2";
-            }
-
-            Utilities.RunCommand(cmdv4Primary);
-            Utilities.RunCommand(cmdv4Alternate);
-            Utilities.RunCommand(cmdv6Primary);
-            Utilities.RunCommand(cmdv6Alternate);
+            return RunDnsActivity("Set DNS servers", nic, () => ApplyDnsServers(nic, dnsv4, dnsv6));
         }
 
-        internal static void ResetDefaultDNS(string nic)
+        internal static bool ResetDefaultDNS(string nic)
         {
-            string quotedNic = "\"" + nic + "\"";
-            string cmdv4 = $"netsh interface ipv4 set dnsservers {quotedNic} dhcp";
-            string cmdv6 = $"netsh interface ipv6 set dnsservers {quotedNic} dhcp";
-
-            Utilities.RunCommand(cmdv4);
-            Utilities.RunCommand(cmdv6);
+            return RunDnsActivity("Reset DNS servers", nic, () => ResetDnsServers(nic));
         }
 
-        internal static void ResetDefaultDNSForAllNICs()
+        internal static bool ResetDefaultDNSForAllNICs()
         {
-            foreach (string nic in NetworkAdapters.Select(x => x.Name))
+            return RunDnsActivity("Reset DNS servers for all adapters", "All active network adapters", () =>
             {
-                ResetDefaultDNS(nic);
+                NetworkInterface[] adapters = NetworkAdapters;
+                if (adapters == null || adapters.Length == 0)
+                    throw new InvalidOperationException("No active network adapters are available.");
+
+                bool succeeded = true;
+                foreach (NetworkInterface adapter in adapters)
+                    succeeded &= ResetDnsServers(adapter.Name);
+                return succeeded;
+            });
+        }
+
+        internal static bool SetDNSForAllNICs(string[] dnsv4, string[] dnsv6)
+        {
+            return RunDnsActivity("Set DNS servers for all adapters", "All active network adapters", () =>
+            {
+                NetworkInterface[] adapters = NetworkAdapters;
+                if (adapters == null || adapters.Length == 0)
+                    throw new InvalidOperationException("No active network adapters are available.");
+
+                bool succeeded = true;
+                foreach (NetworkInterface adapter in adapters)
+                    succeeded &= ApplyDnsServers(adapter.Name, dnsv4, dnsv6);
+                return succeeded;
+            });
+        }
+
+        static bool RunDnsActivity(string operation, string adapterName, Func<bool> action)
+        {
+            string source = ActivityLogService.IsRecording ? "Programmatic" : "Manual";
+            ActivityLogScope activity = ActivityLogService.BeginGroup(
+                "network.dns." + (operation.StartsWith("Reset", StringComparison.OrdinalIgnoreCase) ? "reset" : "set"),
+                operation,
+                "Updated DNS server configuration for " + adapterName + ".",
+                "Network",
+                source);
+            Exception failure = null;
+
+            try
+            {
+                ActivityLogService.MarkNonRestorable("DNS configuration", adapterName,
+                    "DNS settings are changed through netsh. The previous per-adapter IPv4 and IPv6 configuration is not fully snapshotted for automatic restoration.");
+                bool succeeded = action();
+                if (!succeeded)
+                {
+                    failure = new InvalidOperationException("One or more DNS configuration commands failed.");
+                    ActivityLogService.MarkFailure(operation, failure.Message);
+                }
+                return succeeded;
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+                ActivityLogService.MarkFailure(operation, ex.Message);
+                Logger.LogError("PingerHelper." + operation, ex.Message, ex.StackTrace);
+                return false;
+            }
+            finally
+            {
+                if (activity != null) activity.Complete(failure);
             }
         }
 
-        internal static void SetDNSForAllNICs(string[] dnsv4, string[] dnsv6)
+        static bool ApplyDnsServers(string nic, string[] dnsv4, string[] dnsv6)
         {
-            foreach (string nic in NetworkAdapters.Select(x => x.Name))
+            ValidateAdapterName(nic);
+            string[] ipv4 = ValidateDnsServers(dnsv4, AddressFamily.InterNetwork, "IPv4");
+            string[] ipv6 = ValidateDnsServers(dnsv6, AddressFamily.InterNetworkV6, "IPv6");
+
+            bool succeeded = true;
+            succeeded &= ApplyDnsServerFamily(nic, "ipv4", ipv4);
+            succeeded &= ApplyDnsServerFamily(nic, "ipv6", ipv6);
+            return succeeded;
+        }
+
+        static bool ApplyDnsServerFamily(string nic, string family, string[] addresses)
+        {
+            string interfaceName = "name=\"" + nic + "\"";
+            Utilities.ProcessExecutionResult primary = Utilities.RunProcess(
+                Utilities.SystemToolPath("netsh.exe"),
+                "interface", family, "set", "dnsservers", interfaceName,
+                "source=static", "address=" + addresses[0], "register=primary", "validate=no");
+            if (!primary.Succeeded) return false;
+
+            if (addresses.Length > 1)
             {
-                SetDNS(nic, dnsv4, dnsv6);
+                Utilities.ProcessExecutionResult alternate = Utilities.RunProcess(
+                    Utilities.SystemToolPath("netsh.exe"),
+                    "interface", family, "add", "dnsservers", interfaceName,
+                    "address=" + addresses[1], "index=2", "validate=no");
+                return alternate.Succeeded;
+            }
+
+            return true;
+        }
+
+        static bool ResetDnsServers(string nic)
+        {
+            ValidateAdapterName(nic);
+            string interfaceName = "name=\"" + nic + "\"";
+            Utilities.ProcessExecutionResult ipv4 = Utilities.RunProcess(
+                Utilities.SystemToolPath("netsh.exe"),
+                "interface", "ipv4", "set", "dnsservers", interfaceName, "source=dhcp");
+            Utilities.ProcessExecutionResult ipv6 = Utilities.RunProcess(
+                Utilities.SystemToolPath("netsh.exe"),
+                "interface", "ipv6", "set", "dnsservers", interfaceName, "source=dhcp");
+            return ipv4.Succeeded && ipv6.Succeeded;
+        }
+
+        static void ValidateAdapterName(string nic)
+        {
+            if (string.IsNullOrWhiteSpace(nic) || nic.Length > 256 || nic.Any(char.IsControl) || nic.IndexOf('"') >= 0)
+                throw new ArgumentException("The selected network adapter name is invalid.", "nic");
+        }
+
+        static string[] ValidateDnsServers(string[] addresses, AddressFamily family, string familyName)
+        {
+            if (addresses == null || addresses.Length == 0 || addresses.Length > 2 || string.IsNullOrWhiteSpace(addresses[0]))
+                throw new ArgumentException("At least one " + familyName + " DNS server is required.", "addresses");
+
+            string[] validated = addresses.Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value.Trim()).ToArray();
+            if (validated.Length == 0 || validated.Length > 2)
+                throw new ArgumentException("The " + familyName + " DNS server list is invalid.", "addresses");
+
+            foreach (string value in validated)
+            {
+                IPAddress address;
+                if (!IPAddress.TryParse(value, out address) || address.AddressFamily != family)
+                    throw new ArgumentException("'" + value + "' is not a valid " + familyName + " address.", "addresses");
+            }
+
+            return validated;
+        }
+
+        internal static bool FlushDNSCache()
+        {
+            ActivityLogScope activity = ActivityLogService.BeginGroup(
+                "network.dns.flush", "Flush DNS cache", "Cleared the local DNS resolver cache.", "Network",
+                ActivityLogService.IsRecording ? "Programmatic" : "Manual");
+            Exception failure = null;
+            try
+            {
+                Utilities.ProcessExecutionResult result = Utilities.RunProcess(Utilities.SystemToolPath("ipconfig.exe"), "/flushdns");
+                if (!result.Succeeded)
+                {
+                    failure = new InvalidOperationException(result.FailureMessage);
+                    ActivityLogService.MarkFailure("Flush DNS cache", result.FailureMessage);
+                    return false;
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+                ActivityLogService.MarkFailure("Flush DNS cache", ex.Message);
+                Logger.LogError("PingerHelper.FlushDNSCache", ex.Message, ex.StackTrace);
+                return false;
+            }
+            finally
+            {
+                if (activity != null) activity.Complete(failure);
             }
         }
 
@@ -171,11 +296,6 @@ namespace Optimizer {
             {
                 return false;
             }
-        }
-
-        internal static void FlushDNSCache()
-        {
-            Utilities.RunCommand("ipconfig /flushdns");
         }
 
         //internal static string PortScan(string IP, int port)

@@ -22,6 +22,10 @@ namespace Optimizer {
         internal static Options CurrentOptions = new Options();
 
         internal static dynamic TranslationList;
+        internal static string SettingsRecoveryBackupPath { get; private set; }
+
+        static bool _settingsWriteBlocked;
+        static bool _settingsRecoveryBackupCreated;
 
         internal static Color GetContrastColor(Color c)
         {
@@ -160,34 +164,50 @@ namespace Optimizer {
             }
         }
 
-        internal static void LegacyCheck()
+        internal static bool SaveSettings()
         {
-            if (File.Exists(SettingsFile))
+            if (_settingsWriteBlocked)
             {
-                if (File.ReadAllText(SettingsFile).Contains("FirstRun"))
+                if (!TryCreateSettingsRecoveryBackup())
                 {
-                    File.Delete(SettingsFile);
+                    Logger.LogWarning("OptionsHelper.SaveSettings", "Settings were not overwritten because the existing settings file could not be backed up.");
+                    return false;
                 }
+                _settingsWriteBlocked = false;
             }
-        }
 
-        internal static void SaveSettings()
-        {
             string jsonMemory = JsonConvert.SerializeObject(CurrentOptions, Newtonsoft.Json.Formatting.Indented);
 
             if (File.Exists(SettingsFile))
             {
-                string jsonFile = File.ReadAllText(SettingsFile);
-                if (JToken.DeepEquals(JObject.Parse(jsonFile), JObject.Parse(jsonMemory))) return;
+                try
+                {
+                    string jsonFile = File.ReadAllText(SettingsFile);
+                    JToken existingSettings = JToken.Parse(jsonFile);
+                    if (!(existingSettings is JObject))
+                        throw new JsonSerializationException("The settings document root must be a JSON object.");
+                    if (JToken.DeepEquals(existingSettings, JObject.Parse(jsonMemory))) return true;
+                }
+                catch (Exception ex)
+                {
+                    if (!_settingsRecoveryBackupCreated && !TryCreateSettingsRecoveryBackup())
+                    {
+                        _settingsWriteBlocked = true;
+                        Logger.LogError("OptionsHelper.SaveSettings", "The existing settings file is invalid and could not be backed up; the original file was left untouched. " + ex.Message, ex.StackTrace);
+                        return false;
+                    }
+                }
             }
 
             string directory = Path.GetDirectoryName(SettingsFile);
+            if (string.IsNullOrWhiteSpace(directory))
+                throw new InvalidOperationException("The settings directory could not be resolved.");
             Directory.CreateDirectory(directory);
 
             string temporaryFile = Path.Combine(directory, Path.GetFileName(SettingsFile) + "." + Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
-                byte[] contents = new System.Text.UTF8Encoding(false).GetBytes(jsonMemory);
+                byte[] contents = new UTF8Encoding(false).GetBytes(jsonMemory);
                 using (FileStream stream = new FileStream(temporaryFile, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
                 {
                     stream.Write(contents, 0, contents.Length);
@@ -198,6 +218,10 @@ namespace Optimizer {
                     File.Replace(temporaryFile, SettingsFile, null);
                 else
                     File.Move(temporaryFile, SettingsFile);
+
+                _settingsRecoveryBackupCreated = false;
+                _settingsWriteBlocked = false;
+                return true;
             }
             finally
             {
@@ -207,208 +231,268 @@ namespace Optimizer {
 
         internal static void LoadSettings()
         {
-            if (!File.Exists(SettingsFile) || File.ReadAllText(SettingsFile).Contains("\"Color\":"))
+            SettingsRecoveryBackupPath = null;
+            _settingsWriteBlocked = false;
+            _settingsRecoveryBackupCreated = false;
+
+            if (!File.Exists(SettingsFile))
             {
-                // settings migration for new color picker
-                if (File.Exists(SettingsFile) && File.ReadAllText(SettingsFile).Contains("\"Color\":"))
+                CurrentOptions = CreateDefaultOptions();
+                try
                 {
-                    Options tmpJson = JsonConvert.DeserializeObject<Options>(File.ReadAllText(SettingsFile));
-                    tmpJson.Theme = Color.FromArgb(153, 102, 204);
-                    CurrentOptions = tmpJson;
+                    if (!SaveSettings())
+                        Logger.LogWarning("OptionsHelper.LoadSettings", "Default settings were loaded but could not be persisted.");
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogError("OptionsHelper.LoadSettings-CreateDefaults", ex.Message, ex.StackTrace);
+                }
+                LoadTranslation();
+                return;
+            }
+
+            JObject savedOptions;
+            try
+            {
+                savedOptions = JObject.Parse(File.ReadAllText(SettingsFile));
+                CurrentOptions = savedOptions.ToObject<Options>();
+                if (CurrentOptions == null)
+                    throw new JsonSerializationException("The settings document did not contain an options object.");
+            }
+            catch (Exception ex)
+            {
+                bool backupCreated = TryCreateSettingsRecoveryBackup();
+                CurrentOptions = CreateDefaultOptions();
+                if (backupCreated)
+                {
+                    try
+                    {
+                        if (!SaveSettings())
+                            Logger.LogWarning("OptionsHelper.LoadSettings", "Defaults were loaded, but the settings file could not be rewritten. Backup: " + SettingsRecoveryBackupPath);
+                    }
+                    catch (Exception saveException)
+                    {
+                        Logger.LogError("OptionsHelper.LoadSettings-RecoverySave", saveException.Message, saveException.StackTrace);
+                    }
+                    Logger.LogWarning("OptionsHelper.LoadSettings", "The settings file could not be read and was backed up before defaults were restored. Backup: " + SettingsRecoveryBackupPath);
                 }
                 else
                 {
-                    // DEFAULT OPTIONS
-                    CurrentOptions.Theme = Color.FromArgb(153, 102, 204);
-                    CurrentOptions.AppsFolder = string.Empty;
-                    CurrentOptions.EnableTray = false;
-                    CurrentOptions.AutoStart = false;
-                    CurrentOptions.InternalDNS = Constants.INTERNAL_DNS;
-                    CurrentOptions.UpdateOnLaunch = true;
-                    CurrentOptions.DisclaimerAccepted = false;
-
-                    CurrentOptions.DisableIndicium = false;
-                    CurrentOptions.DisableAppsTool = false;
-                    CurrentOptions.DisableHostsEditor = false;
-                    CurrentOptions.DisableUWPApps = false;
-                    CurrentOptions.DisableStartupTool = false;
-                    CurrentOptions.DisableCleaner = false;
-                    CurrentOptions.DisableIntegrator = false;
-                    CurrentOptions.DisablePinger = false;
-
-                    //CurrentOptions.TelemetryClientID = Guid.NewGuid().ToString().ToUpperInvariant();
-                    //CurrentOptions.DisableOptimizerTelemetry = false;
-
-                    CurrentOptions.LanguageCode = LanguageCode.EN;
-
-                    CurrentOptions.EnablePerformanceTweaks = false;
-                    CurrentOptions.DisableNetworkThrottling = false;
-                    CurrentOptions.DisableSystemRestore = false;
-                    CurrentOptions.DisablePrintService = false;
-                    CurrentOptions.DisableMediaPlayerSharing = false;
-                    CurrentOptions.DisableErrorReporting = false;
-                    CurrentOptions.DisableHomeGroup = false;
-                    CurrentOptions.DisableSuperfetch = false;
-                    CurrentOptions.DisableTelemetryTasks = false;
-                    CurrentOptions.DisableDefenderTelemetry = false;
-                    CurrentOptions.DisableOffice2016Telemetry = false;
-                    CurrentOptions.DisableCompatibilityAssistant = false;
-                    CurrentOptions.DisableFaxService = false;
-                    CurrentOptions.DisableSmartScreen = false;
-                    CurrentOptions.DisableStickyKeys = false;
-                    CurrentOptions.EnableGamingMode = false;
-                    CurrentOptions.EnableHAGS = false;
-                    CurrentOptions.EnableLegacyVolumeSlider = false;
-                    CurrentOptions.DisableQuickAccessHistory = false;
-                    CurrentOptions.DisableStartMenuAds = false;
-                    CurrentOptions.UninstallOneDrive = false;
-                    CurrentOptions.DisableMyPeople = false;
-                    CurrentOptions.DisableAutomaticUpdates = false;
-                    CurrentOptions.ExcludeDrivers = false;
-                    CurrentOptions.DisableTelemetryServices = false;
-                    CurrentOptions.DisablePrivacyOptions = false;
-                    CurrentOptions.DisableBiometrics = false;
-                    CurrentOptions.DisableLocationServices = false;
-                    CurrentOptions.DisableCortana = false;
-                    CurrentOptions.DisableSensorServices = false;
-                    CurrentOptions.DisableWindowsInk = false;
-                    CurrentOptions.DisableSpellingTyping = false;
-                    CurrentOptions.DisableXboxLive = false;
-                    CurrentOptions.DisableGameBar = false;
-                    CurrentOptions.DisableInsiderService = false;
-                    CurrentOptions.DisableStoreUpdates = false;
-                    CurrentOptions.DisableCloudClipboard = false;
-                    CurrentOptions.EnableLongPaths = false;
-                    CurrentOptions.RemoveCastToDevice = false;
-                    CurrentOptions.DisableHibernation = false;
-                    CurrentOptions.DisableSMB1 = false;
-                    CurrentOptions.DisableSMB2 = false;
-                    CurrentOptions.DisableNTFSTimeStamp = false;
-                    CurrentOptions.DisableSearch = false;
-                    CurrentOptions.RestoreClassicPhotoViewer = false;
-
-                    CurrentOptions.DisableVisualStudioTelemetry = false;
-                    CurrentOptions.DisableFirefoxTemeletry = false;
-                    CurrentOptions.DisableChromeTelemetry = false;
-                    CurrentOptions.DisableNVIDIATelemetry = false;
-
-                    CurrentOptions.DisableEdgeDiscoverBar = false;
-                    CurrentOptions.DisableEdgeTelemetry = false;
-
-                    CurrentOptions.DisableOneDrive = false;
-
-                    CurrentOptions.TaskbarToLeft = false;
-                    CurrentOptions.DisableSnapAssist = false;
-                    CurrentOptions.DisableWidgets = false;
-                    CurrentOptions.DisableChat = false;
-                    CurrentOptions.ClassicMenu = false;
-                    CurrentOptions.DisableTPMCheck = false;
-                    CurrentOptions.CompactMode = false;
-                    CurrentOptions.DisableStickers = false;
-                    CurrentOptions.DisableVBS = false;
-                    CurrentOptions.DisableCoPilotAI = false;
-
-                    CurrentOptions.DisableHPET = false;
-                    CurrentOptions.EnableRegistryBackups = false;
-                    CurrentOptions.EnableLoginVerbose = false;
-
-                    CurrentOptions.RemoveMenusDelay = false;
-                    CurrentOptions.ShowAllTrayIcons = false;
-                    CurrentOptions.DisableModernStandby = false;
-                    CurrentOptions.EnableUtcTime = false;
-                    CurrentOptions.DisableNewsInterests = false;
-                    CurrentOptions.HideTaskbarSearch = false;
-                    CurrentOptions.HideTaskbarWeather = false;
-
-                    SaveSettings();
+                    _settingsWriteBlocked = true;
+                    Logger.LogError("OptionsHelper.LoadSettings", "The settings file could not be read and a recovery backup could not be created. Defaults were loaded in memory; the original file was left untouched. " + ex.Message, ex.StackTrace);
                 }
-            }
-            else
-            {
-                CurrentOptions = JsonConvert.DeserializeObject<Options>(File.ReadAllText(SettingsFile));
+
+                LoadTranslation();
+                return;
             }
 
-            // prevent options from corruption
+            bool settingsChanged = false;
+
+            // Preserve the previous color-picker migration without relying on substring matching.
+            if (savedOptions.Property("Color") != null)
+            {
+                CurrentOptions.Theme = Color.FromArgb(153, 102, 204);
+                settingsChanged = true;
+            }
+
             if (CurrentOptions.Theme == Color.Empty || CurrentOptions.Theme == Color.FromArgb(0, 0, 0, 0))
             {
                 CurrentOptions.Theme = Color.FromArgb(153, 102, 204);
+                settingsChanged = true;
             }
+
             // Preserve the previous Enhance Privacy biometrics behavior for existing user settings.
             // New configurations keep biometrics independent from Enhance Privacy.
-            if (File.Exists(SettingsFile))
+            if (savedOptions.Property(nameof(Options.DisableBiometrics)) == null && CurrentOptions.DisablePrivacyOptions)
             {
-                JObject savedOptions = JObject.Parse(File.ReadAllText(SettingsFile));
-                if (savedOptions.Property(nameof(Options.DisableBiometrics)) == null && CurrentOptions.DisablePrivacyOptions)
-                {
-                    CurrentOptions.DisableBiometrics = true;
-                    SaveSettings();
-                }
-                // Preserve the location restrictions previously bundled with Enhance Privacy.
-                if (savedOptions.Property(nameof(Options.DisableLocationServices)) == null && CurrentOptions.DisablePrivacyOptions)
-                {
-                    CurrentOptions.DisableLocationServices = true;
-                    SaveSettings();
-                }
-                // Preserve the HAGS state previously coupled to Gaming Mode in older versions.
-                if (savedOptions.Property(nameof(Options.EnableHAGS)) == null)
-                {
-                    CurrentOptions.EnableHAGS = CurrentOptions.EnableGamingMode;
-                    SaveSettings();
-                }
+                CurrentOptions.DisableBiometrics = true;
+                settingsChanged = true;
             }
 
-            // generate random telemetry ID if not present
-            //if (string.IsNullOrEmpty(CurrentOptions.TelemetryClientID))
-            //{
-            //    CurrentOptions.TelemetryClientID = Guid.NewGuid().ToString().ToUpperInvariant();
-            //    SaveSettings();
-            //}
+            // Preserve the location restrictions previously bundled with Enhance Privacy.
+            if (savedOptions.Property(nameof(Options.DisableLocationServices)) == null && CurrentOptions.DisablePrivacyOptions)
+            {
+                CurrentOptions.DisableLocationServices = true;
+                settingsChanged = true;
+            }
 
+            // Preserve the HAGS state previously coupled to Gaming Mode in older versions.
+            if (savedOptions.Property(nameof(Options.EnableHAGS)) == null)
+            {
+                CurrentOptions.EnableHAGS = CurrentOptions.EnableGamingMode;
+                settingsChanged = true;
+            }
+
+            LanguageOption language = LanguageCatalog.Get(CurrentOptions.LanguageCode);
+            if (CurrentOptions.LanguageCode != language.Code)
+            {
+                CurrentOptions.LanguageCode = language.Code;
+                settingsChanged = true;
+            }
+
+            if (settingsChanged)
+            {
+                try
+                {
+                    if (!SaveSettings())
+                        Logger.LogWarning("OptionsHelper.LoadSettings", "Settings were migrated in memory but could not be persisted.");
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogError("OptionsHelper.LoadSettings-MigrationSave", ex.Message, ex.StackTrace);
+                }
+            }
             LoadTranslation();
+        }
+
+        static Options CreateDefaultOptions()
+        {
+            Options options = new Options();
+            options.Theme = Color.FromArgb(153, 102, 204);
+            options.AppsFolder = string.Empty;
+            options.EnableTray = false;
+            options.AutoStart = false;
+            options.InternalDNS = Constants.INTERNAL_DNS;
+            options.UpdateOnLaunch = true;
+            options.DisclaimerAccepted = false;
+
+            options.DisableIndicium = false;
+            options.DisableAppsTool = false;
+            options.DisableHostsEditor = false;
+            options.DisableUWPApps = false;
+            options.DisableStartupTool = false;
+            options.DisableCleaner = false;
+            options.DisableIntegrator = false;
+            options.DisablePinger = false;
+
+            options.LanguageCode = LanguageCode.EN;
+
+            options.EnablePerformanceTweaks = false;
+            options.DisableNetworkThrottling = false;
+            options.DisableSystemRestore = false;
+            options.DisablePrintService = false;
+            options.DisableMediaPlayerSharing = false;
+            options.DisableErrorReporting = false;
+            options.DisableHomeGroup = false;
+            options.DisableSuperfetch = false;
+            options.DisableTelemetryTasks = false;
+            options.DisableDefenderTelemetry = false;
+            options.DisableOffice2016Telemetry = false;
+            options.DisableCompatibilityAssistant = false;
+            options.DisableFaxService = false;
+            options.DisableSmartScreen = false;
+            options.DisableStickyKeys = false;
+            options.EnableGamingMode = false;
+            options.EnableHAGS = false;
+            options.EnableLegacyVolumeSlider = false;
+            options.DisableQuickAccessHistory = false;
+            options.DisableStartMenuAds = false;
+            options.UninstallOneDrive = false;
+            options.DisableMyPeople = false;
+            options.DisableAutomaticUpdates = false;
+            options.ExcludeDrivers = false;
+            options.DisableTelemetryServices = false;
+            options.DisablePrivacyOptions = false;
+            options.DisableBiometrics = false;
+            options.DisableLocationServices = false;
+            options.DisableCortana = false;
+            options.DisableSensorServices = false;
+            options.DisableWindowsInk = false;
+            options.DisableSpellingTyping = false;
+            options.DisableXboxLive = false;
+            options.DisableGameBar = false;
+            options.DisableInsiderService = false;
+            options.DisableStoreUpdates = false;
+            options.DisableCloudClipboard = false;
+            options.EnableLongPaths = false;
+            options.RemoveCastToDevice = false;
+            options.DisableHibernation = false;
+            options.DisableSMB1 = false;
+            options.DisableSMB2 = false;
+            options.DisableNTFSTimeStamp = false;
+            options.DisableSearch = false;
+            options.RestoreClassicPhotoViewer = false;
+
+            options.DisableVisualStudioTelemetry = false;
+            options.DisableFirefoxTemeletry = false;
+            options.DisableChromeTelemetry = false;
+            options.DisableNVIDIATelemetry = false;
+
+            options.DisableEdgeDiscoverBar = false;
+            options.DisableEdgeTelemetry = false;
+            options.DisableOneDrive = false;
+
+            options.TaskbarToLeft = false;
+            options.DisableSnapAssist = false;
+            options.DisableWidgets = false;
+            options.DisableChat = false;
+            options.ClassicMenu = false;
+            options.DisableTPMCheck = false;
+            options.CompactMode = false;
+            options.DisableStickers = false;
+            options.DisableVBS = false;
+            options.DisableCoPilotAI = false;
+
+            options.DisableHPET = false;
+            options.EnableRegistryBackups = false;
+            options.EnableLoginVerbose = false;
+
+            options.RemoveMenusDelay = false;
+            options.ShowAllTrayIcons = false;
+            options.DisableModernStandby = false;
+            options.EnableUtcTime = false;
+            options.DisableNewsInterests = false;
+            options.HideTaskbarSearch = false;
+            options.HideTaskbarWeather = false;
+            return options;
+        }
+
+        static bool TryCreateSettingsRecoveryBackup()
+        {
+            if (!File.Exists(SettingsFile)) return false;
+
+            try
+            {
+                string directory = Path.GetDirectoryName(SettingsFile);
+                if (string.IsNullOrWhiteSpace(directory)) return false;
+
+                string backupName = "Optimizer.recovery-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmssfff") + "-" + Guid.NewGuid().ToString("N") + ".json";
+                string backupPath = Path.Combine(directory, backupName);
+                File.Copy(SettingsFile, backupPath, false);
+                SettingsRecoveryBackupPath = backupPath;
+                _settingsRecoveryBackupCreated = true;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("OptionsHelper.TryCreateSettingsRecoveryBackup", ex.Message, ex.StackTrace);
+                return false;
+            }
         }
 
         internal static void LoadTranslation()
         {
-            // load proper translation list
             try
             {
-                if (CurrentOptions.LanguageCode == LanguageCode.EN) TranslationList = JObject.Parse(Properties.Resources.EN);
-                if (CurrentOptions.LanguageCode == LanguageCode.RU) TranslationList = JObject.Parse(Properties.Resources.RU);
-                if (CurrentOptions.LanguageCode == LanguageCode.EL) TranslationList = JObject.Parse(Properties.Resources.EL);
-                if (CurrentOptions.LanguageCode == LanguageCode.TR) TranslationList = JObject.Parse(Properties.Resources.TR);
-                if (CurrentOptions.LanguageCode == LanguageCode.DE) TranslationList = JObject.Parse(Properties.Resources.DE);
-                if (CurrentOptions.LanguageCode == LanguageCode.ES) TranslationList = JObject.Parse(Properties.Resources.ES);
-                if (CurrentOptions.LanguageCode == LanguageCode.PT) TranslationList = JObject.Parse(Properties.Resources.PT);
-                if (CurrentOptions.LanguageCode == LanguageCode.FR) TranslationList = JObject.Parse(Properties.Resources.FR);
-                if (CurrentOptions.LanguageCode == LanguageCode.IT) TranslationList = JObject.Parse(Properties.Resources.IT);
-                if (CurrentOptions.LanguageCode == LanguageCode.CN) TranslationList = JObject.Parse(Properties.Resources.CN);
-                if (CurrentOptions.LanguageCode == LanguageCode.CZ) TranslationList = JObject.Parse(Properties.Resources.CZ);
-                if (CurrentOptions.LanguageCode == LanguageCode.TW) TranslationList = JObject.Parse(Properties.Resources.TW);
-                if (CurrentOptions.LanguageCode == LanguageCode.KO) TranslationList = JObject.Parse(Properties.Resources.KO);
-                if (CurrentOptions.LanguageCode == LanguageCode.PL) TranslationList = JObject.Parse(Properties.Resources.PL);
-                if (CurrentOptions.LanguageCode == LanguageCode.AR) TranslationList = JObject.Parse(Properties.Resources.AR);
-                if (CurrentOptions.LanguageCode == LanguageCode.KU) TranslationList = JObject.Parse(Properties.Resources.KU);
-                if (CurrentOptions.LanguageCode == LanguageCode.HU) TranslationList = JObject.Parse(Properties.Resources.HU);
-                if (CurrentOptions.LanguageCode == LanguageCode.RO) TranslationList = JObject.Parse(Properties.Resources.RO);
-                if (CurrentOptions.LanguageCode == LanguageCode.NL) TranslationList = JObject.Parse(Properties.Resources.NL);
-                if (CurrentOptions.LanguageCode == LanguageCode.UA) TranslationList = JObject.Parse(Properties.Resources.UA);
-                if (CurrentOptions.LanguageCode == LanguageCode.JA) TranslationList = JObject.Parse(Properties.Resources.JA);
-                if (CurrentOptions.LanguageCode == LanguageCode.FA) TranslationList = JObject.Parse(Properties.Resources.FA);
-                if (CurrentOptions.LanguageCode == LanguageCode.NE) TranslationList = JObject.Parse(Properties.Resources.NE);
-                if (CurrentOptions.LanguageCode == LanguageCode.BG) TranslationList = JObject.Parse(Properties.Resources.BG);
-                if (CurrentOptions.LanguageCode == LanguageCode.VN) TranslationList = JObject.Parse(Properties.Resources.VN);
-                if (CurrentOptions.LanguageCode == LanguageCode.UR) TranslationList = JObject.Parse(Properties.Resources.UR);
-                if (CurrentOptions.LanguageCode == LanguageCode.ID) TranslationList = JObject.Parse(Properties.Resources.ID);
-                if (CurrentOptions.LanguageCode == LanguageCode.HR) TranslationList = JObject.Parse(Properties.Resources.HR);
-                if (CurrentOptions.LanguageCode == LanguageCode.BS) TranslationList = JObject.Parse(Properties.Resources.BS);
-                if (CurrentOptions.LanguageCode == LanguageCode.SR) TranslationList = JObject.Parse(Properties.Resources.SR);
-                if (CurrentOptions.LanguageCode == LanguageCode.SL) TranslationList = JObject.Parse(Properties.Resources.SL);
+                LanguageOption language = LanguageCatalog.Get(CurrentOptions.LanguageCode);
+                CurrentOptions.LanguageCode = language.Code;
+
+                string translationJson = Properties.Resources.ResourceManager.GetString(language.Code.ToString());
+                if (string.IsNullOrWhiteSpace(translationJson))
+                {
+                    CurrentOptions.LanguageCode = LanguageCode.EN;
+                    translationJson = Properties.Resources.EN;
+                }
+
+                TranslationList = JObject.Parse(translationJson);
             }
             catch (Exception ex)
             {
-                Logger.LogError("Options.LoadTranslation", ex.Message, ex.StackTrace);
+                Logger.LogError("OptionsHelper.LoadTranslation", ex.Message, ex.StackTrace);
+                CurrentOptions.LanguageCode = LanguageCode.EN;
                 TranslationList = JObject.Parse(Properties.Resources.EN);
             }
         }
+
     }
 }

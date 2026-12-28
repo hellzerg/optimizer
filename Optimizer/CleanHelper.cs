@@ -300,6 +300,46 @@ namespace Optimizer {
 
         internal static CleanOperationResult Clean(IEnumerable<string> paths)
         {
+            string[] targetSnapshot = paths == null
+                ? new string[0]
+                : paths.Where(path => !string.IsNullOrWhiteSpace(path))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+            if (targetSnapshot.Length == 0) return new CleanOperationResult();
+
+            ActivityLogScope activity = ActivityLogService.BeginGroup(
+                "cleaner.delete", "Clean selected files",
+                "Processed " + targetSnapshot.Length + " selected Cleaner targets.",
+                "Cleaner", ActivityLogService.IsRecording ? "Programmatic" : "Manual");
+            Exception failure = null;
+            try
+            {
+                ActivityLogService.MarkNonRestorable("Permanent file deletion", "Selected Cleaner targets",
+                    "Files and directories are permanently deleted. No file-content recovery snapshot is captured. Selected targets: " + targetSnapshot.Length + ".");
+                CleanOperationResult result = CleanCore(targetSnapshot);
+                if (result.FailureCount > 0)
+                {
+                    failure = new InvalidOperationException("One or more Cleaner targets could not be removed.");
+                    ActivityLogService.MarkFailure("Clean selected files", failure.Message +
+                        " Deleted: " + result.DeletedPaths.Count + "; failed: " + result.FailureCount +
+                        "; already missing: " + result.AlreadyMissing + ".");
+                }
+                return result;
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+                ActivityLogService.MarkFailure("Clean selected files", ex.Message);
+                throw;
+            }
+            finally
+            {
+                if (activity != null) activity.Complete(failure);
+            }
+        }
+
+        static CleanOperationResult CleanCore(IEnumerable<string> paths)
+        {
             CleanOperationResult result = new CleanOperationResult();
             if (paths == null) return result;
 
@@ -410,8 +450,28 @@ namespace Optimizer {
 
         internal static void EmptyRecycleBin()
         {
-            int result = SHEmptyRecycleBin(IntPtr.Zero, null, RecycleFlag.SHERB_NOSOUND | RecycleFlag.SHERB_NOCONFIRMATION);
-            if (result < 0) Marshal.ThrowExceptionForHR(result);
+            ActivityLogScope activity = ActivityLogService.BeginGroup(
+                "cleaner.recycle-bin", "Empty Recycle Bin",
+                "Permanently removed items from the Windows Recycle Bin.",
+                "Cleaner", ActivityLogService.IsRecording ? "Programmatic" : "Manual");
+            Exception failure = null;
+            try
+            {
+                ActivityLogService.MarkNonRestorable("Recycle Bin deletion", "Windows Recycle Bin",
+                    "Emptying the Recycle Bin permanently deletes its contents. Optimizer does not retain file recovery data.");
+                int result = SHEmptyRecycleBin(IntPtr.Zero, null, RecycleFlag.SHERB_NOSOUND | RecycleFlag.SHERB_NOCONFIRMATION);
+                if (result < 0) Marshal.ThrowExceptionForHR(result);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+                ActivityLogService.MarkFailure("Empty Recycle Bin", ex.Message);
+                throw;
+            }
+            finally
+            {
+                if (activity != null) activity.Complete(failure);
+            }
         }
 
         internal static void PreviewTemp()
