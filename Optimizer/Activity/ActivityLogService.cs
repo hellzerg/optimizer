@@ -29,6 +29,77 @@ namespace Optimizer
             internal bool CompletionPersisted;
             internal Exception CompletionException;
             internal bool? ResultingToggleState;
+            internal bool AllResourceChangesRestorable = true;
+        }
+
+        sealed class JournalReplayIndexes
+        {
+            readonly Dictionary<string, HashSet<string>> _resourceChangeIds =
+                new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            readonly Dictionary<string, HashSet<string>> _auditObservationIds =
+                new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            readonly Dictionary<string, bool> _allResourceChangesRestorable =
+                new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+            internal void Initialize(string activityId, ActivityRecord record)
+            {
+                HashSet<string> resourceIds = new HashSet<string>(StringComparer.Ordinal);
+                bool allRestorable = true;
+                if (record.ResourceChanges != null)
+                {
+                    foreach (ActivityResourceChange change in record.ResourceChanges)
+                    {
+                        resourceIds.Add(change.Id);
+                        allRestorable = allRestorable && change.CanRestore;
+                    }
+                }
+
+                HashSet<string> observationIds = new HashSet<string>(StringComparer.Ordinal);
+                if (record.AuditObservations != null)
+                {
+                    foreach (ActivityAuditObservation observation in record.AuditObservations)
+                        observationIds.Add(observation.Id);
+                }
+
+                _resourceChangeIds[activityId] = resourceIds;
+                _auditObservationIds[activityId] = observationIds;
+                _allResourceChangesRestorable[activityId] = allRestorable;
+            }
+
+            internal bool TryAddResourceChange(string activityId, ActivityResourceChange change)
+            {
+                HashSet<string> ids;
+                if (!_resourceChangeIds.TryGetValue(activityId, out ids))
+                {
+                    ids = new HashSet<string>(StringComparer.Ordinal);
+                    _resourceChangeIds.Add(activityId, ids);
+                }
+
+                if (!ids.Add(change.Id)) return false;
+
+                bool allRestorable;
+                if (!_allResourceChangesRestorable.TryGetValue(activityId, out allRestorable)) allRestorable = true;
+                _allResourceChangesRestorable[activityId] = allRestorable && change.CanRestore;
+                return true;
+            }
+
+            internal bool TryAddAuditObservation(string activityId, ActivityAuditObservation observation)
+            {
+                HashSet<string> ids;
+                if (!_auditObservationIds.TryGetValue(activityId, out ids))
+                {
+                    ids = new HashSet<string>(StringComparer.Ordinal);
+                    _auditObservationIds.Add(activityId, ids);
+                }
+
+                return ids.Add(observation.Id);
+            }
+
+            internal bool AreAllResourceChangesRestorable(string activityId)
+            {
+                bool allRestorable;
+                return _allResourceChangesRestorable.TryGetValue(activityId, out allRestorable) && allRestorable;
+            }
         }
 
         static readonly AsyncLocal<ActivitySession> CurrentSession = new AsyncLocal<ActivitySession>();
@@ -395,8 +466,9 @@ namespace Optimizer
                 if (session.Record.ResourceChanges == null)
                     session.Record.ResourceChanges = new List<ActivityResourceChange>();
                 session.Record.ResourceChanges.Add(change);
+                session.AllResourceChangesRestorable = session.AllResourceChangesRestorable && change.CanRestore;
                 session.Record.CanRestore = session.Record.ResourceChanges.Count > 0 &&
-                    session.Record.ResourceChanges.All(item => item.CanRestore);
+                    session.AllResourceChangesRestorable;
                 if (session.Record.CompletedAtUtc.HasValue)
                 {
                     session.Record.Outcome = string.IsNullOrWhiteSpace(session.Record.FailureSummary)
@@ -544,7 +616,7 @@ namespace Optimizer
                     record.Outcome = record.ResourceChanges.Count > 0 ? ActivityOutcome.Applied : ActivityOutcome.Completed;
                 }
 
-                record.CanRestore = record.ResourceChanges.Count > 0 && record.ResourceChanges.All(item => item.CanRestore);
+                record.CanRestore = record.ResourceChanges.Count > 0 && session.AllResourceChangesRestorable;
                 session.CompletionPersisted = true;
             }
 
@@ -628,6 +700,7 @@ namespace Optimizer
                 if (_loaded) return;
                 try
                 {
+                    JournalReplayIndexes replayIndexes = new JournalReplayIndexes();
                     lock (JournalFileSync)
                     {
                         string directory = GetActivityDirectory();
@@ -641,7 +714,7 @@ namespace Optimizer
                                 try
                                 {
                                     ActivityJournalEvent journalEvent = JsonConvert.DeserializeObject<ActivityJournalEvent>(line);
-                                    ApplyJournalEvent(journalEvent);
+                                    ApplyJournalEvent(journalEvent, replayIndexes);
                                 }
                                 catch { }
                             }
@@ -691,7 +764,7 @@ namespace Optimizer
             }
         }
 
-        static void ApplyJournalEvent(ActivityJournalEvent journalEvent)
+        static void ApplyJournalEvent(ActivityJournalEvent journalEvent, JournalReplayIndexes replayIndexes)
         {
             if (journalEvent == null || string.IsNullOrWhiteSpace(journalEvent.ActivityId)) return;
 
@@ -707,6 +780,7 @@ namespace Optimizer
                         if (journalEvent.Record.AuditObservations == null)
                             journalEvent.Record.AuditObservations = new List<ActivityAuditObservation>();
                         Records[journalEvent.ActivityId] = journalEvent.Record;
+                        replayIndexes.Initialize(journalEvent.ActivityId, journalEvent.Record);
                     }
                     return;
                 }
@@ -718,15 +792,18 @@ namespace Optimizer
                     case "AuditObservation":
                         if (record.AuditObservations == null)
                             record.AuditObservations = new List<ActivityAuditObservation>();
-                        if (journalEvent.AuditObservation != null && !record.AuditObservations.Any(item => item.Id == journalEvent.AuditObservation.Id))
+                        if (journalEvent.AuditObservation != null &&
+                            replayIndexes.TryAddAuditObservation(journalEvent.ActivityId, journalEvent.AuditObservation))
                             record.AuditObservations.Add(Clone(journalEvent.AuditObservation));
                         break;
                     case "ResourceChanged":
                         if (record.ResourceChanges == null)
                             record.ResourceChanges = new List<ActivityResourceChange>();
-                        if (journalEvent.ResourceChange != null && !record.ResourceChanges.Any(item => item.Id == journalEvent.ResourceChange.Id))
+                        if (journalEvent.ResourceChange != null &&
+                            replayIndexes.TryAddResourceChange(journalEvent.ActivityId, journalEvent.ResourceChange))
                             record.ResourceChanges.Add(journalEvent.ResourceChange);
-                        record.CanRestore = record.ResourceChanges.Count > 0 && record.ResourceChanges.All(item => item.CanRestore);
+                        record.CanRestore = record.ResourceChanges.Count > 0 &&
+                            replayIndexes.AreAllResourceChangesRestorable(journalEvent.ActivityId);
                         if (record.CompletedAtUtc.HasValue)
                             record.Outcome = string.IsNullOrWhiteSpace(record.FailureSummary) ? ActivityOutcome.Applied : ActivityOutcome.Partial;
                         break;

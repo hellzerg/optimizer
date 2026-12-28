@@ -119,8 +119,13 @@ namespace Optimizer {
                 RegistryItem[] selected = _regItems.Where(i => i.Check.Checked).ToArray();
                 RefreshRegistryState();
 
-                int stillDetected = selected.Count(i => i.State == RegistryDetectionState.Detected);
-                int unknown = selected.Count(i => i.State == RegistryDetectionState.Unknown);
+                int stillDetected = 0;
+                int unknown = 0;
+                foreach (RegistryItem item in selected)
+                {
+                    if (item.State == RegistryDetectionState.Detected) stillDetected++;
+                    else if (item.State == RegistryDetectionState.Unknown) unknown++;
+                }
                 if (stillDetected > 0 || unknown > 0)
                 {
                     _regStatus.Tone = unknown > 0 ? LabelTone.Accent : LabelTone.Danger;

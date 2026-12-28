@@ -150,10 +150,14 @@ namespace Optimizer {
             }
         }
 
-        bool AppMatches(AppCard card)
+        string GetAppsSearchQuery()
         {
-            string q = _appsSearch == null ? string.Empty : _appsSearch.Text.Trim();
-            return q.Length == 0 || card.appTitle.Text.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0;
+            return _appsSearch == null ? string.Empty : _appsSearch.Text.Trim();
+        }
+
+        static bool AppMatches(AppCard card, string query)
+        {
+            return query.Length == 0 || card.appTitle.Text.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         void OnAppsFeedPopulated()
@@ -179,7 +183,8 @@ namespace Optimizer {
         void ApplyAppsFilter()
         {
             if (_appsHost == null) return;
-            foreach (AppCard card in AllAppTiles()) card.Visible = AppMatches(card);
+            string query = GetAppsSearchQuery();
+            foreach (AppCard card in AllAppTiles()) card.Visible = AppMatches(card, query);
             UpdateAppsSelection();
         }
 
@@ -188,7 +193,8 @@ namespace Optimizer {
             _appsBulk = true;
             try
             {
-                foreach (AppCard card in cards.ToArray()) card.appTitle.Checked = value;
+                AppCard[] snapshot = cards as AppCard[] ?? cards.ToArray();
+                foreach (AppCard card in snapshot) card.appTitle.Checked = value;
             }
             finally
             {
@@ -199,34 +205,57 @@ namespace Optimizer {
 
         void ToggleAppsCategory(int category)
         {
-            AppCard[] shown = AppTiles(category).Where(AppMatches).ToArray();
-            SetAppsChecked(shown, !shown.All(c => c.appTitle.Checked));
+            string query = GetAppsSearchQuery();
+            List<AppCard> shown = new List<AppCard>();
+            bool allShownChecked = true;
+            foreach (AppCard card in AppTiles(category))
+            {
+                if (!AppMatches(card, query)) continue;
+                shown.Add(card);
+                if (!card.appTitle.Checked) allShownChecked = false;
+            }
+
+            SetAppsChecked(shown.ToArray(), !allShownChecked);
         }
 
         void UpdateAppsSelection()
         {
             if (_appsHost == null) return;
 
-            int selected = AllAppTiles().Count(c => c.appTitle.Checked);
+            string query = GetAppsSearchQuery();
+            int selected = 0;
+            for (int i = 0; i < 4; i++)
+            {
+                AppCard[] all = AppTiles(i).ToArray();
+                int on = 0;
+                bool hasShown = false;
+                bool allShownChecked = true;
+                foreach (AppCard card in all)
+                {
+                    bool isChecked = card.appTitle.Checked;
+                    if (isChecked) on++;
+                    if (AppMatches(card, query))
+                    {
+                        hasShown = true;
+                        if (!isChecked) allShownChecked = false;
+                    }
+                }
+                selected += on;
+
+                _appsCatCounts[i].Text = on > 0
+                    ? string.Format(T("appsCatSelected", "{0} of {1} selected"), on, all.Length)
+                    : string.Format(T("appsCatTotal", "{0} apps"), all.Length);
+
+                _appsCatToggles[i].Text = hasShown && allShownChecked
+                    ? T("appsClearCategory", "Clear")
+                    : T("appsSelectAll", "Select all");
+            }
+
             _appsSelected.Tone = selected > 0 ? LabelTone.Accent : LabelTone.Secondary;
             _appsSelected.Text = selected > 0
                 ? string.Format(T("appsSelectedCount", "{0} selected"), selected)
                 : T("appsNoneSelected", "No apps selected");
             _appsClear.Visible = selected > 0;
-
-            for (int i = 0; i < 4; i++)
-            {
-                AppCard[] all = AppTiles(i).ToArray();
-                int on = all.Count(c => c.appTitle.Checked);
-                _appsCatCounts[i].Text = on > 0
-                    ? string.Format(T("appsCatSelected", "{0} of {1} selected"), on, all.Length)
-                    : string.Format(T("appsCatTotal", "{0} apps"), all.Length);
-
-                AppCard[] shown = all.Where(AppMatches).ToArray();
-                _appsCatToggles[i].Text = shown.Length > 0 && shown.All(c => c.appTitle.Checked)
-                    ? T("appsClearCategory", "Clear")
-                    : T("appsSelectAll", "Select all");
-            }
             LayoutAppsTab();
         }
 
@@ -278,13 +307,12 @@ namespace Optimizer {
             LayoutAppsCards();
         }
 
-        int AppsCategoryHeight(int category, int w)
+        int AppsCategoryHeight(int matchCount, int w)
         {
             int pad = Draw.SI(16), tg = Draw.SI(8), tileH = Draw.SI(44);
             int inner = w - pad * 2;
-            int n = AppTiles(category).Count(AppMatches);
             int cols = Math.Max(1, (inner + tg) / (Math.Max(1, _appsTileW) + tg));
-            int rows = (n + cols - 1) / cols;
+            int rows = (matchCount + cols - 1) / cols;
             return pad + Draw.SI(34) + Math.Max(0, rows * (tileH + tg) - tg) + pad;
         }
 
@@ -298,13 +326,19 @@ namespace Optimizer {
             try
             {
                 int gap = Draw.SI(12);
+                string query = GetAppsSearchQuery();
                 bool any = AllAppTiles().Any();
+                AppCard[][] shownByCategory = new AppCard[4][];
                 bool[] show = new bool[4];
                 int total = 0;
                 for (int i = 0; i < 4; i++)
                 {
-                    show[i] = AppTiles(i).Any(AppMatches);
-                    if (show[i]) total += AppsCategoryHeight(i, hostW) + gap;
+                    AppCard[] shown = query.Length == 0
+                        ? AppTiles(i).ToArray()
+                        : AppTiles(i).Where(card => AppMatches(card, query)).ToArray();
+                    shownByCategory[i] = shown;
+                    show[i] = shown.Length > 0;
+                    if (show[i]) total += AppsCategoryHeight(shown.Length, hostW) + gap;
                 }
 
                 int w = hostW;
@@ -312,7 +346,8 @@ namespace Optimizer {
                 {
                     w = hostW - SystemInformation.VerticalScrollBarWidth - Draw.SI(4);
                     total = 0;
-                    for (int i = 0; i < 4; i++) if (show[i]) total += AppsCategoryHeight(i, w) + gap;
+                    for (int i = 0; i < 4; i++)
+                        if (show[i]) total += AppsCategoryHeight(shownByCategory[i].Length, w) + gap;
                 }
 
                 int y = _appsHost.AutoScrollPosition.Y;
@@ -320,9 +355,9 @@ namespace Optimizer {
                 {
                     _appsCats[i].Visible = show[i];
                     if (!show[i]) continue;
-                    int h = AppsCategoryHeight(i, w);
+                    int h = AppsCategoryHeight(shownByCategory[i].Length, w);
                     Place(_appsCats[i], 0, y, w, h);
-                    LayoutAppsCategory(i, w);
+                    LayoutAppsCategory(i, w, shownByCategory[i]);
                     y += h + gap;
                 }
 
@@ -341,7 +376,7 @@ namespace Optimizer {
             }
         }
 
-        void LayoutAppsCategory(int category, int w)
+        void LayoutAppsCategory(int category, int w, AppCard[] shown)
         {
             int pad = Draw.SI(16), tg = Draw.SI(8), tileH = Draw.SI(44);
             int inner = w - pad * 2;
@@ -358,7 +393,6 @@ namespace Optimizer {
 
             int cols = Math.Max(1, (inner + tg) / (Math.Max(1, _appsTileW) + tg));
             int tileW = (inner - (cols - 1) * tg) / cols;
-            AppCard[] shown = AppTiles(category).Where(AppMatches).ToArray();
             int rows = (shown.Length + cols - 1) / cols;
 
             Panel group = _appsGroups[category];

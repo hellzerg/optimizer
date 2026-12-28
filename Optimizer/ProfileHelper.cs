@@ -74,14 +74,45 @@ namespace Optimizer {
             Items = new List<ProfilePreviewItem>();
         }
 
-        internal int EnableCount { get { return Items.Count(x => x.Status == ProfilePreviewStatus.Enable); } }
-        internal int DisableCount { get { return Items.Count(x => x.Status == ProfilePreviewStatus.Disable); } }
-        internal int UnchangedCount { get { return Items.Count(x => x.Status == ProfilePreviewStatus.Unchanged); } }
-        internal int PreservedCount { get { return Items.Count(x => x.Status == ProfilePreviewStatus.Preserved); } }
+        internal int EnableCount { get; private set; }
+        internal int DisableCount { get; private set; }
+        internal int UnchangedCount { get; private set; }
+        internal int PreservedCount { get; private set; }
         internal int NoChangeCount { get { return UnchangedCount + PreservedCount; } }
-        internal int ActionCount { get { return Items.Count(x => x.Status == ProfilePreviewStatus.Action); } }
-        internal int SkippedCount { get { return Items.Count(x => x.Status == ProfilePreviewStatus.Skipped); } }
+        internal int ActionCount { get; private set; }
+        internal int SkippedCount { get; private set; }
         internal int ApplicableCount { get { return EnableCount + DisableCount + UnchangedCount + ActionCount; } }
+
+        // The plan is fully populated before it is exposed to the preview UI; its counts stay stable afterwards.
+        internal void RefreshCounts()
+        {
+            int enable = 0;
+            int disable = 0;
+            int unchanged = 0;
+            int preserved = 0;
+            int action = 0;
+            int skipped = 0;
+
+            foreach (ProfilePreviewItem item in Items)
+            {
+                switch (item.Status)
+                {
+                    case ProfilePreviewStatus.Enable: enable++; break;
+                    case ProfilePreviewStatus.Disable: disable++; break;
+                    case ProfilePreviewStatus.Unchanged: unchanged++; break;
+                    case ProfilePreviewStatus.Preserved: preserved++; break;
+                    case ProfilePreviewStatus.Action: action++; break;
+                    case ProfilePreviewStatus.Skipped: skipped++; break;
+                }
+            }
+
+            EnableCount = enable;
+            DisableCount = disable;
+            UnchangedCount = unchanged;
+            PreservedCount = preserved;
+            ActionCount = action;
+            SkippedCount = skipped;
+        }
     }
 
     internal static class ProfileHelper {
@@ -388,6 +419,7 @@ namespace Optimizer {
             }
 
             BuildAdvancedPlan(profile.AdvancedTweaks, includeAdvanced, plan);
+            plan.RefreshCounts();
             return plan;
         }
 

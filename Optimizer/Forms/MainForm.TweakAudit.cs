@@ -673,12 +673,24 @@ namespace Optimizer
                 _tweakAuditStack.Controls.Clear();
                 _tweakAuditStack.Controls.Add(_tweakAuditHeaderHost);
 
-                int full = results.Count(result => result.Status == TweakAuditStatus.FullyApplied);
-                int partial = results.Count(result => result.Status == TweakAuditStatus.PartiallyApplied);
-                int limitedCoverage = results.Count(result => result.Status == TweakAuditStatus.VerifiedWithLimitedCoverage);
-                int missing = results.Count(result => result.Status == TweakAuditStatus.NotApplied);
-                int unknown = results.Count(result => result.Status == TweakAuditStatus.Unknown);
-                int notApplicable = results.Count(result => result.Status == TweakAuditStatus.NotApplicable);
+                int full = 0;
+                int partial = 0;
+                int limitedCoverage = 0;
+                int missing = 0;
+                int unknown = 0;
+                int notApplicable = 0;
+                foreach (TweakAuditResult result in results)
+                {
+                    switch (result.Status)
+                    {
+                        case TweakAuditStatus.FullyApplied: full++; break;
+                        case TweakAuditStatus.PartiallyApplied: partial++; break;
+                        case TweakAuditStatus.VerifiedWithLimitedCoverage: limitedCoverage++; break;
+                        case TweakAuditStatus.NotApplied: missing++; break;
+                        case TweakAuditStatus.Unknown: unknown++; break;
+                        case TweakAuditStatus.NotApplicable: notApplicable++; break;
+                    }
+                }
 
                 _tweakAuditSummary.Text = string.Format(T("tweakAuditSummary", "{0} enabled tweaks scanned: {1} fully applied, {2} partial, {3} not applied, {4} unknown, {5} not applicable."),
                     results.Count, full, partial, missing, unknown, notApplicable);
