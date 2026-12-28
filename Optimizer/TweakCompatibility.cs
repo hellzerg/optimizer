@@ -45,7 +45,7 @@ namespace Optimizer {
         };
 
         static readonly HashSet<string> Windows10And11Settings = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
-            "oldExplorerSw", "hideWeatherSw", "hideSearchSw", "peopleSw", "longPathsSw", "tpmSw", "sensorSw",
+            "oldExplorerSw", "hideWeatherSw", "hideSearchSw", "peopleSw", "longPathsSw", "tpmSw", "sensorSw", "uODSw",
             "castSw", "oldMixerSw", "vbsSw", "classicPhotoViewerSw", "modernStandbySw",
             "telemetryServicesSw", "cortanaSw", "privacySw", "biometricsSw", "locationServicesSw", "newsInterestsSw",
             "adsSw", "edgeTelemetrySw", "edgeAiSw", "gameModeSw", "hagsSw", "xboxSw", "gameBarSw",
