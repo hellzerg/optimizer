@@ -3,6 +3,7 @@
 - New: Power Plans is now available, with ability to enable Ultimate performance plan
 - New: Uninstall OneDrive option is now back and more reliable than before
 - New: Global search box has been added for easier access to tweaks
+- Improved: Tweaks that relied on .reg and .bat files are now fully migrated in code
 - Improved: Activity logs is more accurate and expanded
 - Improved: Some visual bugs are fixed and UX is improved
 
