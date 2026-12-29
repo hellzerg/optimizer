@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Diagnostics;
-using System.IO;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -144,15 +144,17 @@ namespace Optimizer {
                 {
                     string x = arg.Replace("/svchostsplit=", string.Empty);
                     bool isValid = !x.Any(c => !char.IsDigit(c));
-                    if (isValid && int.TryParse(x, out int result)) Utilities.DisableSvcHostProcessSplitting(result);
-                    Environment.Exit(0);
+                    int ramInGb;
+                    bool succeeded = isValid && int.TryParse(x, out ramInGb) && ramInGb > 0 &&
+                        Utilities.DisableSvcHostProcessSplitting(ramInGb);
+                    Environment.Exit(succeeded ? 0 : 1);
                     return;
                 }
 
                 if (arg == "/resetsvchostsplit")
                 {
-                    Utilities.EnableSvcHostProcessSplitting();
-                    Environment.Exit(0);
+                    bool succeeded = Utilities.EnableSvcHostProcessSplitting();
+                    Environment.Exit(succeeded ? 0 : 1);
                     return;
                 }
 

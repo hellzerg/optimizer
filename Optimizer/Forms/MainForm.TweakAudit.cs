@@ -2,16 +2,13 @@
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
-using System.Threading.Tasks;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace Optimizer
-{
-    public sealed partial class MainForm
-    {
-        sealed class TweakAuditTarget
-        {
+namespace Optimizer {
+    public sealed partial class MainForm {
+        sealed class TweakAuditTarget {
             internal ToggleCard Toggle;
             internal string TweakId;
             internal string ControlName;
@@ -20,8 +17,7 @@ namespace Optimizer
             internal bool ToggleEnabledBeforeScan;
         }
 
-        sealed class TweakAuditActionContext
-        {
+        sealed class TweakAuditActionContext {
             internal ToggleCard Toggle;
             internal TweakAuditResult Result;
             internal Control[] ActionControls;
@@ -452,13 +448,17 @@ namespace Optimizer
                         DateTime now = DateTime.UtcNow;
                         DateTime? lastFullyApplied = previous == null ? null : previous.LastFullyAppliedAtUtc;
                         if (result.Status == TweakAuditStatus.FullyApplied) lastFullyApplied = now;
+                        bool allInspectableComponentsVerified = result.Components != null &&
+                            result.Components.All(component => component != null &&
+                                (component.IsSkipped || component.Matches.HasValue));
                         snapshot.Entries[target.TweakId] = new TweakAuditSnapshotEntry
                         {
                             ActivityRecordId = result.ActivityRecordId,
                             Status = result.Status.ToString(),
                             LastScanAtUtc = now,
                             LastFullyAppliedAtUtc = lastFullyApplied,
-                            LastVerifiedComponentsMatchAtUtc = result.MismatchingComponents == 0 && result.MatchingComponents > 0
+                            LastVerifiedComponentsMatchAtUtc = result.MismatchingComponents == 0 &&
+                                result.MatchingComponents > 0 && allInspectableComponentsVerified
                                 ? now : (previous == null ? (DateTime?)null : previous.LastVerifiedComponentsMatchAtUtc),
                             BaselineComplete = result.BaselineComplete,
                             BaselineHasUnsupportedEffects = result.BaselineHasUnsupportedEffects,
@@ -541,8 +541,10 @@ namespace Optimizer
                 if (toggle == null || toggle.IsDisposed) continue;
 
                 TabPage page = FindContainingTab(toggle);
-                if (!IsTweakAuditPage(page) || !tabCollection.TabPages.Contains(page) ||
-                    !IsTweakAuditControlAvailable(toggle, page)) continue;
+                TabPage auditRoot = FindTweakAuditRootPage(toggle);
+                if (page == null || auditRoot == null || !IsTweakAuditPage(auditRoot) ||
+                    !tabCollection.TabPages.Contains(auditRoot) ||
+                    !IsTweakAuditControlAvailable(toggle, auditRoot)) continue;
 
                 try
                 {
@@ -612,22 +614,40 @@ namespace Optimizer
                 .ToList();
         }
 
-        static bool IsTweakAuditPage(TabPage page)
+        TabPage FindTweakAuditRootPage(Control control)
         {
-            if (page == null) return false;
+            for (Control current = control; current != null; current = current.Parent)
+            {
+                TabPage page = current as TabPage;
+                if (page != null && tabCollection.TabPages.Contains(page))
+                    return page;
+            }
 
-            string name = page.Name ?? string.Empty;
-            // The app reuses General for Windows 7/8/8.1-compatible controls and the
-            // Windows 10 page for Windows 10/11 controls. Constructor compatibility logic
-            // removes inapplicable pages and hides unsupported nested controls.
-            if (string.Equals(name, "universalTab", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(name, "windows10Tab", StringComparison.OrdinalIgnoreCase))
-                return true;
+            return null;
+        }
 
-            // Advanced contains the opt-in /unsafe tweaks. The page is also removed from
-            // TabPages outside unsafe mode, but keep the explicit guard as a second boundary.
-            return Program.UNSAFE_MODE &&
-                string.Equals(name, "advancedTab", StringComparison.OrdinalIgnoreCase);
+        static bool IsTweakAuditPage(Control control)
+        {
+            // A ToggleCard can live in a nested tab (for example Integrator's Ready Menus).
+            // Walk to the owning top-level tab so nested tabs are not silently omitted.
+            for (Control current = control; current != null; current = current.Parent)
+            {
+                TabPage page = current as TabPage;
+                if (page == null) continue;
+
+                string name = page.Name ?? string.Empty;
+                if (string.Equals(name, "universalTab", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "windows10Tab", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "integratorTab", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "registryFixerTab", StringComparison.OrdinalIgnoreCase))
+                    return true;
+
+                // Advanced contains the opt-in /unsafe tweaks. Keep an explicit second guard.
+                if (string.Equals(name, "advancedTab", StringComparison.OrdinalIgnoreCase))
+                    return Program.UNSAFE_MODE;
+            }
+
+            return false;
         }
 
         static bool IsTweakAuditControlAvailable(Control control, TabPage page)
@@ -673,24 +693,12 @@ namespace Optimizer
                 _tweakAuditStack.Controls.Clear();
                 _tweakAuditStack.Controls.Add(_tweakAuditHeaderHost);
 
-                int full = 0;
-                int partial = 0;
-                int limitedCoverage = 0;
-                int missing = 0;
-                int unknown = 0;
-                int notApplicable = 0;
-                foreach (TweakAuditResult result in results)
-                {
-                    switch (result.Status)
-                    {
-                        case TweakAuditStatus.FullyApplied: full++; break;
-                        case TweakAuditStatus.PartiallyApplied: partial++; break;
-                        case TweakAuditStatus.VerifiedWithLimitedCoverage: limitedCoverage++; break;
-                        case TweakAuditStatus.NotApplied: missing++; break;
-                        case TweakAuditStatus.Unknown: unknown++; break;
-                        case TweakAuditStatus.NotApplicable: notApplicable++; break;
-                    }
-                }
+                int full = results.Count(result => result.Status == TweakAuditStatus.FullyApplied);
+                int partial = results.Count(result => result.Status == TweakAuditStatus.PartiallyApplied);
+                int limitedCoverage = results.Count(result => result.Status == TweakAuditStatus.VerifiedWithLimitedCoverage);
+                int missing = results.Count(result => result.Status == TweakAuditStatus.NotApplied);
+                int unknown = results.Count(result => result.Status == TweakAuditStatus.Unknown);
+                int notApplicable = results.Count(result => result.Status == TweakAuditStatus.NotApplicable);
 
                 _tweakAuditSummary.Text = string.Format(T("tweakAuditSummary", "{0} enabled tweaks scanned: {1} fully applied, {2} partial, {3} not applied, {4} unknown, {5} not applicable."),
                     results.Count, full, partial, missing, unknown, notApplicable);
@@ -981,7 +989,7 @@ namespace Optimizer
             {
                 Logger.LogError("MainForm.TweakAuditReinforce_Click", ex.Message, ex.StackTrace);
                 FluentMessageBox.Show(this,
-                    T("tweakAuditActionFailed", "Optimizer could not complete the requested action. Check Activity Logs and the error log." ) + Environment.NewLine + ex.Message,
+                    T("tweakAuditActionFailed", "Optimizer could not complete the requested action. Check Activity Logs and the error log.") + Environment.NewLine + ex.Message,
                     "Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             finally
@@ -1107,8 +1115,7 @@ namespace Optimizer
 
     }
 
-    internal static class AuditFilterLayout
-    {
+    internal static class AuditFilterLayout {
         internal static int Layout(Panel host, IList<AuditFilterBubble> bubbles, int availableWidth)
         {
             return Layout(host, bubbles, availableWidth, Draw.SI(7), Draw.SI(6));
@@ -1162,8 +1169,7 @@ namespace Optimizer
     }
 
     /// <summary>Theme-aware selectable pill used by both Auditing filter surfaces.</summary>
-    internal sealed class AuditFilterBubble : Control, IThemeable
-    {
+    internal sealed class AuditFilterBubble : Control, IThemeable {
         bool _selected;
         bool _hover;
         bool _pressed;
@@ -1331,8 +1337,7 @@ namespace Optimizer
     }
 
     /// <summary>Resizable diagnostic details for a single Auditing result.</summary>
-    internal sealed class TweakAuditDetailsForm : Form
-    {
+    internal sealed class TweakAuditDetailsForm : Form {
         readonly TweakAuditResult _result;
         readonly StackPanel _items;
         readonly ScrollHost _scroll;

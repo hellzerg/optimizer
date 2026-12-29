@@ -1,17 +1,15 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Optimizer
-{
-    internal sealed class PowerPlanInfo
-    {
+namespace Optimizer {
+    internal sealed class PowerPlanInfo {
         internal string SchemeGuid { get; set; }
         internal string Name { get; set; }
         public string DisplayName { get; set; }
@@ -28,8 +26,7 @@ namespace Optimizer
         }
     }
 
-    internal enum UltimatePerformanceSupportState
-    {
+    internal enum UltimatePerformanceSupportState {
         Unknown,
         AlreadyAvailable,
         ReadyToAttempt,
@@ -40,8 +37,7 @@ namespace Optimizer
         ServerUnsafeMode
     }
 
-    internal sealed class UltimatePerformanceSupportInfo
-    {
+    internal sealed class UltimatePerformanceSupportInfo {
         internal UltimatePerformanceSupportState State { get; set; }
         internal bool CanAttemptCreation { get; set; }
         internal bool? SupportsModernStandby { get; set; }
@@ -50,12 +46,25 @@ namespace Optimizer
     }
 
     /// <summary>Reads and changes Windows power schemes through the built-in powercfg utility.</summary>
-    internal static class PowerPlanHelper
-    {
+    internal static class PowerPlanHelper {
         internal const string BalancedSchemeGuid = "381b4222-f694-41f0-9685-ff5bb260df2e";
         internal const string PowerSaverSchemeGuid = "a1841308-3541-4fab-bc81-f71556f20b4a";
         internal const string HighPerformanceSchemeGuid = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
         internal const string UltimatePerformanceSchemeGuid = "e9a42b02-d5df-448d-aa00-03f14749eb61";
+
+        static string Text(Func<string, string, string> translate, string key, string fallback)
+        {
+            if (translate == null) return fallback;
+            try
+            {
+                string value = translate(key, fallback);
+                return string.IsNullOrEmpty(value) ? fallback : value;
+            }
+            catch
+            {
+                return fallback;
+            }
+        }
 
         const int ProcessTimeoutMilliseconds = 15000;
         static readonly Regex SchemeGuidPattern = new Regex(
@@ -140,16 +149,16 @@ namespace Optimizer
             return assessment;
         }
 
-        internal static bool TryGetAvailablePlans(out List<PowerPlanInfo> plans, out string activeSchemeGuid, out string failure)
+        internal static bool TryGetAvailablePlans(out List<PowerPlanInfo> plans, out string activeSchemeGuid, out string failure, Func<string, string, string> translate = null)
         {
             plans = new List<PowerPlanInfo>();
             activeSchemeGuid = string.Empty;
             failure = null;
 
-            PowerCfgExecutionResult result = RunPowerCfg("/list");
+            PowerCfgExecutionResult result = RunPowerCfg(translate, "/list");
             if (!result.Succeeded)
             {
-                failure = result.FailureMessage;
+                failure = result.GetFailureMessage(translate);
                 return false;
             }
 
@@ -176,7 +185,7 @@ namespace Optimizer
                     if (string.Equals(schemeGuid, UltimatePerformanceSchemeGuid, StringComparison.OrdinalIgnoreCase))
                         continue;
 
-                    string name = ExtractSchemeName(line, match);
+                    string name = ExtractSchemeName(line, match, translate);
                     PowerPlanInfo plan = new PowerPlanInfo
                     {
                         SchemeGuid = schemeGuid,
@@ -190,15 +199,15 @@ namespace Optimizer
 
             if (recognizedCount == 0)
             {
-                failure = "powercfg /list succeeded but returned no recognizable scheme GUIDs." +
-                    Environment.NewLine + TrimOutput(result.StandardOutput);
+                failure = Text(translate, "powerPlanNoRecognizedSchemes", "powercfg /list succeeded but returned no recognizable scheme GUIDs.") +
+                    Environment.NewLine + TrimOutput(result.StandardOutput, translate);
                 return false;
             }
 
             if (plans.Count == 0)
             {
-                failure = "powercfg /list returned only the built-in Ultimate Performance template; no selectable power schemes were found." +
-                    Environment.NewLine + TrimOutput(result.StandardOutput);
+                failure = Text(translate, "powerPlanOnlyTemplateScheme", "powercfg /list returned only the built-in Ultimate Performance template; no selectable power schemes were found.") +
+                    Environment.NewLine + TrimOutput(result.StandardOutput, translate);
                 return false;
             }
 
@@ -206,7 +215,7 @@ namespace Optimizer
             {
                 string detectedActive;
                 string activeFailure;
-                if (TryGetActiveSchemeGuid(out detectedActive, out activeFailure))
+                if (TryGetActiveSchemeGuid(out detectedActive, out activeFailure, translate))
                     activeSchemeGuid = detectedActive;
             }
 
@@ -220,7 +229,7 @@ namespace Optimizer
             return true;
         }
 
-        static string ExtractSchemeName(string line, Match guidMatch)
+        static string ExtractSchemeName(string line, Match guidMatch, Func<string, string, string> translate = null)
         {
             int open = line.IndexOf('(', guidMatch.Index + guidMatch.Length);
             int close = line.LastIndexOf(')');
@@ -230,32 +239,32 @@ namespace Optimizer
                 if (name.Length > 0) return name;
             }
 
-            return "Power plan " + guidMatch.Groups["guid"].Value;
+            return string.Format(Text(translate, "powerPlanPowerPlanFallback", "Power plan {0}"), guidMatch.Groups["guid"].Value);
         }
 
-        internal static bool TryGetActiveSchemeGuid(out string schemeGuid, out string failure)
+        internal static bool TryGetActiveSchemeGuid(out string schemeGuid, out string failure, Func<string, string, string> translate = null)
         {
             schemeGuid = string.Empty;
             failure = null;
 
-            PowerCfgExecutionResult result = RunPowerCfg("/getactivescheme");
+            PowerCfgExecutionResult result = RunPowerCfg(translate, "/getactivescheme");
             if (!result.Succeeded)
             {
-                failure = result.FailureMessage;
+                failure = result.GetFailureMessage(translate);
                 return false;
             }
 
             Match match = SchemeGuidPattern.Match(result.StandardOutput ?? string.Empty);
             if (!match.Success)
             {
-                failure = "Windows did not return a valid active power scheme GUID.";
+                failure = Text(translate, "powerPlanActiveGuidInvalid", "Windows did not return a valid active power scheme GUID.");
                 return false;
             }
 
             Guid parsedGuid;
             if (!Guid.TryParse(match.Groups["guid"].Value, out parsedGuid))
             {
-                failure = "Windows returned an invalid active power scheme GUID.";
+                failure = Text(translate, "powerPlanActiveGuidMalformed", "Windows returned an invalid active power scheme GUID.");
                 return false;
             }
 
@@ -263,20 +272,20 @@ namespace Optimizer
             return true;
         }
 
-        internal static bool TrySetActiveScheme(string schemeGuid, out string failure)
+        internal static bool TrySetActiveScheme(string schemeGuid, out string failure, Func<string, string, string> translate = null)
         {
             failure = null;
             Guid parsedGuid;
             if (!Guid.TryParse(schemeGuid, out parsedGuid))
             {
-                failure = "The selected power scheme identifier is invalid.";
+                failure = Text(translate, "powerPlanSelectedGuidInvalid", "The selected power scheme identifier is invalid.");
                 return false;
             }
 
-            PowerCfgExecutionResult result = RunPowerCfg("/setactive", parsedGuid.ToString("D"));
+            PowerCfgExecutionResult result = RunPowerCfg(translate, "/setactive", parsedGuid.ToString("D"));
             if (!result.Succeeded)
             {
-                failure = result.FailureMessage;
+                failure = result.GetFailureMessage(translate);
                 return false;
             }
 
@@ -297,15 +306,16 @@ namespace Optimizer
                 plans.Any(plan => string.Equals(plan.SchemeGuid, parsedGuid.ToString("D"), StringComparison.OrdinalIgnoreCase));
         }
 
-        internal static bool TryCreateUltimatePerformance(out PowerPlanInfo createdPlan, out bool alreadyExists, out string failure)
+        internal static bool TryCreateUltimatePerformance(out PowerPlanInfo createdPlan, out bool alreadyExists, out string failure, out string failureSummary, Func<string, string, string> translate = null)
         {
             createdPlan = null;
             alreadyExists = false;
             failure = null;
+            failureSummary = null;
 
             List<PowerPlanInfo> plans;
             string activeGuid;
-            if (!TryGetAvailablePlans(out plans, out activeGuid, out failure)) return false;
+            if (!TryGetAvailablePlans(out plans, out activeGuid, out failure, translate)) return false;
 
             PowerPlanInfo existing = plans.FirstOrDefault(plan => plan.IsUltimatePerformance);
             if (existing != null)
@@ -318,7 +328,7 @@ namespace Optimizer
             // Let Windows generate the destination GUID, as in Microsoft's documented command
             // syntax and the referenced Windows 10/11 examples. The returned GUID is only a
             // candidate until a fresh /list enumeration confirms that Windows registered it.
-            PowerCfgExecutionResult duplicateResult = RunPowerCfg(
+            PowerCfgExecutionResult duplicateResult = RunPowerCfg(translate,
                 "/duplicatescheme", UltimatePerformanceSchemeGuid);
 
             string duplicateOutput = JoinOutput(duplicateResult.StandardOutput, duplicateResult.StandardError);
@@ -335,10 +345,10 @@ namespace Optimizer
             // power-scheme provider rather than declaring failure after a single stale read.
             for (int attempt = 0; attempt < 4 && verifiedGuid == Guid.Empty; attempt++)
             {
-                lastListResult = RunPowerCfg("/list");
+                lastListResult = RunPowerCfg(translate, "/list");
                 if (lastListResult.Succeeded)
                 {
-                    verifiedPlans = ParsePowerSchemeList(lastListResult.StandardOutput, out verifiedActiveGuid);
+                    verifiedPlans = ParsePowerSchemeList(lastListResult.StandardOutput, out verifiedActiveGuid, translate);
                     if (reportedGuid != Guid.Empty && !reportedGuidExistedBefore &&
                         ContainsGuid(lastListResult.StandardOutput, reportedGuid))
                         verifiedGuid = reportedGuid;
@@ -364,34 +374,47 @@ namespace Optimizer
                 // Query the exact destination as an independent diagnostic. This differentiates
                 // a missing scheme from a /list formatting/parsing problem.
                 PowerCfgExecutionResult reportedQueryResult = reportedGuid != Guid.Empty && !reportedGuidExistedBefore
-                    ? RunPowerCfg("/query", reportedGuid.ToString("D"))
+                    ? RunPowerCfg(translate, "/query", reportedGuid.ToString("D"))
                     : null;
-                PowerCfgExecutionResult sleepStateResult = RunPowerCfg("/a");
+                PowerCfgExecutionResult sleepStateResult = RunPowerCfg(translate, "/a");
                 bool? modernStandby = SystemProfileDetector.ReadModernStandbySupport();
 
-                string failureDetails =
-                    "Ultimate Performance creation could not be verified." + Environment.NewLine +
-                    "GUID reported by powercfg: " + (reportedGuid == Guid.Empty ? "(none parsed)" : reportedGuid.ToString("D")) +
-                    Environment.NewLine + "Reported GUID existed before creation: " + reportedGuidExistedBefore +
-                    Environment.NewLine + "Duplicate command succeeded: " + duplicateResult.Succeeded +
-                    Environment.NewLine + "Duplicate command:" + Environment.NewLine + duplicateResult.FailureMessage +
-                    Environment.NewLine + "Latest powercfg /list:" + Environment.NewLine +
-                    (lastListResult == null ? "(not executed)" : lastListResult.FailureMessage) +
-                    (reportedQueryResult == null ? string.Empty :
-                        Environment.NewLine + "powercfg /query check for reported GUID:" + Environment.NewLine + reportedQueryResult.FailureMessage) +
-                    Environment.NewLine + "Modern Standby capability (SYSTEM_POWER_CAPABILITIES.AoAc): " +
-                    (!modernStandby.HasValue ? "Unknown" : modernStandby.Value ? "Supported (S0 Low Power Idle)" : "Not detected") +
-                    Environment.NewLine + "Sleep states (powercfg /a):" + Environment.NewLine + sleepStateResult.FailureMessage +
-                    Environment.NewLine + "Raw duplicate output:" + Environment.NewLine + TrimOutput(duplicateOutput) +
-                    Environment.NewLine + "Raw list output:" + Environment.NewLine +
-                    (lastListResult == null ? "(none)" : TrimOutput(lastListResult.StandardOutput));
+                string queryDetails = reportedQueryResult == null
+                    ? string.Empty
+                    : Environment.NewLine + string.Format(
+                        Text(translate, "powerPlanDiagnosticQueryCheck", "powercfg /query check for the returned GUID:{0}{1}"),
+                        Environment.NewLine, reportedQueryResult.GetFailureMessage(translate));
+                string modernStandbyText = !modernStandby.HasValue
+                    ? Text(translate, "powerPlanUnknown", "Unknown")
+                    : modernStandby.Value
+                        ? Text(translate, "powerPlanDiagnosticS0Detected", "Detected (S0 Low Power Idle)")
+                        : Text(translate, "powerPlanDiagnosticS0NotDetected", "Not detected");
+                string failureDetails = string.Format(
+                    Text(translate, "powerPlanUltimateDiagnosticFormat",
+                        "Ultimate Performance creation could not be verified.{0}GUID returned by powercfg: {1}{0}GUID existed before creation: {2}{0}Duplicate command succeeded: {3}{0}Duplicate command result:{0}{4}{0}Latest powercfg /list result:{0}{5}{6}Modern Standby capability: {7}{0}Sleep states (powercfg /a):{0}{8}{0}Raw duplicate output:{0}{9}{0}Raw /list output:{0}{10}"),
+                    Environment.NewLine,
+                    reportedGuid == Guid.Empty ? Text(translate, "powerPlanUnknown", "Unknown") : reportedGuid.ToString("D"),
+                    reportedGuidExistedBefore,
+                    duplicateResult.Succeeded,
+                    duplicateResult.GetFailureMessage(translate),
+                    lastListResult == null ? Text(translate, "powerPlanDiagnosticNotExecuted", "(not executed)") : lastListResult.GetFailureMessage(translate),
+                    queryDetails,
+                    modernStandbyText,
+                    sleepStateResult.GetFailureMessage(translate),
+                    TrimOutput(duplicateOutput, translate),
+                    lastListResult == null ? Text(translate, "powerPlanDiagnosticNoOutput", "(no output)") : TrimOutput(lastListResult.StandardOutput, translate));
 
                 failure = failureDetails;
+                failureSummary = reportedGuid != Guid.Empty && !reportedGuidExistedBefore
+                    ? string.Format(Text(translate, "powerPlanUltimateGuidNotListed",
+                        "powercfg returned {0}, but a fresh /list did not show it. Windows did not confirm creation; check Modern Standby, OEM firmware and managed policy."), reportedGuid.ToString("D"))
+                    : Text(translate, "powerPlanUltimateCreationUnverified",
+                        "Windows did not confirm plan creation. See the creation details and Activity Logs for the powercfg result.");
                 if (reportedQueryResult != null && reportedQueryResult.Succeeded)
                 {
                     ActivityLogService.MarkNonRestorable(
-                        "Ultimate Performance power plan creation", reportedGuid.ToString("D"),
-                        "powercfg /query could access a scheme that was absent from powercfg /list. Verify the scheme manually before retrying.");
+                        Text(translate, "powerPlanCreateActivityTitle", "Create Ultimate Performance plan"), reportedGuid.ToString("D"),
+                        Text(translate, "powerPlanActivityQueryNotListed", "powercfg /query could access a scheme that was absent from powercfg /list. Verify the scheme manually before retrying."));
                 }
                 Logger.LogError("PowerPlanHelper.TryCreateUltimatePerformance", failure, null);
                 return false;
@@ -413,7 +436,7 @@ namespace Optimizer
             }
 
             // Normalize the new scheme's name so Power Options and Optimizer identify it consistently.
-            PowerCfgExecutionResult renameResult = RunPowerCfg(
+            PowerCfgExecutionResult renameResult = RunPowerCfg(translate,
                 "/changename", verifiedGuid.ToString("D"), "Ultimate Performance");
             if (renameResult.Succeeded) createdPlan.Name = "Ultimate Performance";
 
@@ -422,7 +445,7 @@ namespace Optimizer
             return true;
         }
 
-        static List<PowerPlanInfo> ParsePowerSchemeList(string output, out string activeSchemeGuid)
+        static List<PowerPlanInfo> ParsePowerSchemeList(string output, out string activeSchemeGuid, Func<string, string, string> translate = null)
         {
             List<PowerPlanInfo> plans = new List<PowerPlanInfo>();
             activeSchemeGuid = string.Empty;
@@ -448,7 +471,7 @@ namespace Optimizer
                     PowerPlanInfo plan = new PowerPlanInfo
                     {
                         SchemeGuid = normalized,
-                        Name = ExtractSchemeName(line, match),
+                        Name = ExtractSchemeName(line, match, translate),
                         IsActive = isActive
                     };
                     plan.IsUltimatePerformance = IsUltimatePerformance(plan);
@@ -493,8 +516,10 @@ namespace Optimizer
         internal static string GetDisplayName(PowerPlanInfo plan, Func<string, string, string> translate)
         {
             if (plan == null) return string.Empty;
-            // Preserve the name reported by Windows so localized and user-renamed plans remain visible.
-            string name = plan.Name;
+            // Preserve user-renamed scheme names, but localize the built-in Ultimate Performance label.
+            string name = plan.IsUltimatePerformance
+                ? translate("powerPlanUltimate", "Ultimate Performance")
+                : plan.Name;
 
             if (plan.IsRecommended)
                 name += " (" + translate("powerPlanRecommended", "Recommended") + ")";
@@ -532,7 +557,7 @@ namespace Optimizer
             return 4;
         }
 
-        static PowerCfgExecutionResult RunPowerCfg(params string[] arguments)
+        static PowerCfgExecutionResult RunPowerCfg(Func<string, string, string> translate, params string[] arguments)
         {
             PowerCfgExecutionResult result = new PowerCfgExecutionResult();
             string executable = ResolvePowerCfgPath();
@@ -555,7 +580,7 @@ namespace Optimizer
                 {
                     if (!process.Start())
                     {
-                        result.StartFailure = "Windows did not start powercfg.exe.";
+                        result.StartFailure = Text(translate, "powerPlanDiagnosticWindowsCouldNotStart", "Windows could not start powercfg.exe.");
                         return result;
                     }
                     result.Started = true;
@@ -595,7 +620,7 @@ namespace Optimizer
             }
 
             if (!result.Succeeded)
-                Logger.LogError("PowerPlanHelper.RunPowerCfg", result.FailureMessage, null);
+                Logger.LogError("PowerPlanHelper.RunPowerCfg", result.GetFailureMessage(translate), null);
             return result;
         }
 
@@ -657,16 +682,18 @@ namespace Optimizer
             return standardOutput + Environment.NewLine + standardError;
         }
 
-        static string TrimOutput(string output)
+        static string TrimOutput(string output, Func<string, string, string> translate = null)
         {
-            if (string.IsNullOrWhiteSpace(output)) return "(no output)";
+            if (string.IsNullOrWhiteSpace(output))
+                return Text(translate, "powerPlanDiagnosticNoOutput", "(no output)");
             const int maximumLength = 1800;
             string value = output.Trim();
-            return value.Length <= maximumLength ? value : value.Substring(0, maximumLength) + " … (truncated)";
+            return value.Length <= maximumLength
+                ? value
+                : value.Substring(0, maximumLength) + Text(translate, "powerPlanDiagnosticTruncated", " … (truncated)");
         }
 
-        sealed class PowerCfgExecutionResult
-        {
+        sealed class PowerCfgExecutionResult {
             internal bool Started;
             internal bool TimedOut;
             internal int ExitCode = -1;
@@ -677,26 +704,25 @@ namespace Optimizer
 
             internal bool Succeeded { get { return Started && !TimedOut && ExitCode == 0; } }
 
-            internal string FailureMessage
-            {
-                get
-                {
-                    StringBuilder message = new StringBuilder();
-                    if (!string.IsNullOrWhiteSpace(Command))
-                        message.Append("Command: ").Append(Command).AppendLine();
-                    if (!string.IsNullOrWhiteSpace(StartFailure))
-                        message.Append("Could not execute powercfg.exe: ").Append(StartFailure);
-                    else if (TimedOut)
-                        message.Append("powercfg.exe timed out after ").Append(ProcessTimeoutMilliseconds).Append(" ms.");
-                    else
-                        message.Append("powercfg.exe exited with code ").Append(ExitCode).Append('.');
+            internal string FailureMessage { get { return GetFailureMessage(null); } }
 
-                    if (!string.IsNullOrWhiteSpace(StandardOutput))
-                        message.AppendLine().Append("stdout: ").Append(TrimOutput(StandardOutput));
-                    if (!string.IsNullOrWhiteSpace(StandardError))
-                        message.AppendLine().Append("stderr: ").Append(TrimOutput(StandardError));
-                    return message.ToString();
-                }
+            internal string GetFailureMessage(Func<string, string, string> translate)
+            {
+                StringBuilder message = new StringBuilder();
+                if (!string.IsNullOrWhiteSpace(Command))
+                    message.Append(string.Format(Text(translate, "powerPlanDiagnosticCommand", "Command: {0}"), Command)).AppendLine();
+                if (!string.IsNullOrWhiteSpace(StartFailure))
+                    message.Append(string.Format(Text(translate, "powerPlanDiagnosticStartFailure", "Could not execute powercfg.exe: {0}"), StartFailure));
+                else if (TimedOut)
+                    message.Append(string.Format(Text(translate, "powerPlanDiagnosticTimeout", "powercfg.exe timed out after {0} ms."), ProcessTimeoutMilliseconds));
+                else
+                    message.Append(string.Format(Text(translate, "powerPlanDiagnosticExitCode", "powercfg.exe exited with code {0}."), ExitCode));
+
+                if (!string.IsNullOrWhiteSpace(StandardOutput))
+                    message.AppendLine().Append(string.Format(Text(translate, "powerPlanDiagnosticStdout", "stdout: {0}"), TrimOutput(StandardOutput, translate)));
+                if (!string.IsNullOrWhiteSpace(StandardError))
+                    message.AppendLine().Append(string.Format(Text(translate, "powerPlanDiagnosticStderr", "stderr: {0}"), TrimOutput(StandardError, translate)));
+                return message.ToString();
             }
         }
 

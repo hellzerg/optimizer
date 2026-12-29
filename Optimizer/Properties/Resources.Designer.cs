@@ -330,6 +330,12 @@ namespace Optimizer.Properties {
         ///	&quot;txtBitness&quot;: &quot;You are working with {BITS}&quot;,
         ///	&quot;linkUpdate&quot;: &quot;Update avai [rest of string was truncated]&quot;;.
         /// </summary>
+        internal static string PowerPlansTranslations {
+            get {
+                return ResourceManager.GetString("PowerPlansTranslations", resourceCulture);
+            }
+        }
+
         internal static string EN {
             get {
                 return ResourceManager.GetString("EN", resourceCulture);

@@ -7,7 +7,6 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
-using System.Windows.Forms;
 
 namespace Optimizer {
     public static class IntegratorHelper {
@@ -26,13 +25,11 @@ namespace Optimizer {
         private static extern bool DestroyIcon(IntPtr iconHandle);
 
         [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
-        private class ShellLinkCoClass
-        {
+        private class ShellLinkCoClass {
         }
 
         [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface IShellLinkW
-        {
+        private interface IShellLinkW {
             void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder file, int maximumPath, IntPtr findData, uint flags);
             void GetIDList(out IntPtr itemIdList);
             void SetIDList(IntPtr itemIdList);
@@ -54,8 +51,7 @@ namespace Optimizer {
         }
 
         [ComImport, Guid("0000010B-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface IPersistFile
-        {
+        private interface IPersistFile {
             void GetClassID(out Guid classId);
             void IsDirty();
             void Load([MarshalAs(UnmanagedType.LPWStr)] string fileName, uint mode);

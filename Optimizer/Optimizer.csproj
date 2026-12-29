@@ -189,6 +189,7 @@
     <Compile Include="SystemProfileDetector.cs" />
     <Compile Include="SystemCompatibility.cs" />
     <Compile Include="TweakCompatibility.cs" />
+    <Compile Include="TweakCompatibilityText.cs" />
     <Compile Include="Forms\HostsEditorForm.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -205,7 +206,6 @@
     </Compile>
     <Compile Include="IntegratorHelper.cs" />
     <Compile Include="ProfileHelper.cs" />
-    <Compile Include="PowerPlanHelper.cs" />
     <Compile Include="Forms\ProfilePreviewForm.cs">
       <SubType>UserControl</SubType>
     </Compile>
@@ -220,15 +220,15 @@
       <DependentUpon>MainForm.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
-    <Compile Include="Forms\MainForm.PowerPlans.cs">
-      <DependentUpon>MainForm.cs</DependentUpon>
-      <SubType>Form</SubType>
-    </Compile>
     <Compile Include="Forms\MainForm.Hardware.cs">
       <DependentUpon>MainForm.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\MainForm.ModernTabs.cs">
+      <DependentUpon>MainForm.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\MainForm.PowerPlans.cs">
       <DependentUpon>MainForm.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
@@ -314,7 +314,6 @@
     <Compile Include="Models\WorkEvent.cs" />
     <Compile Include="Models\WorkEventArgs.cs" />
     <Compile Include="NetworkAdapter.cs" />
-    <Compile Include="NetworkMonitor.cs" />
     <Compile Include="OptimizeHelper.cs" />
     <Compile Include="BuiltInRegistryTweaks.cs" />
     <Compile Include="OptionsHelper.cs" />
@@ -337,6 +336,7 @@
       <SubType>Component</SubType>
     </Compile>
     <Compile Include="PingerHelper.cs" />
+    <Compile Include="PowerPlanHelper.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Properties\Resources.Designer.cs">
@@ -367,6 +367,9 @@
     <Compile Include="TokenPrivilegeHelper.cs" />
     <Compile Include="Utilities.cs" />
     <Compile Include="UWPHelper.cs" />
+    <EmbeddedResource Include="Resources\i18n\TweakCompatibilityTranslations.json">
+      <LogicalName>Optimizer.Resources.i18n.TweakCompatibilityTranslations.json</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="..\feed.json">
       <Link>Feed\feed.json</Link>
       <LogicalName>Optimizer.Feed.feed.json</LogicalName>
@@ -411,6 +414,7 @@
     <EmbeddedResource Include="Forms\StartupRestoreForm.resx">
       <DependentUpon>StartupRestoreForm.cs</DependentUpon>
     </EmbeddedResource>
+    <None Include="Resources\i18n\PowerPlansTranslations.json" />
     <None Include="packages.config" />
     <None Include="Properties\Settings.settings">
       <Generator>SettingsSingleFileGenerator</Generator>

@@ -106,8 +106,7 @@ namespace Optimizer {
     /// Double-buffered scroll host with eased wheel scrolling. Used by long, card-based views
     /// where rebuilding and moving many child controls can otherwise make wheel scrolling feel abrupt.
     /// </summary>
-    internal sealed class SmoothScrollHost : ScrollHost, IMessageFilter
-    {
+    internal sealed class SmoothScrollHost : ScrollHost, IMessageFilter {
         const int WmMouseWheel = 0x020A;
         readonly Timer _scrollTimer;
         bool _messageFilterRegistered;

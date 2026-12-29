@@ -3246,8 +3246,7 @@ namespace Optimizer {
             LoadStartupIcons();
         }
 
-        private sealed class StartupIconBatch
-        {
+        private sealed class StartupIconBatch {
             internal readonly Dictionary<StartupCard, string> Paths = new Dictionary<StartupCard, string>();
             internal readonly List<StartupIcons.Result> Results = new List<StartupIcons.Result>();
         }

@@ -6,10 +6,8 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace Optimizer
-{
-    public sealed partial class MainForm
-    {
+namespace Optimizer {
+    public sealed partial class MainForm {
         TabPage powerPlansTab;
         ScrollHost _powerPlanScrollHost;
         TableLayoutPanel _powerPlanPageLayout;
@@ -37,6 +35,7 @@ namespace Optimizer
         FluentButton _powerPlanAddUltimateButton;
         UltimatePerformanceSupportInfo _powerPlanUltimateSupport;
         string _powerPlanUltimateCreationNotice;
+        string _powerPlanUltimateFailureSummary;
         string _powerPlanActiveGuid = string.Empty;
         bool _powerPlanLoading;
         bool _powerPlanBusy;
@@ -196,7 +195,7 @@ namespace Optimizer
                 Margin = Padding.Empty,
                 AccessibleRole = AccessibleRole.Grouping
             };
-            _powerPlanCard.AccessibleName = "Power plan selector";
+            _powerPlanCard.AccessibleName = T("powerPlanSelectorAccessibleName", "Power plan selector");
             _powerPlanContent = CreatePowerPlanTable("powerPlanContent", 1, 6);
             _powerPlanContent.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             _powerPlanContent.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(22)));
@@ -280,7 +279,7 @@ namespace Optimizer
             _powerPlanUltimateDescription = CreatePowerPlanLabel("powerPlanUltimateDescription", 9f, Typography.Weight.Regular, LabelTone.Secondary);
             _powerPlanUltimateStatus = CreatePowerPlanLabel("powerPlanUltimateStatus", 8.2f, Typography.Weight.Regular, LabelTone.Warning);
             _powerPlanUltimateStatus.AccessibleRole = AccessibleRole.StatusBar;
-            _powerPlanUltimateStatus.AccessibleName = "Ultimate Performance availability";
+            _powerPlanUltimateStatus.AccessibleName = T("powerPlanUltimateAvailabilityAccessibleName", "Ultimate Performance availability");
             _powerPlanUltimateStatus.Cursor = Cursors.Help;
             _powerPlanUltimateStatus.TabStop = true;
             _powerPlanUltimateStatus.Margin = new Padding(0, Draw.SI(1), Draw.SI(8), 0);
@@ -325,6 +324,7 @@ namespace Optimizer
             _powerPlanApplyButton.Click += PowerPlanApplyButton_Click;
             _powerPlanRefreshButton.Click += async (sender, args) => await RefreshPowerPlansAsync(true);
             _powerPlanAddUltimateButton.Click += PowerPlanAddUltimateButton_Click;
+            tabCollection.SelectedIndexChanged += PowerPlansTabCollection_SelectedIndexChanged;
 
             RefreshPowerPlanStrings();
             ThemeManager.Apply(_powerPlanScrollHost);
@@ -438,6 +438,17 @@ namespace Optimizer
             LayoutPowerPlanPage();
         }
 
+        void PowerPlansTabCollection_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            if (tabCollection == null || powerPlansTab == null ||
+                !ReferenceEquals(tabCollection.SelectedTab, powerPlansTab))
+                return;
+
+            // Refresh whenever the user opens the tab so externally changed power plans
+            // and the active scheme are reflected without requiring a manual Refresh click.
+            _ = RefreshPowerPlansAsync(false);
+        }
+
         async Task RefreshPowerPlansAsync(bool showError)
         {
             if (_powerPlanCard == null || _powerPlanLoading || _powerPlanBusy || IsDisposed) return;
@@ -458,7 +469,7 @@ namespace Optimizer
             {
                 succeeded = await Task.Run(() =>
                 {
-                    bool available = PowerPlanHelper.TryGetAvailablePlans(out plans, out activeGuid, out failure);
+                    bool available = PowerPlanHelper.TryGetAvailablePlans(out plans, out activeGuid, out failure, T);
                     if (available)
                         support = PowerPlanHelper.AssessUltimatePerformance(plans);
                     return available;
@@ -477,6 +488,11 @@ namespace Optimizer
             _powerPlanDiscoverySucceeded = succeeded;
             _powerPlanActiveGuid = succeeded ? activeGuid : string.Empty;
             _powerPlanUltimateAvailable = succeeded && plans.Any(plan => plan.IsUltimatePerformance);
+            if (_powerPlanUltimateAvailable)
+            {
+                _powerPlanUltimateCreationNotice = null;
+                _powerPlanUltimateFailureSummary = null;
+            }
             _powerPlanUltimateSupport = support;
 
             PowerPlanInfo selected = null;
@@ -663,10 +679,10 @@ namespace Optimizer
                 {
                     string activeBefore;
                     string activeFailure;
-                    if (!PowerPlanHelper.TryGetActiveSchemeGuid(out activeBefore, out activeFailure))
+                    if (!PowerPlanHelper.TryGetActiveSchemeGuid(out activeBefore, out activeFailure, T))
                     {
                         failure = activeFailure;
-                        ActivityLogService.MarkFailure("Change Windows power plan", activeFailure);
+                        ActivityLogService.MarkFailure(T("powerPlanActivityTitle", "Change Windows power plan"), activeFailure);
                         return;
                     }
 
@@ -680,21 +696,21 @@ namespace Optimizer
                     previousGuid = activeBefore;
                     previousName = GetPowerPlanName(previousGuid);
                     string commandFailure;
-                    bool commandSucceeded = PowerPlanHelper.TrySetActiveScheme(appliedGuid, out commandFailure);
+                    bool commandSucceeded = PowerPlanHelper.TrySetActiveScheme(appliedGuid, out commandFailure, T);
 
                     // Verify the real system state even when powercfg reports an error or times out:
                     // it may have applied the plan before the process result became available.
                     string actualGuid;
                     string verificationFailure;
-                    if (!PowerPlanHelper.TryGetActiveSchemeGuid(out actualGuid, out verificationFailure))
+                    if (!PowerPlanHelper.TryGetActiveSchemeGuid(out actualGuid, out verificationFailure, T))
                     {
                         failure = string.IsNullOrWhiteSpace(commandFailure)
                             ? verificationFailure
                             : commandFailure + Environment.NewLine + verificationFailure;
                         ActivityLogService.MarkNonRestorable(
-                            "Active power plan change", appliedGuid,
-                            "The activation command completed without a verifiable active scheme. Restoration is unavailable because the resulting state is unknown.");
-                        ActivityLogService.MarkFailure("Verify active power plan", failure ?? "The active power scheme could not be read.");
+                            T("powerPlanActivityTitle", "Change Windows power plan"), appliedGuid,
+                            T("powerPlanActivityUnknownState", "The activation command completed without a verifiable active scheme. Restoration is unavailable because the resulting state is unknown."));
+                        ActivityLogService.MarkFailure(T("powerPlanActivityVerifyTitle", "Verify active power plan"), failure ?? T("powerPlanActiveUnknown", "The active power plan could not be determined."));
                         return;
                     }
 
@@ -711,20 +727,20 @@ namespace Optimizer
                     if (string.Equals(actualGuid, activeBefore, StringComparison.OrdinalIgnoreCase))
                     {
                         failure = commandSucceeded
-                            ? "Windows did not activate the selected power plan. The previous plan remains active."
+                            ? T("powerPlanActivityNotActivated", "Windows did not activate the selected power plan. The previous plan remains active.")
                             : commandFailure;
-                        ActivityLogService.MarkFailure("Verify active power plan", failure ?? "The selected power plan was not activated.");
+                        ActivityLogService.MarkFailure(T("powerPlanActivityVerifyTitle", "Verify active power plan"), failure ?? T("powerPlanApplyFailed", "Could not apply the selected power plan."));
                         return;
                     }
 
                     failure = commandSucceeded
-                        ? "The active power plan changed to an unexpected scheme during activation."
-                        : "The activation command failed and the active plan changed to an unexpected scheme. " + (commandFailure ?? string.Empty);
+                        ? T("powerPlanActivityUnexpected", "The active power plan changed to an unexpected scheme during activation.")
+                        : string.Format(T("powerPlanActivityUnexpectedAfterFailure", "The activation command failed and the active plan changed to an unexpected scheme. {0}"), commandFailure ?? string.Empty);
                     ActivityLogService.MarkNonRestorable(
-                        "Active power plan change", actualGuid,
-                        "The resulting active scheme differed from both the previous and requested plan. Optimizer cannot safely attribute the change or restore it automatically.");
-                    ActivityLogService.MarkFailure("Verify active power plan", failure);
-                }, "Change Windows power plan");
+                        T("powerPlanActivityTitle", "Change Windows power plan"), actualGuid,
+                        T("powerPlanActivityCannotAttribute", "The resulting active scheme differed from both the previous and requested plan. Optimizer cannot safely attribute the change or restore it automatically."));
+                    ActivityLogService.MarkFailure(T("powerPlanActivityVerifyTitle", "Verify active power plan"), failure);
+                }, T("powerPlanActivityTitle", "Change Windows power plan"));
 
                 if (!succeeded && string.IsNullOrWhiteSpace(failure))
                     failure = T("powerPlanApplyFailed", "Could not apply the selected power plan.");
@@ -733,7 +749,7 @@ namespace Optimizer
             {
                 activityFailure = ex;
                 failure = ex.Message;
-                ActivityLogService.MarkFailure("Change Windows power plan", ex.Message);
+                ActivityLogService.MarkFailure(T("powerPlanActivityTitle", "Change Windows power plan"), ex.Message);
                 Logger.LogError("MainForm.PowerPlanApplyButton_Click", ex.Message, ex.StackTrace);
             }
             finally
@@ -774,6 +790,8 @@ namespace Optimizer
 
             _powerPlanBusy = true;
             _powerPlanCreatingUltimate = true;
+            _powerPlanUltimateCreationNotice = null;
+            _powerPlanUltimateFailureSummary = null;
             UpdatePowerPlanControls();
 
             ActivityLogScope activity = ActivityLogService.BeginGroup(
@@ -785,27 +803,28 @@ namespace Optimizer
             bool alreadyExists = false;
             bool succeeded = false;
             string failure = null;
+            string failureSummary = null;
             string trackingWarning = null;
 
             try
             {
                 await ActivityLogService.RunBackgroundOperation(() =>
                 {
-                    succeeded = PowerPlanHelper.TryCreateUltimatePerformance(out createdPlan, out alreadyExists, out failure);
+                    succeeded = PowerPlanHelper.TryCreateUltimatePerformance(out createdPlan, out alreadyExists, out failure, out failureSummary, T);
                     if (!succeeded)
                     {
-                        if (string.IsNullOrWhiteSpace(failure)) failure = "Windows could not create the Ultimate Performance power scheme.";
-                        ActivityLogService.MarkFailure("Create Ultimate Performance power plan", failure);
+                        if (string.IsNullOrWhiteSpace(failure)) failure = T("powerPlanCreateFailed", "Could not create the Ultimate Performance power plan.");
+                        ActivityLogService.MarkFailure(T("powerPlanCreateActivityTitle", "Create Ultimate Performance plan"), failure);
                         return;
                     }
 
                     if (!alreadyExists)
                     {
                         ActivityLogService.MarkNonRestorable(
-                            "Ultimate Performance power plan creation", createdPlan.SchemeGuid,
-                            "The created power scheme is retained intentionally. Activity History does not delete power plans because users may customize or use them later.");
+                            T("powerPlanCreateActivityTitle", "Create Ultimate Performance plan"), createdPlan.SchemeGuid,
+                            T("powerPlanActivityCreatedRetained", "The created power scheme is retained intentionally. Activity History does not delete power plans because users may customize or use them later."));
                     }
-                }, "Create Ultimate Performance power plan");
+                }, T("powerPlanCreateActivityTitle", "Create Ultimate Performance plan"));
 
                 if (succeeded && createdPlan != null)
                 {
@@ -814,15 +833,15 @@ namespace Optimizer
                     {
                         if (!OptionsHelper.SaveSettings())
                         {
-                            const string saveFailure = "The plan was created, but Optimizer could not save its identifier in the settings file.";
-                            ActivityLogService.MarkFailure("Save Ultimate Performance plan identifier", saveFailure);
+                            string saveFailure = T("powerPlanSaveTrackingFailed", "The plan was created, but Optimizer could not save its identifier in the settings file.");
+                            ActivityLogService.MarkFailure(T("powerPlanActivitySaveIdentifier", "Save Ultimate Performance plan identifier"), saveFailure);
                             trackingWarning = T("powerPlanSaveTrackingFailed",
                                 "The plan was created, but Optimizer could not save its identifier. It will remain available, but may not be recognized automatically next time.");
                         }
                     }
                     catch (Exception ex)
                     {
-                        ActivityLogService.MarkFailure("Save Ultimate Performance plan identifier", ex.Message);
+                        ActivityLogService.MarkFailure(T("powerPlanActivitySaveIdentifier", "Save Ultimate Performance plan identifier"), ex.Message);
                         Logger.LogError("MainForm.PowerPlanAddUltimateButton_Click.SaveSettings", ex.Message, ex.StackTrace);
                         trackingWarning = T("powerPlanSaveTrackingFailed",
                             "The plan was created, but Optimizer could not save its identifier. It will remain available, but may not be recognized automatically next time.");
@@ -833,7 +852,7 @@ namespace Optimizer
             {
                 activityFailure = ex;
                 failure = ex.Message;
-                ActivityLogService.MarkFailure("Create Ultimate Performance power plan", ex.Message);
+                ActivityLogService.MarkFailure(T("powerPlanCreateActivityTitle", "Create Ultimate Performance plan"), ex.Message);
                 Logger.LogError("MainForm.PowerPlanAddUltimateButton_Click", ex.Message, ex.StackTrace);
             }
             finally
@@ -847,15 +866,19 @@ namespace Optimizer
             if (_powerPlanUltimateAvailable)
             {
                 _powerPlanUltimateCreationNotice = null;
+                _powerPlanUltimateFailureSummary = null;
             }
             else if (succeeded && createdPlan != null)
             {
-                _powerPlanUltimateCreationNotice = "powercfg reported scheme creation, but Optimizer's subsequent refresh did not confirm it in powercfg /list." +
-                    Environment.NewLine + "GUID initially verified by powercfg: " + createdPlan.SchemeGuid;
+                _powerPlanUltimateCreationNotice = string.Format(T("powerPlanUltimatePreviouslyVerifiedButMissing", "powercfg initially verified {0}, but Optimizer could not confirm it on the latest refresh. Refresh again and check OEM or managed power policy."), createdPlan.SchemeGuid);
+                _powerPlanUltimateFailureSummary = _powerPlanUltimateCreationNotice;
             }
             else
             {
                 _powerPlanUltimateCreationNotice = failure;
+                _powerPlanUltimateFailureSummary = string.IsNullOrWhiteSpace(failureSummary)
+                    ? T("powerPlanUltimateCreationUnverified", "Windows did not confirm plan creation. See the creation details and Activity Logs for the powercfg result.")
+                    : failureSummary;
             }
             RefreshPowerPlanStrings();
             UpdatePowerPlanControls();
@@ -973,7 +996,9 @@ namespace Optimizer
             }
             else if (!string.IsNullOrWhiteSpace(_powerPlanUltimateCreationNotice))
             {
-                status = GetUltimatePerformanceFailureStatus(_powerPlanUltimateCreationNotice);
+                status = string.IsNullOrWhiteSpace(_powerPlanUltimateFailureSummary)
+                    ? T("powerPlanUltimateCreationUnverified", "Windows did not confirm plan creation. See the creation details and Activity Logs for the powercfg result.")
+                    : _powerPlanUltimateFailureSummary;
                 fullStatus = _powerPlanUltimateCreationNotice;
                 tone = LabelTone.Danger;
                 buttonText = T("powerPlanUltimateRetry", "Retry creation");
@@ -1026,7 +1051,7 @@ namespace Optimizer
                         break;
                     case UltimatePerformanceSupportState.ReadyToAttempt:
                         string windowsName = support.WindowsName ?? "Windows 10/11";
-                        string build = support.WindowsBuild.HasValue ? support.WindowsBuild.Value.ToString() : "unknown";
+                        string build = support.WindowsBuild.HasValue ? support.WindowsBuild.Value.ToString() : T("powerPlanUnknown", "Unknown");
                         status = string.Format(T("powerPlanUltimateSupported", "{0}, build {1}: prerequisites met; no S0 Modern Standby detected. Availability is not guaranteed."), windowsName, build);
                         fullStatus = status + " " + T("powerPlanUltimateEditionDetails", "This makes the scheme a reasonable candidate, not a guarantee. Edition alone is not a reliable blocker: reports show creation on Home editions as well. OEM firmware, managed policy or power-subsystem restrictions can still prevent creation or visibility. Test availability to duplicate the template; Optimizer verifies the generated GUID with powercfg /list and does not activate it automatically.");
                         tone = LabelTone.Warning;
@@ -1050,7 +1075,7 @@ namespace Optimizer
             const int maximumPreviewLength = 640;
             if (statusDetailsPreview.Length > maximumPreviewLength)
                 statusDetailsPreview = statusDetailsPreview.Substring(0, maximumPreviewLength) +
-                    "… See the creation result and Activity Logs for the complete diagnostic output.";
+                    T("powerPlanStatusDetailsSuffix", "… See the creation result and Activity Logs for the complete diagnostic output.");
 
             _powerPlanUltimateStatus.Text = status;
             _powerPlanUltimateStatus.Tone = tone;
@@ -1060,37 +1085,6 @@ namespace Optimizer
             _powerPlanAddUltimateButton.Text = buttonText;
             _powerPlanAddUltimateButton.AccessibleName = buttonText;
             _powerPlanAddUltimateButton.AccessibleDescription = fullStatus;
-        }
-
-        static string GetUltimatePerformanceFailureStatus(string failure)
-        {
-            const string reportedPrefix = "GUID reported by powercfg:";
-            const string verifiedPrefix = "GUID initially verified by powercfg:";
-            string prefix = reportedPrefix;
-            int prefixIndex = failure.IndexOf(reportedPrefix, StringComparison.OrdinalIgnoreCase);
-            bool wasInitiallyVerified = false;
-            if (prefixIndex < 0)
-            {
-                prefix = verifiedPrefix;
-                prefixIndex = failure.IndexOf(verifiedPrefix, StringComparison.OrdinalIgnoreCase);
-                wasInitiallyVerified = prefixIndex >= 0;
-            }
-
-            if (prefixIndex >= 0)
-            {
-                int valueStart = prefixIndex + prefix.Length;
-                int valueEnd = failure.IndexOfAny(new[] { '\r', '\n' }, valueStart);
-                if (valueEnd < 0) valueEnd = failure.Length;
-                Guid returnedGuid;
-                if (Guid.TryParse(failure.Substring(valueStart, valueEnd - valueStart).Trim(), out returnedGuid))
-                {
-                    return wasInitiallyVerified
-                        ? string.Format("powercfg initially verified {0}, but Optimizer's latest refresh could not confirm the scheme. Refresh again and check OEM or managed power policy.", returnedGuid.ToString("D"))
-                        : string.Format("powercfg returned {0}, but a fresh /list did not register it. Windows did not confirm creation; check the S0 sleep model, OEM firmware and managed policy.", returnedGuid.ToString("D"));
-                }
-            }
-
-            return T("powerPlanUltimateCreationUnverified", "Windows did not confirm plan creation. See the creation details and Activity Logs for the powercfg result.");
         }
 
         string GetPowerPlanName(string schemeGuid)
@@ -1107,8 +1101,7 @@ namespace Optimizer
             return schemeGuid ?? string.Empty;
         }
 
-        sealed class PowerPlanOptionView
-        {
+        sealed class PowerPlanOptionView {
             internal PowerPlanInfo Plan;
             internal PowerPlanChoiceControl Row;
             internal MoonRadio Radio;
@@ -1118,11 +1111,9 @@ namespace Optimizer
     }
 }
 
-namespace Optimizer
-{
+namespace Optimizer {
     /// <summary>A compact, full-width Fluent-style selectable power-plan row.</summary>
-    internal sealed class PowerPlanChoiceControl : Panel, IThemeable, IThemeContainer
-    {
+    internal sealed class PowerPlanChoiceControl : Panel, IThemeable, IThemeContainer {
         readonly PowerPlanChoiceContentTable _content;
         bool _selected;
         bool _hovered;
@@ -1329,8 +1320,7 @@ namespace Optimizer
     }
 
     /// <summary>Opaque themed surface that preserves the option row's Fluent selection fill.</summary>
-    internal sealed class PowerPlanChoiceContentTable : TableLayoutPanel, IThemeable, IThemeContainer
-    {
+    internal sealed class PowerPlanChoiceContentTable : TableLayoutPanel, IThemeable, IThemeContainer {
         readonly PowerPlanChoiceControl _owner;
 
         internal PowerPlanChoiceContentTable(PowerPlanChoiceControl owner)
@@ -1357,8 +1347,7 @@ namespace Optimizer
     /// MoonRadio clear their paint surface from Parent.BackColor; a transparent TableLayoutPanel
     /// therefore produces black/artefacted glyph and focus backgrounds.
     /// </summary>
-    internal sealed class PowerPlanSurfaceTable : TableLayoutPanel, IThemeable, IThemeContainer
-    {
+    internal sealed class PowerPlanSurfaceTable : TableLayoutPanel, IThemeable, IThemeContainer {
         public Color ChildSurface { get { return BackColor; } }
 
         public void ApplyTheme(Palette palette)

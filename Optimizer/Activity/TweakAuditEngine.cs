@@ -3,22 +3,19 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
-using System.IO;
-using System.Linq;
-using System.Runtime.InteropServices;
-using System.ServiceProcess;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security;
-using System.Text;
+using System.ServiceProcess;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
-namespace Optimizer
-{
-    internal enum TweakAuditStatus
-    {
+namespace Optimizer {
+    internal enum TweakAuditStatus {
         FullyApplied,
         VerifiedWithLimitedCoverage,
         PartiallyApplied,
@@ -27,8 +24,7 @@ namespace Optimizer
         NotApplicable
     }
 
-    internal sealed class TweakAuditComponentResult
-    {
+    internal sealed class TweakAuditComponentResult {
         internal string ResourceType { get; set; }
         internal string ResourceName { get; set; }
         internal string ValueName { get; set; }
@@ -40,8 +36,7 @@ namespace Optimizer
         internal bool? Matches { get; set; }
     }
 
-    internal sealed class TweakAuditResult
-    {
+    internal sealed class TweakAuditResult {
         internal string TweakId { get; set; }
         internal string ControlName { get; set; }
         internal string DisplayName { get; set; }
@@ -62,8 +57,7 @@ namespace Optimizer
         internal IList<TweakAuditComponentResult> Components { get; set; }
     }
 
-    internal sealed class TweakAuditSnapshotFile
-    {
+    internal sealed class TweakAuditSnapshotFile {
         public int SchemaVersion { get; set; }
         public DateTime UpdatedAtUtc { get; set; }
         public Dictionary<string, TweakAuditSnapshotEntry> Entries { get; set; }
@@ -75,8 +69,7 @@ namespace Optimizer
         }
     }
 
-    internal sealed class TweakAuditSnapshotEntry
-    {
+    internal sealed class TweakAuditSnapshotEntry {
         public string ActivityRecordId { get; set; }
         public string Status { get; set; }
         public DateTime LastScanAtUtc { get; set; }
@@ -99,8 +92,7 @@ namespace Optimizer
     /// existing implementation and historical observations only where no reviewed definition exists.
     /// All system queries are read-only; unobservable secondary effects are reported as partial coverage.
     /// </summary>
-    internal static class TweakAuditEngine
-    {
+    internal static class TweakAuditEngine {
         static readonly object SnapshotSync = new object();
         static TweakAuditSnapshotFile _snapshot;
 
@@ -249,15 +241,35 @@ namespace Optimizer
             bool requiresPartialVerification = !result.BaselineComplete || inspectionFailed || unsupportedEffects || anyUnverified;
             if (verifiedComponents == 0)
             {
-                result.Status = TweakAuditStatus.Unknown;
-                result.Details = TweakAuditText.Get("taDetailsNothingVerified", "No components could be verified. Open View details to see the inspection errors.");
+                bool allComponentsSkipped = components.Count > 0 &&
+                    components.All(item => item != null && item.IsSkipped);
+                if (allComponentsSkipped && result.BaselineComplete)
+                {
+                    result.Status = TweakAuditStatus.NotApplicable;
+                    result.Details = TweakAuditText.Get("tweakAuditNotApplicableDetails",
+                        "All optional components defined for this tweak are absent on this Windows installation.");
+                }
+                else
+                {
+                    result.Status = TweakAuditStatus.Unknown;
+                    result.Details = TweakAuditText.Get("taDetailsNothingVerified", "No components could be verified. Open View details to see the inspection errors.");
+                }
             }
             else if (result.MismatchingComponents == 0)
             {
-                if (requiresPartialVerification)
+                if (inspectionFailed || anyUnverified)
                 {
-                    // Every component we could inspect matches. Do not call this partially applied:
-                    // the limitation is audit coverage, not a detected configuration mismatch.
+                    // A failed read is different from a known, intentionally unobservable side effect.
+                    // Matching probes are useful evidence, but they cannot establish the overall state
+                    // while any required probe failed.
+                    result.Status = TweakAuditStatus.Unknown;
+                    result.Details = TweakAuditText.Get("tweakAuditUnknownDetails",
+                        "Some inspected components match, but at least one component could not be verified reliably. Overall application remains unknown.");
+                }
+                else if (requiresPartialVerification)
+                {
+                    // Every required probe succeeded and matched. Only reviewed, documented effects
+                    // are outside the definition, so limited coverage is an accurate classification.
                     result.Status = TweakAuditStatus.VerifiedWithLimitedCoverage;
                     result.Details = TweakAuditText.Get("taDetailsPartialCoverage",
                         "The inspected components match, but some effects could not be fully verified. Open View details for coverage notes.");
@@ -272,6 +284,15 @@ namespace Optimizer
             {
                 result.Status = TweakAuditStatus.NotApplied;
                 result.Details = TweakAuditText.Get("tweakAuditNotAppliedDetails", "None of the verified system components match the expected ON state.");
+            }
+            else if (result.MatchingComponents == 0)
+            {
+                // Every inspected component differs, but an incomplete definition or failed
+                // inspector means the overall tweak may still have effects we could not verify.
+                // Do not turn incomplete evidence into either NotApplied or PartiallyApplied.
+                result.Status = TweakAuditStatus.Unknown;
+                result.Details = TweakAuditText.Get("tweakAuditUnknownDetails",
+                    "Inspected components differ, but audit coverage or inspection failures prevent a reliable overall classification. No repair status is assumed.");
             }
             else
             {
@@ -687,6 +708,8 @@ namespace Optimizer
                         return CaptureSmbServerProtocol(observation.ResourceName, out failureReason);
                     case "SmbClientDependency":
                         return CaptureSmbClientDependency(observation.ResourceName, observation.ValueName, out failureReason);
+                    case "SvcHostProcessSplitting":
+                        return CaptureSvcHostProcessSplitting(out failureReason);
                     default:
                         failureReason = string.Format(TweakAuditText.Get("taDetailsUnsupportedResource", "No inspector is registered for resource type '{0}'."), observation.ResourceType);
                         return null;
@@ -849,11 +872,25 @@ namespace Optimizer
                     return new ActivityValueSnapshot { KeyExists = true, Exists = true, Kind = "ServiceStatus", Data = status.ToString() };
                 }
             }
-            catch (InvalidOperationException)
+            catch (InvalidOperationException ex)
             {
-                // ServiceController uses InvalidOperationException for a missing service.
-                // Represent absence as state; optional observations can then be skipped correctly.
-                return new ActivityValueSnapshot { KeyExists = true, Exists = false, Kind = "ServiceStatus", Data = string.Empty };
+                // A failed Status lookup is not proof that the service is absent. Confirm absence
+                // independently through the Service Control Manager; if that query fails or the
+                // service is present, preserve Unknown instead of inventing a missing state.
+                bool installed;
+                string probeError;
+                if (!TryIsServiceInstalled(serviceName, out installed, out probeError))
+                {
+                    failureReason = TweakAuditText.Get("taDetailsServiceFailure", "The service state could not be queried.") + " " + ex.Message + " " + probeError;
+                    return null;
+                }
+
+                if (!installed)
+                    return new ActivityValueSnapshot { KeyExists = true, Exists = false, Kind = "ServiceStatus", Data = string.Empty };
+
+                failureReason = TweakAuditText.Get("taDetailsServiceFailure", "The service state could not be queried.") + " " + ex.Message;
+                Logger.LogError("TweakAuditEngine.CaptureServiceState", failureReason, ex.StackTrace);
+                return null;
             }
             catch (Win32Exception ex)
             {
@@ -872,6 +909,36 @@ namespace Optimizer
             }
         }
 
+        static bool TryIsServiceInstalled(string serviceName, out bool installed, out string failureReason)
+        {
+            installed = false;
+            failureReason = null;
+            ServiceController[] services = null;
+            try
+            {
+                services = ServiceController.GetServices();
+                installed = services.Any(service => string.Equals(service.ServiceName, serviceName, StringComparison.OrdinalIgnoreCase));
+                return true;
+            }
+            catch (Exception ex)
+            {
+                failureReason = ex.Message;
+                Logger.LogError("TweakAuditEngine.TryIsServiceInstalled", ex.Message, ex.StackTrace);
+                return false;
+            }
+            finally
+            {
+                if (services != null)
+                {
+                    foreach (ServiceController service in services)
+                    {
+                        if (service == null) continue;
+                        try { service.Dispose(); } catch { }
+                    }
+                }
+            }
+        }
+
         static ActivityValueSnapshot CaptureBcdSetting(string settingName, out string failureReason)
         {
             failureReason = null;
@@ -883,7 +950,13 @@ namespace Optimizer
                 return null;
             }
 
-            Match match = Regex.Match(output ?? string.Empty, @"(?im)^\s*" + Regex.Escape(settingName ?? string.Empty) + @"\s+([^\r\n]+?)\s*$");
+            if (string.IsNullOrWhiteSpace(output))
+            {
+                failureReason = TweakAuditText.Get("taDetailsBcdFailure", "The current boot configuration could not be queried; bcdedit returned no output.");
+                return null;
+            }
+
+            Match match = Regex.Match(output, @"(?im)^\s*" + Regex.Escape(settingName ?? string.Empty) + @"\s+([^\r\n]+?)\s*$");
             if (!match.Success)
                 return new ActivityValueSnapshot { KeyExists = true, Exists = false, Kind = "BcdSetting", Data = string.Empty };
             return new ActivityValueSnapshot { KeyExists = true, Exists = true, Kind = "BcdSetting", Data = match.Groups[1].Value.Trim() };
@@ -914,25 +987,104 @@ namespace Optimizer
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             string programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
-            List<string> candidates = new List<string>();
-            if (!string.IsNullOrWhiteSpace(local))
+            if (string.IsNullOrWhiteSpace(local) || string.IsNullOrWhiteSpace(programFiles) ||
+                (Environment.Is64BitOperatingSystem && string.IsNullOrWhiteSpace(programFilesX86)))
             {
-                string basePath = Path.Combine(local, "Microsoft", "OneDrive");
+                failureReason = TweakAuditText.Get("taDetailsOneDriveDirectoryFailure", "OneDrive installation locations could not be resolved reliably.");
+                return null;
+            }
+
+            List<string> candidates = new List<string>();
+            string basePath = Path.Combine(local, "Microsoft", "OneDrive");
+            bool baseExists;
+            if (!TryGetPathExists(basePath, out baseExists, out failureReason))
+            {
+                failureReason = TweakAuditText.Get("taDetailsOneDriveDirectoryFailure", "OneDrive installation paths could not be inspected.") + " " + failureReason;
+                return null;
+            }
+
+            if (baseExists)
+            {
                 candidates.Add(Path.Combine(basePath, "OneDrive.exe"));
                 try
                 {
-                    if (Directory.Exists(basePath))
-                        foreach (string versionDirectory in Directory.GetDirectories(basePath, "*", SearchOption.TopDirectoryOnly))
-                            candidates.Add(Path.Combine(versionDirectory, "OneDrive.exe"));
+                    foreach (string versionDirectory in Directory.GetDirectories(basePath, "*", SearchOption.TopDirectoryOnly))
+                        candidates.Add(Path.Combine(versionDirectory, "OneDrive.exe"));
                 }
-                catch (Exception ex) { failureReason = TweakAuditText.Get("taDetailsOneDriveDirectoryFailure", "OneDrive version directories could not be enumerated.") + " " + ex.Message; return null; }
+                catch (Exception ex)
+                {
+                    failureReason = TweakAuditText.Get("taDetailsOneDriveDirectoryFailure", "OneDrive version directories could not be enumerated.") + " " + ex.Message;
+                    return null;
+                }
             }
-            if (!string.IsNullOrWhiteSpace(programFiles)) candidates.Add(Path.Combine(programFiles, "Microsoft OneDrive", "OneDrive.exe"));
-            if (!string.IsNullOrWhiteSpace(programFilesX86)) candidates.Add(Path.Combine(programFilesX86, "Microsoft OneDrive", "OneDrive.exe"));
-            bool installed;
-            try { installed = candidates.Any(path => File.Exists(path)); }
-            catch (Exception ex) { failureReason = ex.Message; return null; }
-            return new ActivityValueSnapshot { KeyExists = true, Exists = true, Kind = "OneDriveInstallation", Data = installed ? "Installed" : "NotInstalled" };
+
+            candidates.Add(Path.Combine(programFiles, "Microsoft OneDrive", "OneDrive.exe"));
+            if (!string.IsNullOrWhiteSpace(programFilesX86))
+                candidates.Add(Path.Combine(programFilesX86, "Microsoft OneDrive", "OneDrive.exe"));
+
+            foreach (string candidate in candidates)
+            {
+                bool exists;
+                if (!TryGetPathExists(candidate, out exists, out failureReason))
+                {
+                    failureReason = TweakAuditText.Get("taDetailsOneDriveDirectoryFailure", "OneDrive installation paths could not be inspected.") + " " + failureReason;
+                    return null;
+                }
+
+                if (exists)
+                    return new ActivityValueSnapshot { KeyExists = true, Exists = true, Kind = "OneDriveInstallation", Data = "Installed" };
+            }
+
+            return new ActivityValueSnapshot { KeyExists = true, Exists = true, Kind = "OneDriveInstallation", Data = "NotInstalled" };
+        }
+
+        static bool TryGetPathExists(string path, out bool exists, out string failureReason)
+        {
+            exists = false;
+            failureReason = null;
+            try
+            {
+                File.GetAttributes(path);
+                exists = true;
+                return true;
+            }
+            catch (FileNotFoundException)
+            {
+                return true;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return true;
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                failureReason = TweakAuditText.Get("taDetailsAccessDenied", "Access was denied while reading this system setting.") + " " + ex.Message;
+                return false;
+            }
+            catch (Exception ex)
+            {
+                failureReason = ex.Message;
+                return false;
+            }
+        }
+
+        static ActivityValueSnapshot CaptureSvcHostProcessSplitting(out string failureReason)
+        {
+            failureReason = null;
+            bool enabled;
+            if (!Utilities.TryGetSvcHostProcessSplittingState(out _, out enabled, out failureReason))
+            {
+                failureReason = TweakAuditText.Get("taDetailsRegistryFailure", "The service-host splitting configuration could not be read.") + " " + failureReason;
+                return null;
+            }
+
+            return new ActivityValueSnapshot
+            {
+                KeyExists = true,
+                Exists = true,
+                Kind = "SvcHostProcessSplitting",
+                Data = enabled ? "Enabled" : "Disabled"
+            };
         }
 
         static ActivityValueSnapshot CaptureSmbServerProtocol(string protocol, out string failureReason)
@@ -1060,10 +1212,8 @@ namespace Optimizer
     /// Registry values and task/service states are observed read-only; unsupported side effects are
     /// explicitly marked as partial verification instead of silently claiming full coverage.
     /// </summary>
-    internal static class TweakAuditDefinitions
-    {
-        sealed class Definition
-        {
+    internal static class TweakAuditDefinitions {
+        sealed class Definition {
             internal readonly List<ActivityAuditObservation> Observations = new List<ActivityAuditObservation>();
             internal bool Complete = true;
             internal string CoverageNote;
@@ -1100,7 +1250,7 @@ namespace Optimizer
 
             if (observations.Count == 0) return false;
             complete = definition.Complete;
-            coverageNote = definition.CoverageNote;
+            coverageNote = GetCoverageNote(controlName);
             string osVersion = profile == null || profile.Windows == null ? "unknown" : profile.Windows.OptimizerVersion.ToString();
             string osBuild = profile == null || profile.Windows == null || !profile.Windows.Build.HasValue ? "unknown" : profile.Windows.Build.Value.ToString(CultureInfo.InvariantCulture);
             definitionId = "builtin:" + controlName + ":1:" + osVersion + ":" + osBuild;
@@ -1109,8 +1259,13 @@ namespace Optimizer
 
         internal static string GetCoverageNote(string controlName)
         {
+            if (string.Equals(controlName, "svcHostSplittingToggle", StringComparison.OrdinalIgnoreCase))
+                return TweakAuditText.Get("taDetailsPartialCoverage", "The configured split threshold can be inspected, but the live service-host process layout cannot be verified until Windows restarts.") + " " +
+                    TweakAuditText.Get("restartAndApply", "Restart to apply changes.");
+
             Definition definition;
-            if (!string.IsNullOrWhiteSpace(controlName) && Definitions.TryGetValue(controlName, out definition))
+            if (!string.IsNullOrWhiteSpace(controlName) && Definitions.TryGetValue(controlName, out definition) &&
+                !string.IsNullOrWhiteSpace(definition.CoverageNote))
                 return definition.CoverageNote;
 
             if (string.Equals(controlName, "hpetSw", StringComparison.OrdinalIgnoreCase))
@@ -1494,7 +1649,6 @@ namespace Optimizer
             AddRegistryValue(definitions, "stickySw", "HKEY_USERS\\.DEFAULT\\Control Panel\\Accessibility\\Keyboard Response", "Flags", "String", "122", false);
             AddRegistryValue(definitions, "stickySw", "HKEY_USERS\\.DEFAULT\\Control Panel\\Accessibility\\ToggleKeys", "Flags", "String", "58", false);
             AddRegistryValue(definitions, "longPathsSw", "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\FileSystem", "LongPathsEnabled", "DWord", "1", false);
-            SetCoverage(definitions, "castSw", "Additional effects are not fully covered by the current read-only inspector: external command.");
             AddRegistryValue(definitions, "leftTaskbarSw", "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "TaskbarAl", "DWord", "0", false);
             AddRegistryValue(definitions, "snapAssistSw", "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "EnableSnapAssistFlyout", "DWord", "0", false);
             AddRegistryValue(definitions, "snapAssistSw", "HKEY_CURRENT_USER\\Control Panel\\Desktop", "DockMoving", "String", "0", false);
@@ -1864,6 +2018,13 @@ namespace Optimizer
                 new ActivityValueSnapshot { KeyExists = true, Exists = false, Kind = "BcdSetting", Data = string.Empty }, false);
             AddCustom(definitions, "hpetSw", "BcdSetting", "disabledynamictick", string.Empty,
                 new ActivityValueSnapshot { KeyExists = true, Exists = true, Kind = "BcdSetting", Data = "Yes" }, false);
+
+            // This runtime-created Registry tab toggle observes the effective threshold behavior,
+            // not a hard-coded DWORD value: Windows can have splitting enabled by its default.
+            AddCustom(definitions, "svcHostSplittingToggle", "SvcHostProcessSplitting",
+                @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\SvcHostSplitThresholdInKB", "SvcHostSplitThresholdInKB",
+                new ActivityValueSnapshot { KeyExists = true, Exists = true, Kind = "SvcHostProcessSplitting", Data = "Enabled" }, false);
+            SetCoverage(definitions, "svcHostSplittingToggle", "The audit verifies the effective split-threshold configuration. Windows' running service-host process layout cannot be confirmed until after restart.");
             return definitions;
         }
 
@@ -2124,8 +2285,7 @@ namespace Optimizer
         }
     }
 
-    internal static class TweakAuditText
-    {
+    internal static class TweakAuditText {
         internal static string Get(string key, string fallback)
         {
             try
@@ -2142,8 +2302,7 @@ namespace Optimizer
     }
 
     /// <summary>One Task Scheduler COM connection per scan, with folder objects cached by path.</summary>
-    internal sealed class ScheduledTaskAuditReader : IDisposable
-    {
+    internal sealed class ScheduledTaskAuditReader : IDisposable {
         object _serviceObject;
         readonly Dictionary<string, object> _folders = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
         bool _disposed;

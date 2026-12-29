@@ -100,7 +100,8 @@ namespace Optimizer {
             Toggle.NotifyAccessibleMetadataChanged();
         }
 
-        internal void SetCompatibility(CompatibilityState state, string explanation = null, bool requireSupported = false) {
+        internal void SetCompatibility(CompatibilityState state, string explanation = null, bool requireSupported = false)
+        {
             explanation = explanation ?? string.Empty;
             if (_hasCompatibility && _compatibilityState == state &&
                 string.Equals(_compatibilityExplanation, explanation, StringComparison.Ordinal)) return;
@@ -117,8 +118,10 @@ namespace Optimizer {
             Invalidate();
         }
 
-        string DetailedDescription {
-            get {
+        string DetailedDescription
+        {
+            get
+            {
                 string description = Description;
                 if (string.IsNullOrWhiteSpace(_compatibilityExplanation)) return description;
                 return string.IsNullOrWhiteSpace(description)
@@ -487,8 +490,7 @@ namespace Optimizer {
         /// A single hit test decides which card is active; cards do not independently
         /// infer hover from their own bounds or compete with the switch's mouse events.
         /// </summary>
-        static class PointerTracker
-        {
+        static class PointerTracker {
             [ThreadStatic]
             static HoverMessageFilter _filter;
 
@@ -520,8 +522,7 @@ namespace Optimizer {
                 _filter?.RefreshFromCursor();
             }
 
-            sealed class HoverMessageFilter : IMessageFilter
-            {
+            sealed class HoverMessageFilter : IMessageFilter {
                 const int WmMouseMove = 0x0200;
                 const int WmNcMouseMove = 0x00A0;
                 const int WmMouseLeave = 0x02A3;
@@ -657,8 +658,7 @@ namespace Optimizer {
                 static extern IntPtr WindowFromPoint(NativePoint point);
 
                 [StructLayout(LayoutKind.Sequential)]
-                struct NativePoint
-                {
+                struct NativePoint {
                     public int X;
                     public int Y;
                 }
@@ -669,8 +669,7 @@ namespace Optimizer {
     /// <summary>Label that exposes the standard Windows context-menu gesture to its owner.
     /// This covers both a right-click and keyboard-generated WM_CONTEXTMENU messages.
     /// </summary>
-    internal sealed class SettingDescriptionLabel : Label
-    {
+    internal sealed class SettingDescriptionLabel : Label {
         const int WmContextMenu = 0x007B;
 
         internal event EventHandler ContextMenuRequested;
@@ -690,8 +689,7 @@ namespace Optimizer {
 
     /// <summary>Panel that forwards Windows context-menu gestures to the owning setting.
     /// </summary>
-    internal sealed class SettingDescriptionPanel : Panel
-    {
+    internal sealed class SettingDescriptionPanel : Panel {
         const int WmContextMenu = 0x007B;
 
         internal event EventHandler ContextMenuRequested;
@@ -708,8 +706,7 @@ namespace Optimizer {
             base.WndProc(ref m);
         }
     }
-    internal sealed class ToggleActivityEventArgs : EventArgs
-    {
+    internal sealed class ToggleActivityEventArgs : EventArgs {
         internal ToggleActivityEventArgs(bool previousChecked, bool requestedChecked, bool userInitiated)
         {
             PreviousChecked = previousChecked;

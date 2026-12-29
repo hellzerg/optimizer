@@ -1,10 +1,8 @@
 ﻿using Microsoft.Win32;
 using System;
 
-namespace Optimizer
-{
-    internal static class BuiltInRegistryTweaks
-    {
+namespace Optimizer {
+    internal static class BuiltInRegistryTweaks {
         private static readonly RegistryValueDefinition[] OpenWithCommandValues =
         {
             new RegistryValueDefinition(@"HKEY_CLASSES_ROOT\Directory\shell\OpenWithCMD", "", "Open Command Prompt here", RegistryValueKind.String),
@@ -642,8 +640,7 @@ namespace Optimizer
             }
         }
 
-        private sealed class RegistryValueDefinition
-        {
+        private sealed class RegistryValueDefinition {
             internal RegistryValueDefinition(string keyPath, string valueName, object value, RegistryValueKind kind)
             {
                 KeyPath = keyPath;

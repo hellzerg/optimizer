@@ -6,10 +6,8 @@ using System.Linq;
 using System.Text;
 using System.Windows.Forms;
 
-namespace Optimizer
-{
-    public sealed partial class MainForm
-    {
+namespace Optimizer {
+    public sealed partial class MainForm {
         const int TweakSearchMaximumResults = 50;
 
         CardPanel _tweakSearchHost;
@@ -24,8 +22,7 @@ namespace Optimizer
             new Dictionary<string, List<TweakSearchMatch>>(StringComparer.Ordinal);
         List<TweakSearchEntry> _tweakSearchEntries = new List<TweakSearchEntry>();
 
-        sealed class TweakSearchEntry
-        {
+        sealed class TweakSearchEntry {
             internal ToggleCard Toggle;
             internal TabPage Page;
             internal string Name;
@@ -44,8 +41,7 @@ namespace Optimizer
             internal string[] CategoryWords;
         }
 
-        sealed class TweakSearchMatch
-        {
+        sealed class TweakSearchMatch {
             internal TweakSearchEntry Entry;
             internal int Score;
         }

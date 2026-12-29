@@ -12,7 +12,8 @@ namespace Optimizer {
         Hardware,
         Component,
         GraphicsDriver,
-        WindowsEdition
+        WindowsEdition,
+        InsufficientMemory
     }
 
     internal sealed class TweakCompatibilityResult {
@@ -42,6 +43,8 @@ namespace Optimizer {
             "officeTelemetrySw", "ffTelemetrySw", "chromeTelemetrySw", "nvidiaTelemetrySw", "vsSw",
             "telemetryTasksSw", "mediaSharingSw", "homegroupSw", "smb1Sw", "smb2Sw", "disableOneDriveSw",
             "defenderTelemetrySw", "systemRestoreSw", "superfetchSw", "hibernateSw", "ntfsStampSw", "winSearchSw",
+            // These controls are available across Optimizer-supported Windows versions and have
+            // no additional OS, component, or hardware prerequisite.
             "hpetSw", "loginVerboseSw", "regBackupSw"
         };
 
@@ -50,11 +53,35 @@ namespace Optimizer {
             "castSw", "oldMixerSw", "vbsSw", "classicPhotoViewerSw", "modernStandbySw",
             "telemetryServicesSw", "cortanaSw", "privacySw", "biometricsSw", "locationServicesSw", "newsInterestsSw",
             "adsSw", "edgeTelemetrySw", "edgeAiSw", "gameModeSw", "hagsSw", "xboxSw", "gameBarSw",
-            "inkSw", "spellSw", "ccSw", "autoUpdatesSw", "storeUpdatesSw", "insiderSw", "driversSw", "uODSw"
+            "inkSw", "spellSw", "ccSw", "autoUpdatesSw", "storeUpdatesSw", "insiderSw", "driversSw",
+            // OneDrive removal is a Windows 10/11 client feature. Service-host splitting has
+            // additional build, Server, and physical-memory requirements evaluated below.
+            "uODSw", "svcHostSplittingToggle"
         };
 
         static readonly HashSet<string> Windows11Settings = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             "leftTaskbarSw", "chatSw", "stickersSw", "snapAssistSw", "classicContextSw", "compactModeSw", "copilotSw"
+        };
+
+        // These explicit baseline lists are a review decision: their OS group membership is
+        // sufficient and they have no additional build, optional-component, or hardware gate.
+        // A newly added setting must either get a dedicated case below or be deliberately
+        // added to one of these lists. Unknown names fail closed as CompatibilityState.Unknown.
+        static readonly HashSet<string> GeneralBaselineSettings = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            "hpetSw", "loginVerboseSw", "regBackupSw", "performanceSw", "noMenuDelaySw", "networkSw",
+            "reportingSw", "compatSw", "stickySw", "smartScreenSw", "enableUtcSw", "officeTelemetrySw",
+            "ffTelemetrySw", "chromeTelemetrySw", "vsSw", "telemetryTasksSw", "smb1Sw", "smb2Sw",
+            "defenderTelemetrySw", "systemRestoreSw", "ntfsStampSw"
+        };
+
+        static readonly HashSet<string> Windows10And11BaselineSettings = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            "oldExplorerSw", "hideSearchSw", "tpmSw", "castSw", "classicPhotoViewerSw", "cortanaSw",
+            "privacySw", "adsSw", "edgeTelemetrySw", "edgeAiSw", "inkSw", "spellSw", "autoUpdatesSw",
+            "storeUpdatesSw", "insiderSw", "driversSw"
+        };
+
+        static readonly HashSet<string> Windows11BaselineSettings = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            "leftTaskbarSw", "snapAssistSw", "classicContextSw", "compactModeSw"
         };
 
         internal static IEnumerable<string> GetSettingNames()
@@ -107,11 +134,6 @@ namespace Optimizer {
                 case "allTrayIconsSw":
                     return isWindows10 ? Supported() : NotApplicable(TweakCompatibilityReason.Windows10Only);
 
-                case "hpetSw":
-                case "loginVerboseSw":
-                case "regBackupSw":
-                    return Supported();
-
                 case "homegroupSw":
                     if (windows.OptimizerVersion == WindowsVersion.Windows7 || windows.OptimizerVersion == WindowsVersion.Windows8)
                         return Supported();
@@ -143,7 +165,7 @@ namespace Optimizer {
                 case "nvidiaTelemetrySw":
                     return EvaluateCapability(profile.HasNvidiaGpu, TweakCompatibilityReason.Hardware);
                 default:
-                    return Supported();
+                    return GeneralBaselineSettings.Contains(name) ? Supported() : Unknown();
             }
         }
 
@@ -152,6 +174,14 @@ namespace Optimizer {
         {
             switch (name)
             {
+                case "uODSw":
+                    return windows.IsServer
+                        ? NotApplicable(TweakCompatibilityReason.WindowsVersion)
+                        : Supported();
+
+                case "svcHostSplittingToggle":
+                    return EvaluateServiceHostSplitting(profile, windows, isWindows10, isWindows11);
+
                 case "hideWeatherSw":
                     return RequireWindows10Build(windows, isWindows10, 19043);
 
@@ -214,25 +244,58 @@ namespace Optimizer {
                     return isWindows11 ? Supported() : RequireWindows10Build(windows, isWindows10, 17763);
 
                 default:
-                    return Supported();
+                    return Windows10And11BaselineSettings.Contains(name) ? Supported() : Unknown();
             }
+        }
+
+        static TweakCompatibilityResult EvaluateServiceHostSplitting(SystemProfile profile,
+            WindowsIdentityInfo windows, bool isWindows10, bool isWindows11)
+        {
+            // The registry implementation intentionally does not expose this operation on Server,
+            // even when /unsafe is enabled.
+            if (windows.IsServer)
+                return NotApplicable(TweakCompatibilityReason.WindowsVersion);
+
+            if (isWindows11)
+            {
+                if (!windows.Build.HasValue) return Unknown();
+                if (windows.Build.Value < 22000)
+                    return NotApplicable(TweakCompatibilityReason.MinimumBuild, 22000);
+            }
+            else
+            {
+                TweakCompatibilityResult osResult = RequireWindows10Build(windows, isWindows10, 15063);
+                if (osResult.State != CompatibilityState.Supported) return osResult;
+            }
+
+            // Match Utilities.TrySetSvcHostProcessSplitting: Windows only enables the standard
+            // service-host split behavior above the 3.5 GiB physical-memory threshold.
+            if (!profile.UsableMemoryBytes.HasValue)
+                return Unknown();
+
+            ulong thresholdBytes = Utilities.DefaultSvcHostSplitThresholdInKb * 1024UL;
+            return profile.UsableMemoryBytes.Value > thresholdBytes
+                ? Supported()
+                : NotApplicable(TweakCompatibilityReason.InsufficientMemory);
         }
 
         static TweakCompatibilityResult EvaluateWindows11(string name, WindowsIdentityInfo windows)
         {
+            if (!windows.Build.HasValue) return Unknown();
+            if (windows.Build.Value < 22000)
+                return NotApplicable(TweakCompatibilityReason.MinimumBuild, 22000);
+
             switch (name)
             {
                 case "stickersSw":
                 case "copilotSw":
                     return RequireWindows11Build(windows, 22621);
                 case "chatSw":
-                    if (!windows.Build.HasValue) return Unknown();
                     return windows.Build.Value >= 22631
                         ? NotApplicable(TweakCompatibilityReason.WindowsVersion)
                         : Supported();
                 default:
-                    return windows.Build.HasValue && windows.Build.Value >= 22000
-                        ? Supported() : Unknown();
+                    return Windows11BaselineSettings.Contains(name) ? Supported() : Unknown();
             }
         }
 

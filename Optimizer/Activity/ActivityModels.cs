@@ -1,10 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 
-namespace Optimizer
-{
-    internal static class ActivityOutcome
-    {
+namespace Optimizer {
+    internal static class ActivityOutcome {
         internal const string Running = "Running";
         internal const string Applied = "Applied";
         internal const string Partial = "Partial";
@@ -14,18 +12,18 @@ namespace Optimizer
         internal const string Interrupted = "Interrupted";
     }
 
-    internal static class ActivityResourceType
-    {
+    internal static class ActivityResourceType {
         internal const string RegistryValue = "RegistryValue";
         internal const string ServiceStatus = "ServiceStatus";
         internal const string RegistryKey = "RegistryKey";
         internal const string ScheduledTask = "ScheduledTask";
+        internal const string HibernationState = "HibernationState";
+        internal const string BootConfigurationValue = "BootConfigurationValue";
         internal const string PowerScheme = "PowerScheme";
         internal const string Unsupported = "Unsupported";
     }
 
-    internal sealed class ActivityRecord
-    {
+    internal sealed class ActivityRecord {
         public string Id { get; set; }
         public DateTime StartedAtUtc { get; set; }
         public DateTime? CompletedAtUtc { get; set; }
@@ -59,8 +57,7 @@ namespace Optimizer
         }
     }
 
-    internal sealed class ActivityResourceChange
-    {
+    internal sealed class ActivityResourceChange {
         public string Id { get; set; }
         public string ResourceType { get; set; }
         public string ResourceName { get; set; }
@@ -77,30 +74,29 @@ namespace Optimizer
     /// are deliberately separate from reversible ResourceChanges so audit baselines never affect
     /// Activity Logs restoration semantics.
     /// </summary>
-    internal sealed class ActivityAuditObservation
-    {
+    internal sealed class ActivityAuditObservation {
         public string Id { get; set; }
         public string ResourceType { get; set; }
         public string ResourceName { get; set; }
         public string ValueName { get; set; }
         public string RegistryView { get; set; }
         public ActivityValueSnapshot ExpectedState { get; set; }
+        /// <summary>The resource state immediately before the operation changed or inspected it.</summary>
+        public ActivityValueSnapshot PreviousState { get; set; }
         public DateTime CapturedAtUtc { get; set; }
         // Missing optional OS components (services/tasks/devices) are reported as skipped,
         // not as drift. Defaults to false for observations written by older versions.
         public bool IsOptional { get; set; }
     }
 
-    internal sealed class ActivityValueSnapshot
-    {
+    internal sealed class ActivityValueSnapshot {
         public bool KeyExists { get; set; }
         public bool Exists { get; set; }
         public string Kind { get; set; }
         public string Data { get; set; }
     }
 
-    internal sealed class ActivityJournalEvent
-    {
+    internal sealed class ActivityJournalEvent {
         public int SchemaVersion { get; set; }
         public string EventType { get; set; }
         public string ActivityId { get; set; }
@@ -116,11 +112,11 @@ namespace Optimizer
         public string RelatedActivityId { get; set; }
     }
 
-    internal sealed class ActivityRestoreResult
-    {
+    internal sealed class ActivityRestoreResult {
         internal bool Succeeded { get; set; }
         internal bool IsConflict { get; set; }
         internal string Message { get; set; }
         internal string RestoreActivityId { get; set; }
     }
 }
+

@@ -5,10 +5,8 @@ using System.Linq;
 using System.Text;
 using System.Windows.Forms;
 
-namespace Optimizer
-{
-    public sealed partial class MainForm
-    {
+namespace Optimizer {
+    public sealed partial class MainForm {
         Control _hardwareHost;
         ColumnsPanel _hardwareColumns;
         HardwareInfoCard _hardwareSystemCard;
@@ -699,10 +697,8 @@ namespace Optimizer
                 report.AppendLine("    " + property.Key + ": " + property.Value);
         }
 
-        sealed class HardwareInfoCard : Panel, IThemeable, IThemeContainer
-        {
-            sealed class Block
-            {
+        sealed class HardwareInfoCard : Panel, IThemeable, IThemeContainer {
+            sealed class Block {
                 internal bool IsGroup;
                 internal FluentLabel Title;
                 internal HardwarePropertyGrid Grid;
@@ -1088,8 +1084,7 @@ namespace Optimizer
             }
         }
 
-        sealed class HardwareGlyph : Control, IThemeable
-        {
+        sealed class HardwareGlyph : Control, IThemeable {
             readonly SidebarNav.Glyph _glyph;
 
             internal HardwareGlyph(SidebarNav.Glyph glyph, string description)
@@ -1131,8 +1126,7 @@ namespace Optimizer
             }
         }
 
-        sealed class HardwareUsageBar : Control, IThemeable
-        {
+        sealed class HardwareUsageBar : Control, IThemeable {
             readonly int _percent;
             readonly double _ratio;
 
@@ -1213,10 +1207,8 @@ namespace Optimizer
             }
         }
 
-        sealed class HardwarePropertyGrid : Panel
-        {
-            sealed class PropertyView
-            {
+        sealed class HardwarePropertyGrid : Panel {
+            sealed class PropertyView {
                 internal FluentLabel Key;
                 internal FluentLabel Value;
             }

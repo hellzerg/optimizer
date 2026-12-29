@@ -742,18 +742,121 @@ namespace Optimizer {
 
         internal static bool DisableNTFSTimeStamp()
         {
-            if (ActivityLogService.IsRecording)
-                ActivityLogService.MarkNonRestorable("Filesystem configuration", "NTFS last-access timestamps", "The fsutil behavior change is not captured as a reversible registry or filesystem snapshot.");
-            return Utilities.RunProcess(Utilities.SystemToolPath("fsutil.exe"), "behavior", "set", "disablelastaccess", "1").Succeeded;
+            const string keyPath = @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\FileSystem";
+            const string valueName = "NtfsDisableLastAccessUpdate";
+            ActivityValueSnapshot previous = ActivityRegistry.CaptureValue(keyPath, valueName, RegistryView.Default.ToString());
+            if (previous == null)
+                throw new InvalidOperationException("The NTFS last-access setting could not be inspected before applying the change.");
+
+            Utilities.ProcessExecutionResult setResult = Utilities.RunProcess(
+                Utilities.SystemToolPath("fsutil.exe"), "behavior", "set", "disablelastaccess", "1");
+            ActivityValueSnapshot applied = null;
+            try
+            {
+                applied = ActivityRegistry.RecordExternalValueChange(
+                    keyPath, valueName, RegistryView.Default, previous);
+            }
+            catch (Exception ex)
+            {
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Verify NTFS last-access setting", ex.Message);
+                Logger.LogWarning("OptimizeHelper.DisableNTFSTimeStamp", ex.Message);
+            }
+
+            bool snapshotCaptured = applied != null && applied.Exists &&
+                string.Equals(applied.Kind, RegistryValueKind.DWord.ToString(), StringComparison.OrdinalIgnoreCase);
+            int rawValue = 0;
+            bool registryValueReadable = snapshotCaptured &&
+                int.TryParse(applied.Data, System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out rawValue);
+            bool lastAccessUpdatesDisabled = registryValueReadable &&
+                (unchecked((uint)rawValue) & 0x00000001u) != 0;
+
+            if (!setResult.Succeeded || !lastAccessUpdatesDisabled)
+            {
+                string detail = !setResult.Succeeded
+                    ? setResult.FailureMessage
+                    : !snapshotCaptured
+                        ? "The resulting NTFS registry value could not be captured as REG_DWORD."
+                        : !registryValueReadable
+                            ? "The resulting NTFS registry value could not be decoded."
+                            : "The NTFS registry bit that disables last-access updates was not set.";
+
+                bool rolledBack = applied != null && ActivityRegistry.RestoreValue(
+                    keyPath, valueName, previous, RegistryView.Default.ToString(), applied);
+                if (!rolledBack)
+                    ActivityLogService.MarkNonRestorable("NTFS last-access setting", keyPath + "\\" + valueName,
+                        "The command failed verification and the original registry value could not be restored safely.");
+
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Disable NTFS last-access timestamps", detail +
+                        (rolledBack ? " The previous registry value was restored." : " Rollback could not be verified."));
+                Logger.LogWarning("OptimizeHelper.DisableNTFSTimeStamp", detail);
+                return false;
+            }
+
+            ActivityLogService.MarkRestartRequired();
+            return true;
         }
 
         internal static bool EnableNTFSTimeStamp()
         {
-            // Remove the explicit NTFS override so Windows applies its system-managed default.
-            return Utilities.TryDeleteRegistryValue(
+            const string keyPath = @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\FileSystem";
+            const string valueName = "NtfsDisableLastAccessUpdate";
+            ActivityValueSnapshot before = ActivityRegistry.CaptureValue(keyPath, valueName, RegistryView.Default.ToString());
+            if (before == null)
+            {
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Reset NTFS last-access timestamps", "The current registry state could not be inspected.");
+                return false;
+            }
+
+            // During an audited reset, ActivityRegistry restores the exact pre-tweak value.
+            // During a recorded toggle reset, ActivityRegistry restores the exact captured
+            // pre-tweak value. If that baseline is unavailable, the registry facade refuses to
+            // delete an existing override rather than guessing a Windows default.
+            if (!Utilities.TryDeleteRegistryValue(
                 true,
                 @"SYSTEM\CurrentControlSet\Control\FileSystem",
-                "NtfsDisableLastAccessUpdate");
+                valueName))
+                return false;
+
+            ActivityValueSnapshot after = ActivityRegistry.CaptureValue(keyPath, valueName, RegistryView.Default.ToString());
+            if (after == null)
+            {
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Verify NTFS reset", "The resulting registry state could not be inspected.");
+                return false;
+            }
+
+            if (ActivityLogService.CurrentRequestedToggleState == false)
+            {
+                ActivityValueSnapshot original;
+                ActivityValueSnapshot applied;
+                if (!ActivityLogService.TryGetPreviousToggleResourceSnapshot(
+                    ActivityResourceType.RegistryValue, keyPath, valueName, RegistryView.Default.ToString(),
+                    out original, out applied))
+                {
+                    ActivityLogService.MarkFailure("Verify NTFS reset", "The original registry value was not captured; the reset cannot be verified safely.");
+                    return false;
+                }
+
+                if (!ActivityLogService.ValueEquals(after, original))
+                {
+                    ActivityLogService.MarkFailure("Verify NTFS reset", "The original registry value was not restored.");
+                    return false;
+                }
+            }
+            else if (after.Exists)
+            {
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Verify NTFS reset", "The explicit NTFS override remains after reset.");
+                return false;
+            }
+
+            if (!ActivityLogService.ValueEquals(before, after))
+                ActivityLogService.MarkRestartRequired();
+            return true;
         }
 
         internal static void DisableErrorReporting()

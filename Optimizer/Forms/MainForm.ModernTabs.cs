@@ -10,6 +10,9 @@ namespace Optimizer {
 
         static string T(string key, string fallback)
         {
+            string powerPlanValue = PowerPlanTranslationCatalog.Get(key);
+            if (!string.IsNullOrEmpty(powerPlanValue)) return powerPlanValue;
+
             try
             {
                 JObject list = (object)OptionsHelper.TranslationList as JObject;
@@ -142,6 +145,7 @@ namespace Optimizer {
             InitTweakAuditUi();
             EnsurePowerPlansTabFollowsRegistry();
             RefreshModernTabStrings();
+            InitializeTweakCompatibilityCoverage();
         }
 
         void RefreshModernTabStrings()
@@ -163,6 +167,36 @@ namespace Optimizer {
             RefreshProfilesStrings();
             RefreshActivityUiStrings();
             RefreshTweakAuditStrings();
+        }
+    }
+}
+
+namespace Optimizer {
+    /// <summary>Provides translations for the Power Plans feature without replacing the main locale dictionaries.</summary>
+    internal static class PowerPlanTranslationCatalog {
+        static readonly Lazy<JObject> Translations = new Lazy<JObject>(LoadTranslations, true);
+
+        internal static string Get(string key)
+        {
+            try
+            {
+                Options options = OptionsHelper.CurrentOptions;
+                LanguageCode language = options == null ? LanguageCode.EN : options.LanguageCode;
+                JObject locale = Translations.Value[language.ToString()] as JObject;
+                JToken token;
+                if (locale == null || !locale.TryGetValue(key, out token)) return null;
+                return token.Type == JTokenType.String ? (string)token : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        static JObject LoadTranslations()
+        {
+            string json = Properties.Resources.PowerPlansTranslations;
+            return JObject.Parse(string.IsNullOrWhiteSpace(json) ? "{}" : json);
         }
     }
 }

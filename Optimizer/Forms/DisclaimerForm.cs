@@ -3,10 +3,8 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace Optimizer
-{
-    public sealed class DisclaimerForm : Form
-    {
+namespace Optimizer {
+    public sealed class DisclaimerForm : Form {
         const string FaqUrl = "https://github.com/hellzerg/optimizer/blob/master/FAQ.md";
         const string PayPalUrl = "https://www.paypal.com/paypalme/supportoptimizer";
 

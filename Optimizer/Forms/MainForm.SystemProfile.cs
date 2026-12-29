@@ -1,8 +1,10 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -29,6 +31,8 @@ namespace Optimizer {
         bool _systemProfileCopyFailed;
         bool _systemProfileDetectionFailed;
         bool _systemProfileLayingOut;
+        bool _tweakCompatibilityControlsReady;
+        readonly HashSet<string> _loggedTweakCompatibilityCoverageIssues = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         void InitSystemProfileUi()
         {
@@ -276,25 +280,156 @@ namespace Optimizer {
             LayoutSystemProfileCard();
         }
 
+        void InitializeTweakCompatibilityCoverage()
+        {
+            _tweakCompatibilityControlsReady = true;
+            RefreshTweakCompatibility(_systemProfile);
+        }
+
         void RefreshTweakCompatibility(SystemProfile profile)
         {
-            foreach (string settingName in TweakCompatibility.GetSettingNames())
+            Dictionary<string, ToggleCard> cards = GetTweakCompatibilityCards();
+            HashSet<string> registeredNames = new HashSet<string>(TweakCompatibility.GetSettingNames(), StringComparer.OrdinalIgnoreCase);
+
+            foreach (string settingName in registeredNames)
             {
-                Control[] matches = Controls.Find(settingName, true);
-                ToggleCard card = matches.OfType<ToggleCard>().FirstOrDefault();
-                if (card == null || card.IsDisposed) continue;
+                ToggleCard card;
+                if (!cards.TryGetValue(settingName, out card) || card == null || card.IsDisposed)
+                {
+                    if (_tweakCompatibilityControlsReady)
+                        LogTweakCompatibilityCoverageIssueOnce("missing-card:" + settingName,
+                            "TweakCompatibility has a rule for a visible tweak control that could not be found: " + settingName);
+                    continue;
+                }
 
                 TweakCompatibilityResult result = TweakCompatibility.Evaluate(settingName, profile);
-                bool requiresWindows10 = string.Equals(settingName, "allTrayIconsSw", StringComparison.OrdinalIgnoreCase);
-                string explanation = null;
-                if (requiresWindows10 && result.State != CompatibilityState.Supported)
-                {
-                    explanation = result.Reason == TweakCompatibilityReason.Windows10Only
-                        ? T("compatReasonWindows10Only", "Requires Windows 10. This tweak is not supported on Windows 11.")
-                        : T("compatReasonWindows10Verification", "Windows 10 compatibility could not be confirmed. This setting remains disabled.");
-                }
-                card.SetCompatibility(result.State, explanation, requireSupported: requiresWindows10);
+                bool requireSupported = string.Equals(settingName, "allTrayIconsSw", StringComparison.OrdinalIgnoreCase);
+                card.SetCompatibility(result.State, GetTweakCompatibilityExplanation(result), requireSupported: requireSupported);
             }
+
+            foreach (KeyValuePair<string, ToggleCard> entry in cards)
+            {
+                if (registeredNames.Contains(entry.Key)) continue;
+
+                string explanation = GetCompatibilityUiText("compatReasonMissingRule",
+                    "Optimizer has no compatibility rule registered for this tweak, so compatibility cannot be verified.");
+                entry.Value.SetCompatibility(CompatibilityState.Unknown, explanation);
+                if (_tweakCompatibilityControlsReady)
+                    LogTweakCompatibilityCoverageIssueOnce("missing-rule:" + entry.Key,
+                        "A ToggleCard that represents a Windows tweak has no TweakCompatibility rule: " + entry.Key);
+            }
+        }
+
+        Dictionary<string, ToggleCard> GetTweakCompatibilityCards()
+        {
+            Dictionary<string, ToggleCard> cards = new Dictionary<string, ToggleCard>(StringComparer.OrdinalIgnoreCase);
+            FieldInfo[] fields = typeof(MainForm).GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            foreach (FieldInfo field in fields)
+            {
+                if (!typeof(ToggleCard).IsAssignableFrom(field.FieldType)) continue;
+
+                ToggleCard card = field.GetValue(this) as ToggleCard;
+                if (card == null || card.IsDisposed || string.IsNullOrWhiteSpace(card.Name)) continue;
+
+                bool isPersistedTweak = card.Name.EndsWith("Sw", StringComparison.OrdinalIgnoreCase);
+                bool isDynamicSystemTweak = string.Equals(card.Name, "svcHostSplittingToggle", StringComparison.OrdinalIgnoreCase);
+                if (!isPersistedTweak && !isDynamicSystemTweak) continue;
+
+                if (cards.ContainsKey(card.Name))
+                {
+                    if (!ReferenceEquals(cards[card.Name], card) && _tweakCompatibilityControlsReady)
+                        LogTweakCompatibilityCoverageIssueOnce("duplicate-card:" + card.Name,
+                            "Multiple ToggleCard instances share the same tweak identity: " + card.Name);
+                    continue;
+                }
+
+                cards.Add(card.Name, card);
+            }
+            return cards;
+        }
+
+        string GetTweakCompatibilityExplanation(TweakCompatibilityResult result)
+        {
+            if (result != null)
+            {
+                string reasonText = GetTweakCompatibilityReasonText(result);
+                if (!string.IsNullOrWhiteSpace(reasonText)) return reasonText;
+
+                switch (result.State)
+                {
+                    case CompatibilityState.Supported:
+                        return T("sysProfileSupportedMeaning", "The detected Windows version and hardware meet this setting's requirements.");
+                    case CompatibilityState.NotApplicable:
+                        return T("sysProfileNotApplicableMeaning", "This setting does not apply to the detected Windows or hardware configuration.");
+                    case CompatibilityState.Warning:
+                        return T("sysProfileWarningMeaning", "This setting may have limitations or depend on additional system conditions.");
+                    default:
+                        return T("sysProfileUnknownMeaning", "Optimizer could not verify this setting with the available system information.");
+                }
+            }
+
+            return T("sysProfileUnknownMeaning", "Optimizer could not verify this setting with the available system information.");
+        }
+
+        string GetTweakCompatibilityReasonText(TweakCompatibilityResult result)
+        {
+            switch (result.Reason)
+            {
+                case TweakCompatibilityReason.None:
+                    return null;
+                case TweakCompatibilityReason.WindowsVersion:
+                    return GetCompatibilityUiText("compatReasonWindowsVersion",
+                        "This setting does not apply to the detected Windows version.");
+                case TweakCompatibilityReason.Windows10Only:
+                    return GetCompatibilityUiText("compatReasonWindows10Only",
+                        "Requires Windows 10. This tweak is not supported on Windows 11.");
+                case TweakCompatibilityReason.Windows10Or11:
+                    return GetCompatibilityUiText("compatReasonWindows10Or11", "Requires Windows 10 or Windows 11.");
+                case TweakCompatibilityReason.Windows11:
+                    return GetCompatibilityUiText("compatReasonWindows11", "Requires Windows 11.");
+                case TweakCompatibilityReason.MinimumBuild:
+                    if (!result.MinimumBuild.HasValue) return GetCompatibilityUiText("compatReasonWindowsVersion",
+                        "This setting does not apply to the detected Windows version.");
+                    return string.Format(CultureInfo.CurrentCulture,
+                        GetCompatibilityUiText("compatReasonMinimumBuild", "Requires Windows build {0} or later."),
+                        result.MinimumBuild.Value);
+                case TweakCompatibilityReason.Hardware:
+                    return GetCompatibilityUiText("compatReasonHardware", "A required hardware capability was not detected.");
+                case TweakCompatibilityReason.Component:
+                    if (string.IsNullOrWhiteSpace(result.ComponentName))
+                        return GetCompatibilityUiText("compatReasonHardware", "A required hardware capability was not detected.");
+                    return string.Format(CultureInfo.CurrentCulture,
+                        GetCompatibilityUiText("compatReasonComponent", "A required Windows component or service was not detected: {0}."),
+                        result.ComponentName);
+                case TweakCompatibilityReason.GraphicsDriver:
+                    return GetCompatibilityUiText("compatReasonGraphicsDriver",
+                        "A graphics adapter was detected, but its driver compatibility could not be verified. Support depends on a compatible WDDM driver.");
+                case TweakCompatibilityReason.WindowsEdition:
+                    return GetCompatibilityUiText("compatReasonWindowsEdition",
+                        "This setting does not apply to the detected Windows edition.");
+                case TweakCompatibilityReason.InsufficientMemory:
+                    return GetCompatibilityUiText("compatReasonInsufficientMemory",
+                        "Requires more than 3.5 GiB of physical RAM. Windows does not enable service-host splitting at or below this threshold.");
+                default:
+                    return null;
+            }
+        }
+
+        static string GetCompatibilityUiText(string key, string fallback)
+        {
+            string existingTranslation = T(key, null);
+            if (!string.IsNullOrWhiteSpace(existingTranslation)) return existingTranslation;
+
+            LanguageCode language = OptionsHelper.CurrentOptions == null
+                ? LanguageCode.EN
+                : OptionsHelper.CurrentOptions.LanguageCode;
+            return TweakCompatibilityText.Get(language, key, fallback);
+        }
+
+        void LogTweakCompatibilityCoverageIssueOnce(string issueKey, string message)
+        {
+            if (!_loggedTweakCompatibilityCoverageIssues.Add(issueKey)) return;
+            Logger.LogWarning("MainForm.RefreshTweakCompatibility", message);
         }
 
         static void SetSystemProfileLine(FluentLabel label, string value)
