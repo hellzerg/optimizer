@@ -27,7 +27,9 @@ namespace Optimizer {
             if (!original.CanRestore || original.ResourceChanges == null || original.ResourceChanges.Count == 0)
                 return Failure("This activity does not contain a complete, supported restoration snapshot.");
             if (original.ResourceChanges.Any(change => !change.CanRestore ||
-                (change.ResourceType != ActivityResourceType.RegistryValue && change.ResourceType != ActivityResourceType.ServiceStatus)))
+                (change.ResourceType != ActivityResourceType.RegistryValue &&
+                 change.ResourceType != ActivityResourceType.ServiceStatus &&
+                 change.ResourceType != ActivityResourceType.PowerScheme)))
                 return Failure("At least one affected resource cannot be restored safely. No changes were made.");
 
             string conflict;
@@ -49,7 +51,7 @@ namespace Optimizer {
                 // each resource type so repeated writes to the same value unwind correctly.
                 List<ActivityResourceChange> restoreChanges = original.ResourceChanges
                     .Select((change, index) => new { Change = change, Index = index })
-                    .OrderBy(item => item.Change.ResourceType == ActivityResourceType.RegistryValue ? 0 : 1)
+                    .OrderBy(item => GetRestoreOrder(item.Change.ResourceType))
                     .ThenByDescending(item => item.Index)
                     .Select(item => item.Change)
                     .ToList();
@@ -70,6 +72,12 @@ namespace Optimizer {
                     else if (change.ResourceType == ActivityResourceType.ServiceStatus)
                     {
                         RestoreService(change.ResourceName,
+                            change.PreviousState == null ? null : change.PreviousState.Data,
+                            change.AppliedState == null ? null : change.AppliedState.Data);
+                    }
+                    else if (change.ResourceType == ActivityResourceType.PowerScheme)
+                    {
+                        RestorePowerScheme(
                             change.PreviousState == null ? null : change.PreviousState.Data,
                             change.AppliedState == null ? null : change.AppliedState.Data);
                     }
@@ -121,7 +129,7 @@ namespace Optimizer {
                 {
                     current = ActivityRegistry.CaptureValue(change.ResourceName, change.ValueName, change.RegistryView);
                 }
-                else
+                else if (change.ResourceType == ActivityResourceType.ServiceStatus)
                 {
                     string serviceState = ReadServiceState(change.ResourceName);
                     current = serviceState == null ? null : new ActivityValueSnapshot
@@ -131,6 +139,31 @@ namespace Optimizer {
                         Kind = "ServiceStatus",
                         Data = serviceState
                     };
+                }
+                else if (change.ResourceType == ActivityResourceType.PowerScheme)
+                {
+                    string activeGuid;
+                    string activeFailure;
+                    current = PowerPlanHelper.TryGetActiveSchemeGuid(out activeGuid, out activeFailure)
+                        ? new ActivityValueSnapshot
+                        {
+                            KeyExists = true,
+                            Exists = true,
+                            Kind = "PowerScheme",
+                            Data = activeGuid
+                        }
+                        : null;
+
+                    string previousGuid = change.PreviousState == null ? null : change.PreviousState.Data;
+                    if (!PowerPlanHelper.SchemeExists(previousGuid))
+                    {
+                        message = "Restoration was blocked because the original power plan is no longer available. No resources were modified.";
+                        return false;
+                    }
+                }
+                else
+                {
+                    current = null;
                 }
 
                 if (current == null || !ActivityLogService.ValueEquals(current, change.AppliedState))
@@ -164,12 +197,82 @@ namespace Optimizer {
                     Data = serviceState
                 };
             }
+            else if (change.ResourceType == ActivityResourceType.PowerScheme)
+            {
+                string activeGuid;
+                string activeFailure;
+                current = PowerPlanHelper.TryGetActiveSchemeGuid(out activeGuid, out activeFailure)
+                    ? new ActivityValueSnapshot
+                    {
+                        KeyExists = true,
+                        Exists = true,
+                        Kind = "PowerScheme",
+                        Data = activeGuid
+                    }
+                    : null;
+            }
             else
             {
                 return false;
             }
 
             return current != null && ActivityLogService.ValueEquals(current, change.AppliedState);
+        }
+
+        static int GetRestoreOrder(string resourceType)
+        {
+            if (resourceType == ActivityResourceType.RegistryValue) return 0;
+            if (resourceType == ActivityResourceType.ServiceStatus) return 1;
+            return 2;
+        }
+
+        static void RestorePowerScheme(string requestedGuid, string expectedCurrentGuid)
+        {
+            Guid requested;
+            Guid expected;
+            if (!Guid.TryParse(requestedGuid, out requested) || !Guid.TryParse(expectedCurrentGuid, out expected))
+                throw new InvalidOperationException("The original power scheme identifier is invalid.");
+
+            string currentGuid;
+            string failure;
+            if (!PowerPlanHelper.TryGetActiveSchemeGuid(out currentGuid, out failure) ||
+                !string.Equals(currentGuid, expected.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The active power plan changed before restoration. " + (failure ?? string.Empty));
+
+            if (!PowerPlanHelper.SchemeExists(requested.ToString("D")))
+                throw new InvalidOperationException("The original power plan is no longer available: " + requested.ToString("D"));
+
+            bool commandSucceeded = PowerPlanHelper.TrySetActiveScheme(requested.ToString("D"), out failure);
+
+            // Confirm the actual state even if powercfg exits unsuccessfully: the activation may
+            // have completed before an error or timeout was reported by the process.
+            string appliedGuid;
+            string verificationFailure;
+            if (!PowerPlanHelper.TryGetActiveSchemeGuid(out appliedGuid, out verificationFailure))
+            {
+                ActivityLogService.MarkNonRestorable(
+                    "Power plan restoration", requested.ToString("D"),
+                    "The restore command completed without a verifiable active scheme.");
+                throw new InvalidOperationException("Could not verify restoration of the previous power plan. " +
+                    (string.IsNullOrWhiteSpace(failure) ? verificationFailure : failure + Environment.NewLine + verificationFailure));
+            }
+
+            if (!string.Equals(appliedGuid, requested.ToString("D"), StringComparison.OrdinalIgnoreCase))
+            {
+                if (!commandSucceeded && string.Equals(appliedGuid, expected.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Could not restore the previous power plan. " + (failure ?? string.Empty));
+
+                ActivityLogService.MarkNonRestorable(
+                    "Power plan restoration", appliedGuid,
+                    "The resulting active scheme did not match the requested restored plan.");
+                throw new InvalidOperationException("Windows did not restore the previous power plan. " +
+                    (string.IsNullOrWhiteSpace(failure) ? verificationFailure : failure));
+            }
+
+            // A non-zero exit can still be an effective state change. Preserve the actual result
+            // in Activity History rather than reporting a false restoration failure.
+            ActivityLogService.RecordPowerPlanChange(
+                expected.ToString("D"), requested.ToString("D"), "Previously active power plan", "Restored power plan");
         }
 
         static string GetResourceKey(ActivityResourceChange change)

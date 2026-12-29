@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
@@ -33,7 +33,7 @@ namespace Optimizer {
             Refresh, Search, Power, Help, Heart, Code, Chat, Document, Bug, Bulb, User, Lock, Eye, Drive,
             Save, Copy, Cpu, Memory, Graphics, Motherboard, HardDrive, NetworkAdapter, Audio, Devices,
             OperatingSystem, Bios, Keyboard, Mouse, OpticalDisc, Partition, RemovableDrive, History,
-            Audit, ActivityLog
+            Audit, ActivityLog, Check, Add, Sync
         }
 
         public SidebarNav()
@@ -308,10 +308,11 @@ namespace Optimizer {
 
         Rectangle ItemRect(int index)
         {
-            int pad = Draw.SI(4);
             int y = index == MenuIndex ? TopOffset : ListTop + index * ItemStride - _scrollOffset;
-            int rightInset = index != MenuIndex && CanScroll ? Draw.SI(16) : 0;
-            return new Rectangle(pad, y, Math.Max(0, Width - pad * 2 - rightInset), ItemHeight);
+            // Navigation surfaces span the full sidebar width. The scrollbar is a separate
+            // overlay painted last and receives hit testing before list rows, so it does not
+            // require reserving a visual gutter in the row background.
+            return new Rectangle(0, y, Math.Max(0, Width), ItemHeight);
         }
 
         Rectangle ListViewportBounds
@@ -560,7 +561,10 @@ namespace Optimizer {
             if (!_collapsed && page != null)
             {
                 int tx = r.Left + CollapsedWidth - Draw.SI(4);
-                Rectangle tr = new Rectangle(tx, r.Top, r.Right - tx - Draw.SI(8), r.Height);
+                // Keep text geometry stable when the scrollbar appears. The scrollbar is an
+                // overlay; its hit region and painting are independent from the row surface.
+                int textRightInset = Draw.SI(24);
+                Rectangle tr = new Rectangle(tx, r.Top, Math.Max(0, r.Right - tx - textRightInset), r.Height);
                 TextRenderer.DrawText(g, page.Text, selected ? SelectedFont : Font, tr, fg,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
@@ -597,6 +601,21 @@ namespace Optimizer {
                     new PointF(x + w * 0.46f, y + h * 0.58f)
                 });
             }
+        }
+
+        static void DrawGlyphArrowHead(Graphics g, Pen pen, float tipX, float tipY, float directionDegrees, float size)
+        {
+            float angle = directionDegrees * (float)Math.PI / 180f;
+            float backX = tipX - (float)Math.Cos(angle) * size;
+            float backY = tipY - (float)Math.Sin(angle) * size;
+            float wing = size * 0.55f;
+            float perpendicularX = -(float)Math.Sin(angle) * wing;
+            float perpendicularY = (float)Math.Cos(angle) * wing;
+            g.DrawLines(pen, new[] {
+                new PointF(backX + perpendicularX, backY + perpendicularY),
+                new PointF(tipX, tipY),
+                new PointF(backX - perpendicularX, backY - perpendicularY)
+            });
         }
 
         static void DrawGlyph(Graphics g, Glyph glyph, Rectangle r, Color c)
@@ -724,6 +743,36 @@ namespace Optimizer {
                             float ax = x + w / 2 + (float)Math.Cos(-Math.PI / 3) * rr.Width / 2;
                             float ay = y + h / 2 + (float)Math.Sin(-Math.PI / 3) * rr.Height / 2;
                             g.DrawLines(pen, new[] { new PointF(ax - w * 0.3f, ay - h * 0.08f), new PointF(ax, ay), new PointF(ax + w * 0.02f, ay - h * 0.3f) });
+                        }
+                        break;
+                    case Glyph.Check:
+                        g.DrawLines(pen, new[] {
+                            new PointF(x + w * 0.18f, y + h * 0.52f),
+                            new PointF(x + w * 0.42f, y + h * 0.76f),
+                            new PointF(x + w * 0.83f, y + h * 0.24f)
+                        });
+                        break;
+                    case Glyph.Add:
+                        {
+                            float cx = x + w / 2f;
+                            float cy = y + h / 2f;
+                            g.DrawLine(pen, cx, y + h * 0.2f, cx, y + h * 0.8f);
+                            g.DrawLine(pen, x + w * 0.2f, cy, x + w * 0.8f, cy);
+                        }
+                        break;
+                    case Glyph.Sync:
+                        {
+                            RectangleF rr = new RectangleF(x + w * 0.2f, y + h * 0.2f, w * 0.6f, h * 0.6f);
+                            g.DrawArc(pen, rr, -42f, 148f);
+                            g.DrawArc(pen, rr, 138f, 148f);
+
+                            float radius = Math.Min(rr.Width, rr.Height) / 2f;
+                            float cx = rr.Left + rr.Width / 2f;
+                            float cy = rr.Top + rr.Height / 2f;
+                            DrawGlyphArrowHead(g, pen, cx + (float)Math.Cos(106f * Math.PI / 180f) * radius,
+                                cy + (float)Math.Sin(106f * Math.PI / 180f) * radius, 196f, w * 0.2f);
+                            DrawGlyphArrowHead(g, pen, cx + (float)Math.Cos(286f * Math.PI / 180f) * radius,
+                                cy + (float)Math.Sin(286f * Math.PI / 180f) * radius, 16f, w * 0.2f);
                         }
                         break;
                     case Glyph.Search:

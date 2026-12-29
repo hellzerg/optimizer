@@ -358,6 +358,51 @@ namespace Optimizer
             AddResourceChange(session, change);
         }
 
+        internal static void RecordPowerPlanChange(string previousSchemeGuid, string appliedSchemeGuid,
+            string previousName, string appliedName)
+        {
+            Guid previousGuid;
+            Guid appliedGuid;
+            if (!Guid.TryParse(previousSchemeGuid, out previousGuid) || !Guid.TryParse(appliedSchemeGuid, out appliedGuid))
+            {
+                MarkNonRestorable("Active power plan change", "Active power scheme",
+                    "The previous or resulting power scheme identifier could not be verified. Restoration is unavailable.");
+                return;
+            }
+
+            if (previousGuid == appliedGuid) return;
+
+            ActivitySession session = CurrentSession.Value;
+            if (session == null) return;
+
+            ActivityResourceChange change = new ActivityResourceChange
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                ResourceType = ActivityResourceType.PowerScheme,
+                ResourceName = "Active power scheme",
+                ValueName = string.Empty,
+                PreviousState = new ActivityValueSnapshot
+                {
+                    KeyExists = true,
+                    Exists = true,
+                    Kind = "PowerScheme",
+                    Data = previousGuid.ToString("D")
+                },
+                AppliedState = new ActivityValueSnapshot
+                {
+                    KeyExists = true,
+                    Exists = true,
+                    Kind = "PowerScheme",
+                    Data = appliedGuid.ToString("D")
+                },
+                CanRestore = true,
+                Details = "Changed active power plan from " + (previousName ?? previousGuid.ToString("D")) +
+                    " to " + (appliedName ?? appliedGuid.ToString("D")) + "."
+            };
+
+            AddResourceChange(session, change);
+        }
+
         internal static string CaptureServiceState(string serviceName)
         {
             if (!IsRecording || string.IsNullOrWhiteSpace(serviceName)) return null;

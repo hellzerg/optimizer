@@ -205,6 +205,7 @@
     </Compile>
     <Compile Include="IntegratorHelper.cs" />
     <Compile Include="ProfileHelper.cs" />
+    <Compile Include="PowerPlanHelper.cs" />
     <Compile Include="Forms\ProfilePreviewForm.cs">
       <SubType>UserControl</SubType>
     </Compile>
@@ -216,6 +217,10 @@
       <DependentUpon>MainForm.cs</DependentUpon>
     </Compile>
     <Compile Include="Forms\MainForm.SystemProfile.cs">
+      <DependentUpon>MainForm.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\MainForm.PowerPlans.cs">
       <DependentUpon>MainForm.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>

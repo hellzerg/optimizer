@@ -125,6 +125,7 @@ namespace Optimizer {
             _modernTips = new ToolTip { InitialDelay = 400, ReshowDelay = 100, AutoPopDelay = 10000 };
 
             InitSystemProfileUi();
+            InitPowerPlanUi();
             InitHardwareUi();
             InitCleanerUi();
             InitFileHandlesUi();
@@ -139,12 +140,15 @@ namespace Optimizer {
             InitProfilesUi();
             InitActivityUi();
             InitTweakAuditUi();
+            EnsurePowerPlansTabFollowsRegistry();
             RefreshModernTabStrings();
         }
 
         void RefreshModernTabStrings()
         {
             RefreshSystemProfileStrings();
+            RefreshPowerPlanStrings();
+            if (powerPlansTab != null) powerPlansTab.Text = T("powerPlansTab", "Power Plans");
             RefreshHardwareStrings();
             RefreshCleanerStrings();
             RefreshFileHandlesStrings();

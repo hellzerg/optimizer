@@ -546,9 +546,10 @@ namespace Optimizer {
             IntPtr capabilities = IntPtr.Zero;
             try
             {
-                // SYSTEM_POWER_CAPABILITIES is OS-version-dependent at its tail. Allocate a
-                // generously sized native buffer and read the stable leading BOOLEAN fields:
-                // SystemS4 is offset 6; AoAc is offset 25 in the documented structure.
+                // SYSTEM_POWER_CAPABILITIES is a native Win32 structure. Allocate a generously
+                // sized buffer and use the public winnt.h layout: SystemS4 is byte 6; AoAc is
+                // byte 25 after ProcessorMinThrottle, ProcessorThrottleScale, spare2[4],
+                // ProcessorMaxThrottle, FastSystemS4, Hiberboot and WakeAlarmPresent.
                 capabilities = Marshal.AllocHGlobal(PowerCapabilitiesBufferSize);
                 byte[] zeroed = new byte[PowerCapabilitiesBufferSize];
                 Marshal.Copy(zeroed, 0, capabilities, zeroed.Length);
@@ -565,6 +566,17 @@ namespace Optimizer {
             {
                 if (capabilities != IntPtr.Zero) Marshal.FreeHGlobal(capabilities);
             }
+        }
+
+        /// <summary>
+        /// Reads the platform's Modern Standby capability without running the full hardware
+        /// inventory. A null result means the native capability query could not be completed.
+        /// </summary>
+        internal static bool? ReadModernStandbySupport()
+        {
+            SystemProfile profile = new SystemProfile();
+            ReadPowerCapabilities(profile);
+            return profile.SupportsModernStandby;
         }
 
         static void ReadMouseWheelCapability(SystemProfile profile)

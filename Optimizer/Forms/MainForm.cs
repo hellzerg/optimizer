@@ -2954,6 +2954,7 @@ namespace Optimizer {
         private void SetupNavigation()
         {
             sidebarNav.SetGlyph(universalTab, SidebarNav.Glyph.Shield);
+            sidebarNav.SetGlyph(powerPlansTab, SidebarNav.Glyph.Power);
             sidebarNav.SetGlyph(windows10Tab, SidebarNav.Glyph.Windows);
             sidebarNav.SetGlyph(advancedTab, SidebarNav.Glyph.Gear);
             sidebarNav.SetGlyph(modernAppsTab, SidebarNav.Glyph.Apps);

@@ -20,6 +20,7 @@ namespace Optimizer
         internal const string ServiceStatus = "ServiceStatus";
         internal const string RegistryKey = "RegistryKey";
         internal const string ScheduledTask = "ScheduledTask";
+        internal const string PowerScheme = "PowerScheme";
         internal const string Unsupported = "Unsupported";
     }
 
@@ -123,4 +124,3 @@ namespace Optimizer
         internal string RestoreActivityId { get; set; }
     }
 }
-

@@ -196,6 +196,13 @@ namespace Optimizer
             if (record == null) return;
             if (record.RestartRequired) ShowRestartNeeded();
 
+            if (record.ResourceChanges != null && record.ResourceChanges.Any(change =>
+                string.Equals(change.ResourceType, ActivityResourceType.PowerScheme, StringComparison.OrdinalIgnoreCase)))
+            {
+                _ = RefreshPowerPlansAsync(false);
+                return;
+            }
+
             if (record.TweakId != null && record.TweakId.StartsWith("startup.", StringComparison.OrdinalIgnoreCase))
             {
                 if (!_disableStartupTool) LoadStartupItemsAsync();

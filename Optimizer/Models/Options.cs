@@ -54,6 +54,10 @@ namespace Optimizer {
         /// <summary>Retention period for local activity history. Zero keeps history indefinitely.</summary>
         public int ActivityLogRetentionDays { get; set; } = 365;
 
+        /// <summary>GUID of the Ultimate Performance scheme created or recognized by Optimizer.
+        /// This identifies the scheme only; it never overrides the active Windows power plan.</summary>
+        public string UltimatePerformancePlanGuid { get; set; } = string.Empty;
+
 
         /// <summary>
         /// Each option from this section will completely disable the respective tool (useful for troubleshooting)
