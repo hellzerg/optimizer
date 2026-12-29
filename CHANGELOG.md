@@ -1,3 +1,11 @@
+## [18.2] - 2026-12-29
+- New: Auditing tab scans for drifts and tweak status
+- New: Power Plans is now available, with ability to enable Ultimate performance plan
+- New: Uninstall OneDrive option is now back and more reliable than before
+- New: Global search box has been added for easier access to tweaks
+- Improved: Activity logs is more accurate and expanded
+- Improved: Some visual bugs are fixed and UX is improved
+
 ## [18.1] - 2026-12-19
 - Hotfix: Reverse Mouse wheel activation bug
 
