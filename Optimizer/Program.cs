@@ -12,8 +12,8 @@ namespace Optimizer {
         /// <summary>
         /// Version properties. Do NOT leave them empty
         /// </summary>
-        internal readonly static float Major = 17;
-        internal readonly static float Minor = 3;
+        internal readonly static float Major = 18;
+        internal readonly static float Minor = 2;
         internal readonly static bool EXPERIMENTAL_BUILD = false;
 
         internal static string GetCurrentVersionTostring()
