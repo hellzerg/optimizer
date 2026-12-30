@@ -1,3 +1,8 @@
+## [18.3] - 2026-12-30
+- Hotfix: Missing tasks and services are skipped in Auditing and Activity Logs as passed
+- Hotfix: Power Plans UX bugs
+- Hotfix: Disclaimer dialog text clipping addressed
+
 ## [18.2] - 2026-12-29
 - New: Auditing tab scans for drifts and tweak status
 - New: Power Plans is now available, with ability to enable Ultimate performance plan
