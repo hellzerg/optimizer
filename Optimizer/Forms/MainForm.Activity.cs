@@ -308,112 +308,77 @@ namespace Optimizer {
             if (!_toggleActivityScopes.TryGetValue(toggle, out scope)) return;
 
             _toggleActivityScopes.Remove(toggle);
-            if (e != null && e.Exception == null && e.ResultingChecked != e.RequestedChecked)
-                ActivityLogService.MarkFailure("Toggle state", "The toggle ended in a different state than requested.");
-
-            // The action-start callback opened this scope on the synchronous UI call stack.
-            // Detach it here before returning to ToggleCard; the async completion helper runs
-            // in its own ExecutionContext and explicitly re-enters the scope for its work.
-            ActivityLogService.DetachCurrentSession(scope);
-            try
-            {
-                await CompleteToggleActivityAsync(toggle, e, scope);
-            }
-            catch (Exception ex)
-            {
-                // The completion helper handles expected failures internally. This final guard
-                // observes unexpected exceptions from cleanup so they cannot escape an async void
-                // event handler and terminate the WinForms message loop.
-                Logger.LogError("MainForm.Toggle_ActivityActionCompleted | Unexpected completion failure",
-                    ex.Message, ex.StackTrace);
-            }
-        }
-
-        async Task CompleteToggleActivityAsync(ToggleCard toggle, ToggleActivityEventArgs e, ActivityLogScope scope)
-        {
-            bool wasEnabled = false;
-            bool hasCapturedEnabledState = false;
-            bool hasTransition = e != null && e.PreviousChecked != e.RequestedChecked;
-            bool isResetTransition = e != null && e.PreviousChecked && !e.RequestedChecked;
-            Exception completionException = e == null ? null : e.Exception;
+            toggle.SetActivityPending(true);
+            bool scopeCompleted = false;
 
             try
             {
-                ActivityLogService.AttachCurrentSession(scope);
+                if (e != null && e.Exception != null)
+                    ActivityLogService.MarkFailure("Toggle action", e.Exception.Message);
+                else if (e != null && e.ResultingChecked != e.RequestedChecked)
+                    ActivityLogService.MarkFailure("Toggle state", "The toggle ended in a different state than requested.");
 
-                // Keep the control from accepting a second click while its asynchronous Windows
-                // mutations and reset verification are still in flight.
-                if (!toggle.IsDisposed)
+                // ToggleClicked handlers may schedule background work. Wait for every operation
+                // registered in this activity before deciding whether the requested state is true.
+                await scope.WaitForBackgroundOperationsAsync();
+
+                if (e != null && e.PreviousChecked != e.RequestedChecked &&
+                    (e.Exception != null || scope.HasFailure))
+                    RestoreTogglePreference(toggle, e, e.PreviousChecked);
+
+                if (e != null && e.PreviousChecked && e.ResultingChecked == false)
                 {
-                    wasEnabled = toggle.Enabled;
-                    hasCapturedEnabledState = true;
-                    toggle.Enabled = false;
+                    await ActivityLogService.RunBackgroundOperation(
+                        () => Utilities.RestoreRemainingToggleResources(),
+                        "Restore original Windows resource states");
+
+                    if (scope.HasFailure)
+                        RestoreTogglePreference(toggle, e, e.PreviousChecked);
                 }
 
-                await scope.WaitForPendingOperationsAsync();
-
-                // Reset helpers can restore registry/service/task state asynchronously. Do not
-                // decide whether the OFF transition succeeded until that work has finished.
-                // Run the baseline reconciliation even after a partial helper failure so already
-                // restored resources are skipped and remaining safe resources still get restored.
-                if (isResetTransition)
-                {
-                    Task restoreTask = ActivityLogService.RunBackgroundOperation(() =>
-                    {
-                        if (!Utilities.RestoreRemainingToggleResources())
-                            ActivityLogService.MarkFailure("Restore original Windows resource states",
-                                "One or more Windows resources could not be restored to their captured original state.");
-                    }, "Restore original Windows resource states");
-
-                    await restoreTask;
-                    await scope.WaitForPendingOperationsAsync();
-                }
-
-                if (hasTransition && (completionException != null || ActivityLogService.HasFailure(scope)))
-                {
-                    RestoreTogglePreference(toggle, e.PreviousChecked);
-                    e.ResultingChecked = e.PreviousChecked;
-                }
+                scope.Complete(e == null ? null : e.Exception, e == null ? (bool?)null : e.ResultingChecked);
+                scopeCompleted = true;
             }
             catch (Exception ex)
             {
                 ActivityLogService.MarkFailure("Toggle completion", ex.Message);
                 Logger.LogError("MainForm.Toggle_ActivityActionCompleted", ex.Message, ex.StackTrace);
-                if (completionException == null) completionException = ex;
+                if (e != null && e.PreviousChecked != e.RequestedChecked)
+                    RestoreTogglePreference(toggle, e, e.PreviousChecked);
 
-                if (hasTransition)
-                {
-                    RestoreTogglePreference(toggle, e.PreviousChecked);
-                    e.ResultingChecked = e.PreviousChecked;
-                }
+                scope.Complete(ex, e == null ? (bool?)null : e.ResultingChecked);
+                scopeCompleted = true;
             }
             finally
             {
                 try
                 {
-                    scope.Complete(completionException, e == null ? (bool?)null : e.ResultingChecked);
+                    if (!scopeCompleted)
+                        scope.Complete(e == null ? null : e.Exception, e == null ? (bool?)null : e.ResultingChecked);
                 }
-                catch (Exception ex)
+                finally
                 {
-                    Logger.LogError("MainForm.Toggle_ActivityActionCompleted | Complete activity", ex.Message, ex.StackTrace);
+                    if (!toggle.IsDisposed && !IsDisposed && !Disposing)
+                        toggle.SetActivityPending(false);
                 }
+            }
 
-                if (hasCapturedEnabledState && !toggle.IsDisposed) toggle.Enabled = wasEnabled;
+            if (toggle.IsDisposed || IsDisposed || Disposing) return;
 
-                TabPage page = toggle.IsDisposed ? null : FindContainingTab(toggle);
-                if (IsTweakAuditPage(page))
-                {
-                    string tweakId;
-                    if (_toggleTweakIds.TryGetValue(toggle, out tweakId))
-                        TweakAuditEngine.InvalidateBaseline(tweakId);
-                }
+            TabPage page = FindContainingTab(toggle);
+            if (IsTweakAuditPage(page))
+            {
+                string tweakId;
+                if (_toggleTweakIds.TryGetValue(toggle, out tweakId))
+                    TweakAuditEngine.InvalidateBaseline(tweakId);
             }
         }
 
-        void RestoreTogglePreference(ToggleCard toggle, bool previousChecked)
+        void RestoreTogglePreference(ToggleCard toggle, ToggleActivityEventArgs e, bool previousState)
         {
-            if (toggle != null && !toggle.IsDisposed)
-                toggle.SetToggleCheckedSilently(previousChecked);
+            if (!toggle.IsDisposed && !IsDisposed && !Disposing)
+                toggle.SetToggleCheckedSilently(previousState);
+            e.ResultingChecked = previousState;
 
             Action<bool> updateOption;
             if (!_toggleOptionSetters.TryGetValue(toggle, out updateOption) || OptionsHelper.CurrentOptions == null)
@@ -421,17 +386,13 @@ namespace Optimizer {
 
             try
             {
-                updateOption(previousChecked);
+                updateOption(previousState);
                 if (!OptionsHelper.SaveSettings())
-                {
-                    const string message = "The previous toggle preference could not be persisted after the Windows operation failed.";
-                    Logger.LogWarning("MainForm.RestoreTogglePreference", message);
-                    ActivityLogService.MarkFailure("Saved toggle preference", message);
-                }
+                    Logger.LogWarning("MainForm.Toggle_ActivityActionCompleted", "The failed operation's previous toggle preference could not be persisted.");
             }
             catch (Exception ex)
             {
-                Logger.LogError("MainForm.RestoreTogglePreference", ex.Message, ex.StackTrace);
+                Logger.LogError("MainForm.Toggle_ActivityActionCompleted", ex.Message, ex.StackTrace);
                 ActivityLogService.MarkFailure("Saved toggle preference", ex.Message);
             }
         }

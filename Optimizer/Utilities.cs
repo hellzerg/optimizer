@@ -173,6 +173,7 @@ namespace Optimizer {
                     object folderObject = null;
                     object taskObject = null;
                     bool taskSucceeded = true;
+                    bool mutationAttempted = false;
 
                     try
                     {
@@ -239,6 +240,7 @@ namespace Optimizer {
                         {
                             try
                             {
+                                mutationAttempted = true;
                                 task.Stop(0);
                                 DateTime stopDeadline = DateTime.UtcNow.AddSeconds(10);
                                 while (Convert.ToInt32(task.State) == 4 && DateTime.UtcNow < stopDeadline)
@@ -268,6 +270,7 @@ namespace Optimizer {
                         {
                             try
                             {
+                                mutationAttempted = true;
                                 task.Enabled = targetEnabled;
                             }
                             catch (Exception ex)
@@ -284,16 +287,32 @@ namespace Optimizer {
                         bool actualExists;
                         bool actualEnabled;
                         string stateReadError;
-                        if (!TryGetScheduledTaskEnabled(taskPath, out actualExists, out actualEnabled, out stateReadError) || !actualExists)
+                        if (!TryGetScheduledTaskEnabled(taskPath, out actualExists, out actualEnabled, out stateReadError))
                         {
                             MarkScheduledTaskFailure(operation, taskPath + " (read-back)",
-                                string.IsNullOrWhiteSpace(stateReadError) ? "The task could not be found after the update." : stateReadError);
+                                string.IsNullOrWhiteSpace(stateReadError) ? "The task state could not be read after the update." : stateReadError);
                             taskSucceeded = false;
                             succeeded = false;
-                            if (enableWriteAttempted)
+                            if (mutationAttempted)
                             {
                                 ActivityLogService.MarkNonRestorable("Scheduled task enabled-state verification", taskPath,
                                     "Task Scheduler did not provide a readable post-operation state; a safe rollback could not be established.");
+                            }
+                        }
+                        else if (!actualExists)
+                        {
+                            if (mutationAttempted)
+                            {
+                                MarkScheduledTaskFailure(operation, taskPath + " (read-back)",
+                                    "The task disappeared during the operation after a mutation was attempted; the final state could not be verified.");
+                                taskSucceeded = false;
+                                succeeded = false;
+                                ActivityLogService.MarkNonRestorable("Scheduled task enabled-state verification", taskPath,
+                                    "The task disappeared after a mutation attempt, so the resulting state could not be verified.");
+                            }
+                            else
+                            {
+                                MarkScheduledTaskSkipped(operation, taskPath);
                             }
                         }
                         else
@@ -341,38 +360,22 @@ namespace Optimizer {
                     }
                     catch (COMException ex)
                     {
-                        if (IsScheduledTaskNotFound(ex))
+                        if (IsScheduledTaskNotFound(ex) && !mutationAttempted)
                         {
-                            ActivityValueSnapshot originalTaskState;
-                            ActivityValueSnapshot appliedTaskState;
-                            if (ActivityLogService.TryGetPreviousToggleResourceSnapshot(
-                                ActivityResourceType.ScheduledTask, taskPath, string.Empty, RegistryView.Default.ToString(),
-                                out originalTaskState, out appliedTaskState))
-                            {
-                                MarkScheduledTaskFailure(operation, taskPath,
-                                    "The task disappeared after Optimizer changed it. Its original enabled state cannot be restored because the task no longer exists.");
-                                taskSucceeded = false;
-                                succeeded = false;
-                            }
-                            else
-                            {
-                                // Optional OEM/application tasks may not exist on this machine.
-                                // Their absence is not a failed reset when Optimizer never changed them.
-                                ActivityLogService.RecordAuditObservation(ActivityResourceType.ScheduledTask, taskPath,
-                                    string.Empty, RegistryView.Default.ToString(), new ActivityValueSnapshot
-                                    {
-                                        KeyExists = true,
-                                        Exists = false,
-                                        Kind = "ScheduledTask",
-                                        Data = string.Empty
-                                    });
-                            }
+                            // A task that is absent before any mutation is an optional component, not a failure.
+                            MarkScheduledTaskSkipped(operation, taskPath);
                         }
                         else
                         {
-                            MarkScheduledTaskFailure(operation, taskPath, ex.Message);
+                            MarkScheduledTaskFailure(operation, taskPath,
+                                IsScheduledTaskNotFound(ex)
+                                    ? "The task disappeared after a mutation was attempted; its resulting state could not be verified."
+                                    : ex.Message);
                             taskSucceeded = false;
                             succeeded = false;
+                            if (IsScheduledTaskNotFound(ex))
+                                ActivityLogService.MarkNonRestorable("Scheduled task state verification", taskPath,
+                                    "The task disappeared after a mutation attempt, so the resulting state could not be verified.");
                         }
                     }
                     catch (Exception ex)
@@ -430,6 +433,7 @@ namespace Optimizer {
                     string taskName = taskPath.Substring(separator + 1);
                     object folderObject = null;
                     object taskObject = null;
+                    bool deletionAttempted = false;
                     try
                     {
                         if (!folders.TryGetValue(folderPath, out folderObject))
@@ -440,6 +444,7 @@ namespace Optimizer {
 
                         dynamic folder = folderObject;
                         taskObject = folder.GetTask(taskName);
+                        deletionAttempted = true;
                         folder.DeleteTask(taskName, 0);
 
                         bool remainingExists;
@@ -464,16 +469,34 @@ namespace Optimizer {
                     }
                     catch (COMException ex)
                     {
-                        if (IsScheduledTaskNotFound(ex))
+                        if (IsScheduledTaskNotFound(ex) && !deletionAttempted)
                         {
-                            ActivityLogService.RecordAuditObservation(ActivityResourceType.ScheduledTask, taskPath,
-                                string.Empty, RegistryView.Default.ToString(), new ActivityValueSnapshot
-                                {
-                                    KeyExists = true,
-                                    Exists = false,
-                                    Kind = "ScheduledTask",
-                                    Data = string.Empty
-                                });
+                            MarkScheduledTaskSkipped(operation, taskPath);
+                        }
+                        else if (IsScheduledTaskNotFound(ex))
+                        {
+                            bool remainingExists;
+                            bool remainingEnabled;
+                            string inspectionError;
+                            if (TryGetScheduledTaskEnabled(taskPath, out remainingExists, out remainingEnabled, out inspectionError) && !remainingExists)
+                            {
+                                if (ActivityLogService.IsRecording)
+                                    ActivityLogService.MarkNonRestorable("Scheduled task deletion", taskPath,
+                                        "The task was deleted, but its definition is not backed up by Optimizer and cannot be restored automatically.");
+                                ActivityLogService.RecordAuditObservation(ActivityResourceType.ScheduledTask, taskPath,
+                                    string.Empty, RegistryView.Default.ToString(), new ActivityValueSnapshot
+                                    {
+                                        KeyExists = true,
+                                        Exists = false,
+                                        Kind = "ScheduledTask",
+                                        Data = string.Empty
+                                    });
+                            }
+                            else
+                            {
+                                MarkScheduledTaskFailure(operation, taskPath,
+                                    string.IsNullOrWhiteSpace(inspectionError) ? "The task deletion could not be verified." : inspectionError);
+                            }
                         }
                         else
                             MarkScheduledTaskFailure(operation, taskPath, ex.Message);
@@ -496,6 +519,98 @@ namespace Optimizer {
             {
                 foreach (object folder in folders.Values) ReleaseComObject(folder);
                 ReleaseComObject(serviceObject);
+            }
+        }
+
+        /// <summary>Inspects the known per-user and machine-wide OneDrive sync-client executable locations.</summary>
+        /// <remarks>A successful result with <paramref name="installed"/> set to false means the client is absent; inspection errors are returned separately.</remarks>
+        internal static bool TryGetOneDriveInstallationState(out bool installed, out string error)
+        {
+            installed = false;
+            error = null;
+
+            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            if (string.IsNullOrWhiteSpace(localAppData) || string.IsNullOrWhiteSpace(programFiles) ||
+                (Environment.Is64BitOperatingSystem && string.IsNullOrWhiteSpace(programFilesX86)))
+            {
+                error = "OneDrive installation locations could not be resolved reliably.";
+                return false;
+            }
+
+            List<string> candidates = new List<string>();
+            string userInstallPath = Path.Combine(localAppData, "Microsoft", "OneDrive");
+            bool userInstallPathExists;
+            if (!TryGetFileSystemPathExists(userInstallPath, true, out userInstallPathExists, out error))
+                return false;
+
+            if (userInstallPathExists)
+            {
+                candidates.Add(Path.Combine(userInstallPath, "OneDrive.exe"));
+                try
+                {
+                    foreach (string versionDirectory in Directory.GetDirectories(userInstallPath, "*", SearchOption.TopDirectoryOnly))
+                        candidates.Add(Path.Combine(versionDirectory, "OneDrive.exe"));
+                }
+                catch (Exception ex)
+                {
+                    error = "OneDrive version directories could not be enumerated. " + ex.Message;
+                    return false;
+                }
+            }
+
+            candidates.Add(Path.Combine(programFiles, "Microsoft OneDrive", "OneDrive.exe"));
+            if (!string.IsNullOrWhiteSpace(programFilesX86))
+                candidates.Add(Path.Combine(programFilesX86, "Microsoft OneDrive", "OneDrive.exe"));
+
+            HashSet<string> inspectedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string candidate in candidates)
+            {
+                if (!inspectedPaths.Add(candidate)) continue;
+
+                bool exists;
+                if (!TryGetFileSystemPathExists(candidate, false, out exists, out error))
+                    return false;
+
+                if (exists)
+                {
+                    installed = true;
+                    return true;
+                }
+            }
+
+            return true;
+        }
+
+        static bool TryGetFileSystemPathExists(string path, bool expectDirectory, out bool exists, out string error)
+        {
+            exists = false;
+            error = null;
+            try
+            {
+                FileAttributes attributes = File.GetAttributes(path);
+                bool isDirectory = (attributes & FileAttributes.Directory) == FileAttributes.Directory;
+                exists = isDirectory == expectDirectory;
+                return true;
+            }
+            catch (FileNotFoundException)
+            {
+                return true;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return true;
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
             }
         }
 
@@ -595,32 +710,24 @@ namespace Optimizer {
                 ReleaseComObject(serviceObject);
             }
 
-            string writeError = error;
+            if (!writeSucceeded) return false;
+
             bool exists;
             bool actualEnabled;
-            string readError;
-            if (TryGetScheduledTaskEnabled(taskPath, out exists, out actualEnabled, out readError) && exists)
+            if (!TryGetScheduledTaskEnabled(taskPath, out exists, out actualEnabled, out error) || !exists)
             {
-                // COM may report an error after Task Scheduler has already applied the state.
-                // The observed state, not the setter return value, determines semantic success.
-                if (actualEnabled == enabled)
-                {
-                    error = null;
-                    return true;
-                }
-
-                error = "Task Scheduler did not retain the requested enabled state after the update.";
-                if (!string.IsNullOrWhiteSpace(writeError)) error += " Setter error: " + writeError;
+                if (string.IsNullOrWhiteSpace(error))
+                    error = "The task could not be found after its enabled state was updated.";
                 return false;
             }
 
-            error = !string.IsNullOrWhiteSpace(readError)
-                ? readError
-                : "The task could not be found or inspected after its enabled state was updated.";
-            if (!string.IsNullOrWhiteSpace(writeError)) error += " Setter error: " + writeError;
-            if (!writeSucceeded && string.IsNullOrWhiteSpace(writeError))
-                error = "Task Scheduler did not confirm the requested enabled state.";
-            return false;
+            if (actualEnabled != enabled)
+            {
+                error = "Task Scheduler did not retain the requested enabled state after the update.";
+                return false;
+            }
+
+            return true;
         }
 
         static bool TryRollbackScheduledTaskEnabled(string taskPath, bool previousEnabled,
@@ -637,39 +744,20 @@ namespace Optimizer {
                 return false;
             }
 
-            string setterError;
-            TrySetScheduledTaskEnabled(taskPath, previousEnabled, out setterError);
-
-            // A setter error is not conclusive: Task Scheduler can complete the mutation before
-            // its COM call reports failure. Independently inspect the resulting state.
+            if (!TrySetScheduledTaskEnabled(taskPath, previousEnabled, out error)) return false;
             bool verifiedExists;
             bool verifiedEnabled;
-            string verificationError;
-            if (!TryGetScheduledTaskEnabled(taskPath, out verifiedExists, out verifiedEnabled, out verificationError) || !verifiedExists)
+            if (!TryGetScheduledTaskEnabled(taskPath, out verifiedExists, out verifiedEnabled, out error) || !verifiedExists)
             {
-                error = !string.IsNullOrWhiteSpace(verificationError)
-                    ? verificationError
-                    : "The task could not be inspected after rollback.";
-                if (!string.IsNullOrWhiteSpace(setterError)) error += " Setter error: " + setterError;
+                if (string.IsNullOrWhiteSpace(error)) error = "The task could not be inspected after rollback.";
                 return false;
             }
-
-            if (verifiedEnabled == previousEnabled)
+            if (verifiedEnabled != previousEnabled)
             {
-                error = null;
-                return true;
-            }
-
-            if (verifiedEnabled != expectedCurrentEnabled)
-            {
-                error = "The task's enabled state changed again during rollback; the unexpected state was left untouched.";
+                error = "Task Scheduler did not retain the pre-operation enabled state after rollback.";
                 return false;
             }
-
-            error = !string.IsNullOrWhiteSpace(setterError)
-                ? setterError
-                : "Task Scheduler did not retain the pre-operation enabled state after rollback.";
-            return false;
+            return true;
         }
 
         static ActivityValueSnapshot CreateScheduledTaskSnapshot(bool enabled)
@@ -704,6 +792,42 @@ namespace Optimizer {
                    string.Equals(state, ServiceControllerStatus.Paused.ToString(), StringComparison.OrdinalIgnoreCase);
         }
 
+        static bool TryCaptureStableServiceState(string operation, string serviceName, out string state)
+        {
+            state = ActivityLogService.CaptureServiceState(serviceName);
+            if (state == null)
+            {
+                bool installed;
+                string inspectionError;
+                if (!ActivityLogService.TryIsServiceInstalled(serviceName, out installed, out inspectionError))
+                {
+                    ActivityLogService.MarkFailure("Inspect service state", serviceName +
+                        ": the service could not be checked in the Service Control Manager. No change was attempted. " + inspectionError);
+                    return false;
+                }
+
+                if (!installed)
+                {
+                    ActivityLogService.RecordSkippedResource(operation, ActivityResourceType.ServiceStatus, serviceName,
+                        "Service was not found; skipped. No change was required.");
+                    return true;
+                }
+
+                ActivityLogService.MarkFailure("Inspect service state", serviceName +
+                    ": the service is installed, but its runtime state could not be read. No change was attempted.");
+                return false;
+            }
+
+            if (!IsStableServiceRuntimeState(state))
+            {
+                ActivityLogService.MarkFailure("Inspect service state", serviceName + ": the service is currently in the transitional '" +
+                    state + "' state. No change was attempted.");
+                return false;
+            }
+
+            return true;
+        }
+
         static bool TryRollbackServiceRuntimeState(string serviceName, string previousState,
             string expectedOperationState, out string error)
         {
@@ -732,29 +856,22 @@ namespace Optimizer {
                 return false;
             }
 
-            Exception operationException = null;
             try
             {
                 SetServiceRuntimeState(serviceName, previousState);
+                string restored = ActivityLogService.CaptureServiceState(serviceName);
+                if (!string.Equals(restored, previousState, StringComparison.OrdinalIgnoreCase))
+                {
+                    error = "The service did not return to its original runtime state.";
+                    return false;
+                }
+                return true;
             }
             catch (Exception ex)
             {
-                // WaitForStatus can time out after the SCM has completed the transition.
-                // Verify the real state independently before deciding whether rollback failed.
-                operationException = ex;
+                error = ex.Message;
+                return false;
             }
-
-            string restored = ActivityLogService.CaptureServiceState(serviceName);
-            if (string.Equals(restored, previousState, StringComparison.OrdinalIgnoreCase))
-            {
-                error = null;
-                return true;
-            }
-
-            error = "The service did not return to its original runtime state." +
-                (string.IsNullOrWhiteSpace(restored) ? " The resulting state could not be inspected." : " Observed state: " + restored + ".");
-            if (operationException != null) error += " Transition error: " + operationException.Message;
-            return false;
         }
 
         internal static bool RestoreServiceStateFromPreviousToggle(string serviceName)
@@ -784,29 +901,14 @@ namespace Optimizer {
                 throw new InvalidOperationException("The service changed outside Optimizer and was not overwritten: " + serviceName);
             }
 
-            Exception operationException = null;
-            try
-            {
-                SetServiceRuntimeState(serviceName, originalState);
-            }
-            catch (Exception ex)
-            {
-                operationException = ex;
-            }
-
-            // The service controller can time out after Windows has completed the transition.
-            // StopService/StartService journal the final state in their finally blocks, so this
-            // helper only determines success from a fresh readback and avoids duplicate entries.
+            SetServiceRuntimeState(serviceName, originalState);
             string restored = ActivityLogService.CaptureServiceState(serviceName);
-            if (string.Equals(restored, originalState, StringComparison.OrdinalIgnoreCase))
-                return true;
-
-            ActivityLogService.MarkFailure("Reset service state", serviceName,
-                "Windows did not retain the original service state." +
-                (string.IsNullOrWhiteSpace(restored) ? " The resulting state could not be inspected." : " Observed state: " + restored + "."));
-            throw new InvalidOperationException("The original service state could not be restored: " + serviceName +
-                (string.IsNullOrWhiteSpace(restored) ? ". The resulting state could not be inspected." : ". Observed state: " + restored + "."),
-                operationException);
+            if (!string.Equals(restored, originalState, StringComparison.OrdinalIgnoreCase))
+            {
+                ActivityLogService.MarkFailure("Reset service state", serviceName, "Windows did not retain the original service state.");
+                throw new InvalidOperationException("The original service state could not be restored: " + serviceName);
+            }
+            return true;
         }
 
         static void SetServiceRuntimeState(string serviceName, string stateName)
@@ -909,6 +1011,22 @@ namespace Optimizer {
                             baseline.ResourceName, baseline.ValueName, baseline.RegistryView);
                         if (current == null)
                             throw new InvalidOperationException("The current registry value could not be inspected.");
+
+                        string serviceName;
+                        if (ActivityLogService.TryGetServiceNameFromRegistryPath(baseline.ResourceName, out serviceName))
+                        {
+                            bool serviceInstalled;
+                            string serviceInspectionError;
+                            if (!ActivityLogService.TryIsServiceOrDriverInstalled(serviceName, out serviceInstalled, out serviceInspectionError))
+                                throw new InvalidOperationException("The service or driver installation state could not be verified for " + serviceName + ". " + serviceInspectionError);
+                            if (!serviceInstalled)
+                            {
+                                ActivityLogService.RecordSkippedResource("Reset service registry settings", ActivityResourceType.ServiceStatus,
+                                    serviceName, "Service was not found; registry restoration was skipped. No change was required.");
+                                continue;
+                            }
+                        }
+
                         if (ActivityRegistry.IsRestoredRegistryValue(current, baseline.PreviousState)) continue;
                         if (!ActivityLogService.ValueEquals(current, baseline.ExpectedState) ||
                             !ActivityRegistry.RestoreValue(baseline.ResourceName, baseline.ValueName,
@@ -925,9 +1043,15 @@ namespace Optimizer {
                         bool exists;
                         bool enabled;
                         string error;
-                        if (!TryGetScheduledTaskEnabled(baseline.ResourceName, out exists, out enabled, out error) || !exists)
+                        if (!TryGetScheduledTaskEnabled(baseline.ResourceName, out exists, out enabled, out error))
                             throw new InvalidOperationException(string.IsNullOrWhiteSpace(error) ?
-                                "The scheduled task is no longer available." : error);
+                                "The scheduled task state could not be inspected." : error);
+                        if (!exists)
+                        {
+                            ActivityLogService.RecordSkippedResource("Reset scheduled task", ActivityResourceType.ScheduledTask,
+                                baseline.ResourceName, "Scheduled task was not found; reset was skipped. No change was required.");
+                            continue;
+                        }
 
                         ActivityValueSnapshot current = CreateScheduledTaskSnapshot(enabled);
                         if (ActivityLogService.ValueEquals(current, baseline.PreviousState)) continue;
@@ -935,47 +1059,19 @@ namespace Optimizer {
                             throw new InvalidOperationException("The task enabled state changed outside Optimizer.");
 
                         bool targetEnabled;
-                        if (!TryParseScheduledTaskEnabled(baseline.PreviousState, out targetEnabled))
-                            throw new InvalidOperationException("The captured original task state is invalid.");
+                        if (!TryParseScheduledTaskEnabled(baseline.PreviousState, out targetEnabled) ||
+                            !TrySetScheduledTaskEnabled(baseline.ResourceName, targetEnabled, out error))
+                            throw new InvalidOperationException(string.IsNullOrWhiteSpace(error) ?
+                                "The original enabled state could not be restored." : error);
 
-                        // Task Scheduler can apply a state change even when its COM call reports
-                        // an error. Read back and journal the observed state before deciding
-                        // whether the reset succeeded.
-                        bool setSucceeded = false;
-                        string setError = null;
-                        Exception setException = null;
-                        bool verifiedExists = false;
-                        bool verifiedEnabled = false;
-                        bool stateVerified = false;
-                        try
-                        {
-                            setSucceeded = TrySetScheduledTaskEnabled(baseline.ResourceName, targetEnabled, out setError);
-                        }
-                        catch (Exception ex)
-                        {
-                            setException = ex;
-                            setError = ex.Message;
-                        }
-                        finally
-                        {
-                            stateVerified = TryGetScheduledTaskEnabled(baseline.ResourceName,
-                                out verifiedExists, out verifiedEnabled, out error) && verifiedExists;
-                            if (stateVerified)
-                                ActivityLogService.RecordScheduledTaskChange(baseline.ResourceName, enabled, verifiedEnabled);
-                            else
-                                ActivityLogService.MarkNonRestorable("Scheduled task restoration", baseline.ResourceName,
-                                    "The resulting task enabled state could not be observed after the reset attempt.");
-                        }
+                        bool verifiedExists;
+                        bool verifiedEnabled;
+                        if (!TryGetScheduledTaskEnabled(baseline.ResourceName, out verifiedExists, out verifiedEnabled, out error) ||
+                            !verifiedExists || verifiedEnabled != targetEnabled)
+                            throw new InvalidOperationException(string.IsNullOrWhiteSpace(error) ?
+                                "The restored task state could not be verified." : error);
 
-                        if (!stateVerified || verifiedEnabled != targetEnabled)
-                        {
-                            string details = setException != null ? setException.Message :
-                                (!string.IsNullOrWhiteSpace(error) ? error :
-                                    (!string.IsNullOrWhiteSpace(setError) ? setError :
-                                        (setSucceeded ? "The restored task state did not match the captured original state." :
-                                            "The task update reported failure and the original enabled state was not observed.")));
-                            throw new InvalidOperationException(details, setException);
-                        }
+                        ActivityLogService.RecordScheduledTaskChange(baseline.ResourceName, enabled, verifiedEnabled);
                     }
                     else if (baseline.ResourceType == ActivityResourceType.BootConfigurationValue)
                     {
@@ -985,36 +1081,12 @@ namespace Optimizer {
                         if (ActivityLogService.ValueEquals(current, baseline.PreviousState)) continue;
                         if (!ActivityLogService.ValueEquals(current, baseline.ExpectedState))
                             throw new InvalidOperationException("The BCD value changed outside Optimizer.");
-
-                        ActivityValueSnapshot restored = null;
-                        bool setSucceeded = false;
-                        Exception setException = null;
-                        try
-                        {
-                            setSucceeded = TrySetBcdConfigurationValue(baseline.ValueName, baseline.PreviousState);
-                        }
-                        catch (Exception ex)
-                        {
-                            setException = ex;
-                        }
-                        finally
-                        {
-                            // bcdedit may change the store before reporting a process failure.
-                            // Capture the final value regardless of the command result.
-                            restored = CaptureBcdConfigurationValue(baseline.ValueName);
-                            ActivityLogService.RecordBootConfigurationValueChange(baseline.ValueName, current, restored);
-                            if (restored == null || !ActivityLogService.ValueEquals(restored, current))
-                                ActivityLogService.MarkRestartRequired();
-                        }
-
+                        if (!TrySetBcdConfigurationValue(baseline.ValueName, baseline.PreviousState))
+                            throw new InvalidOperationException("The original BCD value could not be restored and verified.");
+                        ActivityValueSnapshot restored = CaptureBcdConfigurationValue(baseline.ValueName);
                         if (restored == null || !ActivityLogService.ValueEquals(restored, baseline.PreviousState))
-                        {
-                            string details = setException != null ? setException.Message :
-                                (!setSucceeded ? "The BCD update reported failure and the original value was not observed." :
-                                    "The resulting BCD value did not match the captured original state.");
-                            throw new InvalidOperationException(details);
-                        }
-
+                            throw new InvalidOperationException("The restored BCD value did not match its original state.");
+                        ActivityLogService.RecordBootConfigurationValueChange(baseline.ValueName, current, restored);
                         ActivityLogService.MarkRestartRequired();
                     }
                 }
@@ -1083,35 +1155,24 @@ namespace Optimizer {
         static bool RestoreServiceResource(string serviceName, ActivityValueSnapshot original, ActivityValueSnapshot expected)
         {
             string current = ActivityLogService.CaptureServiceState(serviceName);
-            if (current == null) return false;
+            if (current == null)
+            {
+                bool installed;
+                string inspectionError;
+                if (ActivityLogService.TryIsServiceInstalled(serviceName, out installed, out inspectionError) && !installed)
+                {
+                    ActivityLogService.RecordSkippedResource("Reset service", ActivityResourceType.ServiceStatus,
+                        serviceName, "Service was not found; reset was skipped. No change was required.");
+                    return true;
+                }
+                return false;
+            }
             if (string.Equals(current, original == null ? null : original.Data, StringComparison.OrdinalIgnoreCase)) return true;
             if (!string.Equals(current, expected == null ? null : expected.Data, StringComparison.OrdinalIgnoreCase)) return false;
-
-            string restored = null;
-            Exception operationException = null;
-            try
-            {
-                SetServiceRuntimeState(serviceName, original.Data);
-            }
-            catch (Exception ex)
-            {
-                operationException = ex;
-            }
-            finally
-            {
-                // Service-control operations can change Windows state and then time out or throw.
-                // Always record the observed post-attempt state so partial resets are auditable.
-                restored = ActivityLogService.CaptureServiceState(serviceName);
-                ActivityLogService.RecordServiceChange(serviceName, current, restored);
-            }
-
-            if (string.Equals(restored, original.Data, StringComparison.OrdinalIgnoreCase)) return true;
-            if (operationException != null)
-                throw new InvalidOperationException("The service reset failed and the original state was not observed: " + serviceName +
-                    (string.IsNullOrWhiteSpace(restored) ? ". The resulting service state could not be inspected." : ". Observed state: " + restored + "."),
-                    operationException);
-
-            return false;
+            SetServiceRuntimeState(serviceName, original.Data);
+            string restored = ActivityLogService.CaptureServiceState(serviceName);
+            ActivityLogService.RecordServiceChange(serviceName, current, restored);
+            return string.Equals(restored, original.Data, StringComparison.OrdinalIgnoreCase);
         }
 
         private static string NormalizeScheduledTaskPath(string taskPath)
@@ -1126,6 +1187,12 @@ namespace Optimizer {
             return exception.ErrorCode == unchecked((int)0x80070002) ||
                 exception.ErrorCode == unchecked((int)0x80070003) ||
                 exception.ErrorCode == unchecked((int)0x8004130F);
+        }
+
+        private static void MarkScheduledTaskSkipped(string operation, string taskPath)
+        {
+            ActivityLogService.RecordSkippedResource(operation, ActivityResourceType.ScheduledTask, taskPath,
+                "Scheduled task was not found; skipped. No change was required.");
         }
 
         private static void MarkScheduledTaskFailure(string operation, string resource, string message)
@@ -1563,23 +1630,101 @@ namespace Optimizer {
                 return false;
             }
 
-            bool restoreReportedSuccess = ActivityRegistry.RestoreValue(keyPath, valueName, beforeState,
-                RegistryView.Default.ToString(), expectedAfterState);
-
-            // RestoreValue normally performs its own verification, but an independent readback is
-            // needed when a later handle/flush error makes the helper report failure after mutation.
-            ActivityValueSnapshot restored = ActivityRegistry.CaptureValue(keyPath, valueName, RegistryView.Default.ToString());
-            if (restored != null && ActivityLogService.ValueEquals(restored, beforeState))
+            if (!ActivityRegistry.RestoreValue(keyPath, valueName, beforeState,
+                RegistryView.Default.ToString(), expectedAfterState))
             {
-                error = null;
+                error = "The pre-operation registry state could not be restored.";
+                return false;
+            }
+
+            ActivityValueSnapshot restored = ActivityRegistry.CaptureValue(keyPath, valueName, RegistryView.Default.ToString());
+            if (restored == null || !ActivityLogService.ValueEquals(restored, beforeState))
+            {
+                error = "The registry state did not match its pre-operation value after rollback.";
+                return false;
+            }
+            return true;
+        }
+
+        internal static bool TrySetServiceRegistryValue(string operation, string serviceName,
+            string subKeyPath, string valueName, object value, RegistryValueKind valueKind)
+        {
+            if (string.IsNullOrWhiteSpace(serviceName) || string.IsNullOrWhiteSpace(valueName) ||
+                (!string.IsNullOrWhiteSpace(subKeyPath) && subKeyPath.Split('\\').Any(segment =>
+                    string.Equals(segment, ".", StringComparison.Ordinal) ||
+                    string.Equals(segment, "..", StringComparison.Ordinal))))
+            {
+                string message = "The service name, registry value name, or subkey path is invalid.";
+                ActivityLogService.MarkFailure(operation, message);
+                return false;
+            }
+
+            bool installed;
+            string inspectionError;
+            if (!ActivityLogService.TryIsServiceInstalled(serviceName, out installed, out inspectionError))
+            {
+                ActivityLogService.MarkFailure(operation, serviceName +
+                    ": service installation could not be verified. No registry change was attempted. " + inspectionError);
+                return false;
+            }
+            if (!installed)
+            {
+                ActivityLogService.RecordSkippedResource(operation, ActivityResourceType.ServiceStatus,
+                    serviceName, "Service was not found; registry change was skipped. No change was required.");
                 return true;
             }
 
-            error = restored == null
-                ? "The resulting registry state could not be inspected after rollback."
-                : "The registry state did not match its pre-operation value after rollback.";
-            if (!restoreReportedSuccess) error += " The registry restore operation reported failure.";
-            return false;
+            string normalizedSubKey = string.IsNullOrWhiteSpace(subKeyPath) ? string.Empty : "\\" + subKeyPath.Trim('\\');
+            string serviceRegistryPath = @"SYSTEM\CurrentControlSet\Services\" + serviceName;
+            string registryPath = serviceRegistryPath + normalizedSubKey;
+            try
+            {
+                using (RegistryKey serviceKey = Registry.LocalMachine.OpenSubKey(serviceRegistryPath, false))
+                {
+                    if (serviceKey == null)
+                        throw new InvalidOperationException("The service registry key is missing although the service is installed: " + serviceName);
+                }
+
+                ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\" + registryPath, valueName, value, valueKind);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                LogRegistryOperationFailure("Utilities.TrySetServiceRegistryValue", registryPath + "\\" + valueName, ex);
+                return false;
+            }
+        }
+
+        internal static bool TryDeleteServiceRegistryValue(string operation, string serviceName,
+            string subKeyPath, string valueName)
+        {
+            if (string.IsNullOrWhiteSpace(serviceName) || string.IsNullOrWhiteSpace(valueName) ||
+                (!string.IsNullOrWhiteSpace(subKeyPath) && subKeyPath.Split('\\').Any(segment =>
+                    string.Equals(segment, ".", StringComparison.Ordinal) ||
+                    string.Equals(segment, "..", StringComparison.Ordinal))))
+            {
+                ActivityLogService.MarkFailure(operation, "The service name, registry value name, or subkey path is invalid.");
+                return false;
+            }
+
+            bool installed;
+            string inspectionError;
+            if (!ActivityLogService.TryIsServiceInstalled(serviceName, out installed, out inspectionError))
+            {
+                ActivityLogService.MarkFailure(operation, serviceName +
+                    ": service installation could not be verified. No registry change was attempted. " + inspectionError);
+                return false;
+            }
+            if (!installed)
+            {
+                ActivityLogService.RecordSkippedResource(operation, ActivityResourceType.ServiceStatus,
+                    serviceName, "Service was not found; registry change was skipped. No change was required.");
+                return true;
+            }
+
+            string normalizedSubKey = string.IsNullOrWhiteSpace(subKeyPath) ? string.Empty : "\\" + subKeyPath.Trim('\\');
+            return TryDeleteRegistryValue(true,
+                @"SYSTEM\CurrentControlSet\Services\" + serviceName + normalizedSubKey, valueName);
         }
 
         internal static bool TrySetServiceStartupType(string serviceName, int startupType)
@@ -1589,6 +1734,21 @@ namespace Optimizer {
                 if (ActivityLogService.IsRecording)
                     ActivityLogService.MarkFailure("Service startup type", "The service name or requested startup type is invalid.");
                 return false;
+            }
+
+            bool serviceInstalled;
+            string serviceInspectionError;
+            if (!ActivityLogService.TryIsServiceInstalled(serviceName, out serviceInstalled, out serviceInspectionError))
+            {
+                ActivityLogService.MarkFailure("Inspect service state", serviceName +
+                    ": installation could not be verified. The startup type was not changed. " + serviceInspectionError);
+                return false;
+            }
+            if (!serviceInstalled)
+            {
+                ActivityLogService.RecordSkippedResource("Set service startup type", ActivityResourceType.ServiceStatus,
+                    serviceName, "Service was not found; startup-type change was skipped. No change was required.");
+                return true;
             }
 
             string serviceKeyPath = @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\" + serviceName;
@@ -1601,7 +1761,19 @@ namespace Optimizer {
                     RegistryRights.SetValue))
                 {
                     if (serviceKey == null)
-                        throw new InvalidOperationException("The service registry key could not be opened: " + serviceName);
+                    {
+                        bool stillInstalled;
+                        string recheckError;
+                        if (!ActivityLogService.TryIsServiceInstalled(serviceName, out stillInstalled, out recheckError))
+                            throw new InvalidOperationException("The service registry key could not be opened and service presence could not be verified: " + recheckError);
+                        if (!stillInstalled)
+                        {
+                            ActivityLogService.RecordSkippedResource("Set service startup type", ActivityResourceType.ServiceStatus,
+                                serviceName, "Service was no longer present when its startup type was checked; skipped. No change was required.");
+                            return true;
+                        }
+                        throw new InvalidOperationException("The service registry key could not be opened although the service is installed: " + serviceName);
+                    }
 
                     beforeState = ActivityRegistry.CaptureValue(serviceKey.Name, "Start", RegistryView.Default.ToString());
                     if (beforeState == null)
@@ -1653,13 +1825,9 @@ namespace Optimizer {
         {
             if (string.IsNullOrWhiteSpace(serviceName)) return false;
 
-            string previousState = ActivityLogService.CaptureServiceState(serviceName);
-            if (!IsStableServiceRuntimeState(previousState))
-            {
-                ActivityLogService.MarkFailure("Inspect service state", serviceName +
-                    ": the original service runtime state could not be captured in a stable state. No change was attempted.");
-                return false;
-            }
+            string previousState;
+            if (!TryCaptureStableServiceState("Stop service", serviceName, out previousState)) return false;
+            if (previousState == null) return true; // The service was confirmed absent and recorded as skipped.
 
             try
             {
@@ -1715,13 +1883,9 @@ namespace Optimizer {
         {
             if (string.IsNullOrWhiteSpace(serviceName)) return false;
 
-            string previousState = ActivityLogService.CaptureServiceState(serviceName);
-            if (!IsStableServiceRuntimeState(previousState))
-            {
-                ActivityLogService.MarkFailure("Inspect service state", serviceName +
-                    ": the original service runtime state could not be captured in a stable state. No change was attempted.");
-                return false;
-            }
+            string previousState;
+            if (!TryCaptureStableServiceState("Start service", serviceName, out previousState)) return false;
+            if (previousState == null) return true; // The service was confirmed absent and recorded as skipped.
 
             try
             {
@@ -1890,16 +2054,10 @@ namespace Optimizer {
 
         internal static ProcessExecutionResult RunProcess(string executable, params string[] arguments)
         {
-            return RunProcess(executable, DefaultProcessTimeoutMilliseconds, true, arguments);
+            return RunProcess(executable, DefaultProcessTimeoutMilliseconds, arguments);
         }
 
         internal static ProcessExecutionResult RunProcess(string executable, int timeoutMilliseconds, params string[] arguments)
-        {
-            return RunProcess(executable, timeoutMilliseconds, true, arguments);
-        }
-
-        static ProcessExecutionResult RunProcess(string executable, int timeoutMilliseconds,
-            bool recordActivityFailure, params string[] arguments)
         {
             ProcessExecutionResult result = new ProcessExecutionResult
             {
@@ -1990,7 +2148,7 @@ namespace Optimizer {
                 string failure = result.FailureMessage;
                 Logger.LogError("Utilities.RunProcess | " + Path.GetFileName(executable), failure,
                     result.Exception == null ? result.StandardError : result.Exception.StackTrace);
-                if (recordActivityFailure && ActivityLogService.IsRecording)
+                if (ActivityLogService.IsRecording)
                     ActivityLogService.MarkFailure("External process " + Path.GetFileName(executable), failure);
             }
 
@@ -2320,6 +2478,20 @@ namespace Optimizer {
         internal static void DisableProtectedService(string serviceName)
         {
             if (string.IsNullOrWhiteSpace(serviceName)) return;
+            bool installed;
+            string inspectionError;
+            if (!ActivityLogService.TryIsServiceInstalled(serviceName, out installed, out inspectionError))
+            {
+                ActivityLogService.MarkFailure("Inspect protected service", serviceName +
+                    ": installation could not be verified. No change was attempted. " + inspectionError);
+                return;
+            }
+            if (!installed)
+            {
+                ActivityLogService.RecordSkippedResource("Disable protected service", ActivityResourceType.ServiceStatus,
+                    serviceName, "Service was not found; protected-service change was skipped. No change was required.");
+                return;
+            }
             if (ActivityLogService.IsRecording)
                 ActivityLogService.MarkNonRestorable("Protected service ACL change", serviceName,
                     "This operation modifies registry ownership and access-control entries. Those security descriptors are not captured, so automatic restoration is disabled.");
@@ -2331,10 +2503,14 @@ namespace Optimizer {
                 {
                     if (allServicesKey == null) return;
 
+                    if (allServicesKey == null)
+                        throw new InvalidOperationException("The Windows services registry key could not be opened.");
+
                     allServicesKey.GrantFullControlOnSubKey(serviceName);
                     using (RegistryKey serviceKey = allServicesKey.OpenSubKeyWritable(serviceName))
                     {
-                        if (serviceKey == null) return;
+                        if (serviceKey == null)
+                            throw new InvalidOperationException("The protected service registry key could not be opened: " + serviceName);
 
                         foreach (string subkeyName in serviceKey.GetSubKeyNames())
                         {
@@ -2385,6 +2561,20 @@ namespace Optimizer {
         private static void RestoreProtectedService(string serviceName, int startupType)
         {
             if (string.IsNullOrWhiteSpace(serviceName)) return;
+            bool installed;
+            string inspectionError;
+            if (!ActivityLogService.TryIsServiceInstalled(serviceName, out installed, out inspectionError))
+            {
+                ActivityLogService.MarkFailure("Inspect protected service", serviceName +
+                    ": installation could not be verified. No change was attempted. " + inspectionError);
+                return;
+            }
+            if (!installed)
+            {
+                ActivityLogService.RecordSkippedResource("Restore protected service", ActivityResourceType.ServiceStatus,
+                    serviceName, "Service was not found; protected-service restoration was skipped. No change was required.");
+                return;
+            }
             if (ActivityLogService.IsRecording)
                 ActivityLogService.MarkNonRestorable("Protected service ACL restoration", serviceName,
                     "This operation modifies registry ownership and access-control entries. Those security descriptors are not captured, so automatic restoration is disabled.");
@@ -2397,13 +2587,15 @@ namespace Optimizer {
                     @"SYSTEM\CurrentControlSet\Services",
                     RegistryRights.TakeOwnership | RegistryRights.ChangePermissions | RegistryRights.ReadPermissions))
                 {
-                    if (servicesKey == null) return;
+                    if (servicesKey == null)
+                        throw new InvalidOperationException("The Windows services registry key could not be opened.");
 
                     using (RegistryKey serviceKey = servicesKey.OpenSubKeyWritable(
                         serviceName,
                         RegistryRights.FullControl | RegistryRights.TakeOwnership | RegistryRights.ChangePermissions | RegistryRights.ReadPermissions))
                     {
-                        if (serviceKey == null) return;
+                        if (serviceKey == null)
+                            throw new InvalidOperationException("The protected service registry key could not be opened: " + serviceName);
 
                         ActivityRegistry.SetValue(serviceKey, "Start", startupType, RegistryValueKind.DWord);
                         serviceKey.Flush();
@@ -3054,9 +3246,9 @@ namespace Optimizer {
                 return true;
             }
 
-            TryRollbackBcdValueAfterFailedOperation(
+            bool platformRollback = TryRollbackBcdValueAfterFailedOperation(
                 "useplatformclock", previousPlatformClock, expectedPlatformClock, appliedPlatformClock);
-            TryRollbackBcdValueAfterFailedOperation(
+            bool dynamicTickRollback = TryRollbackBcdValueAfterFailedOperation(
                 "disabledynamictick", previousDynamicTick, expectedDynamicTick, appliedDynamicTick);
 
             ActivityValueSnapshot finalPlatformClock = CaptureBcdConfigurationValue("useplatformclock");
@@ -3075,7 +3267,7 @@ namespace Optimizer {
                 ActivityLogService.MarkRestartRequired();
 
             string rollbackDetails = "The HPET operation did not reach both requested BCD states." +
-                (platformRestored && dynamicTickRestored
+                (platformRollback && dynamicTickRollback && platformRestored && dynamicTickRestored
                     ? " The original BCD values were restored."
                     : " One or more BCD values could not be restored; inspect Activity History for the partial result.");
             if (ActivityLogService.IsRecording)
@@ -3111,11 +3303,7 @@ namespace Optimizer {
         internal static ActivityValueSnapshot CaptureBcdConfigurationValue(string valueName)
         {
             if (string.IsNullOrWhiteSpace(valueName)) return null;
-            // This helper is an observation primitive. Let the caller interpret a failed readback
-            // together with the surrounding mutation result instead of prematurely poisoning the
-            // activity outcome; callers that require this value all handle a null snapshot.
-            ProcessExecutionResult result = RunProcess(SystemToolPath("bcdedit.exe"),
-                DefaultProcessTimeoutMilliseconds, false, "/enum", "{current}");
+            ProcessExecutionResult result = RunProcess(SystemToolPath("bcdedit.exe"), "/enum", "{current}");
             if (!result.Succeeded) return null;
 
             string value = null;
@@ -3152,18 +3340,11 @@ namespace Optimizer {
             if (current == null) return false;
             if (ActivityLogService.ValueEquals(current, targetState)) return true;
 
-            // The caller verifies the resulting BCD value and records the semantic outcome.
-            // Avoid recording the process exit code as an operation failure before readback: bcdedit
-            // can report an error after the store has already reached the requested state.
-            if (targetState.Exists)
-                RunProcess(SystemToolPath("bcdedit.exe"), DefaultProcessTimeoutMilliseconds, false,
-                    "/set", "{current}", valueName, targetState.Data ?? string.Empty);
-            else
-                RunProcess(SystemToolPath("bcdedit.exe"), DefaultProcessTimeoutMilliseconds, false,
-                    "/deletevalue", "{current}", valueName);
+            ProcessExecutionResult result = targetState.Exists
+                ? RunProcess(SystemToolPath("bcdedit.exe"), "/set", "{current}", valueName, targetState.Data ?? string.Empty)
+                : RunProcess(SystemToolPath("bcdedit.exe"), "/deletevalue", "{current}", valueName);
+            if (!result.Succeeded) return false;
 
-            // The process exit status can be misleading if the operation completed before
-            // bcdedit reported a timeout or non-zero exit. The observed BCD store is authoritative.
             ActivityValueSnapshot actual = CaptureBcdConfigurationValue(valueName);
             return actual != null && ActivityLogService.ValueEquals(actual, targetState);
         }
@@ -3183,48 +3364,15 @@ namespace Optimizer {
                     return false;
                 }
 
-                // Legacy non-toggle callers have no per-toggle BCD baseline. Preserve their
-                // documented Windows-default behavior, but judge the outcome by a fresh readback.
+                // Legacy non-toggle callers have no per-toggle BCD baseline. Keep their explicit
+                // Windows-default behavior, but verify the delete operation.
                 ActivityValueSnapshot legacyCurrent = CaptureBcdConfigurationValue(valueName);
-                if (legacyCurrent == null)
-                {
-                    if (ActivityLogService.IsRecording)
-                        ActivityLogService.MarkFailure("Inspect boot configuration", valueName + " could not be inspected before restoration.");
-                    return false;
-                }
-
+                if (legacyCurrent == null) return false;
                 ActivityValueSnapshot windowsDefault = CreateBcdConfigurationSnapshot(false, string.Empty);
                 if (ActivityLogService.ValueEquals(legacyCurrent, windowsDefault)) return true;
-
-                Exception setException = null;
-                try
-                {
-                    TrySetBcdConfigurationValue(valueName, windowsDefault);
-                }
-                catch (Exception ex)
-                {
-                    setException = ex;
-                }
-
-                ActivityValueSnapshot legacyRestored = CaptureBcdConfigurationValue(valueName);
-                if (legacyRestored != null)
-                    ActivityLogService.RecordBootConfigurationValueChange(valueName, legacyCurrent, legacyRestored);
-                else
-                    ActivityLogService.MarkNonRestorable("Boot configuration restoration", valueName,
-                        "The resulting BCD value could not be observed after the restore attempt.");
-
-                if (legacyRestored != null && ActivityLogService.ValueEquals(legacyRestored, windowsDefault))
-                {
-                    if (!ActivityLogService.ValueEquals(legacyCurrent, legacyRestored) && ActivityLogService.IsRecording)
-                        ActivityLogService.MarkRestartRequired();
-                    return true;
-                }
-
-                if (ActivityLogService.IsRecording)
-                    ActivityLogService.MarkFailure("Restore boot configuration", valueName + " could not be returned to its Windows default.");
-                if (setException != null)
-                    Logger.LogError("Utilities.RestoreBcdConfigurationValueFromPreviousToggle", setException.Message, setException.StackTrace);
-                return false;
+                if (!TrySetBcdConfigurationValue(valueName, windowsDefault)) return false;
+                if (ActivityLogService.IsRecording) ActivityLogService.MarkRestartRequired();
+                return true;
             }
 
             ActivityValueSnapshot current = CaptureBcdConfigurationValue(valueName);
@@ -3242,38 +3390,24 @@ namespace Optimizer {
                 return false;
             }
 
-            Exception restoreException = null;
-            try
+            if (!TrySetBcdConfigurationValue(valueName, original))
             {
-                TrySetBcdConfigurationValue(valueName, original);
-            }
-            catch (Exception ex)
-            {
-                restoreException = ex;
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Restore boot configuration", valueName + " could not be restored and verified.");
+                return false;
             }
 
-            // TrySetBcdConfigurationValue also verifies state, but this independent readback is
-            // intentional: its first observation can fail transiently after bcdedit has changed
-            // the store. A later successful observation is authoritative.
             ActivityValueSnapshot restored = CaptureBcdConfigurationValue(valueName);
-            if (restored != null)
-                ActivityLogService.RecordBootConfigurationValueChange(valueName, current, restored);
-            else
-                ActivityLogService.MarkNonRestorable("Boot configuration restoration", valueName,
-                    "The resulting BCD value could not be observed after the restore attempt.");
-
-            if (restored != null && ActivityLogService.ValueEquals(restored, original))
+            if (restored == null || !ActivityLogService.ValueEquals(restored, original))
             {
-                if (!ActivityLogService.ValueEquals(current, restored) && ActivityLogService.IsRecording)
-                    ActivityLogService.MarkRestartRequired();
-                return true;
+                if (ActivityLogService.IsRecording)
+                    ActivityLogService.MarkFailure("Verify boot configuration restoration", valueName + " does not match its original value.");
+                return false;
             }
 
-            if (ActivityLogService.IsRecording)
-                ActivityLogService.MarkFailure("Restore boot configuration", valueName + " could not be restored and verified.");
-            if (restoreException != null)
-                Logger.LogError("Utilities.RestoreBcdConfigurationValueFromPreviousToggle", restoreException.Message, restoreException.StackTrace);
-            return false;
+            ActivityLogService.RecordBootConfigurationValueChange(valueName, current, restored);
+            if (ActivityLogService.IsRecording) ActivityLogService.MarkRestartRequired();
+            return true;
         }
 
         internal static bool RegisterAutoStart()

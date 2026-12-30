@@ -10,8 +10,8 @@ namespace Optimizer {
     public sealed partial class MainForm {
         TabPage powerPlansTab;
         ScrollHost _powerPlanScrollHost;
-        TableLayoutPanel _powerPlanPageLayout;
-        TableLayoutPanel _powerPlanHeader;
+        Panel _powerPlanPageLayout;
+        Panel _powerPlanHeader;
         FluentLabel _powerPlanPageTitle;
         FluentLabel _powerPlanPageDescription;
         CardPanel _powerPlanCard;
@@ -21,17 +21,16 @@ namespace Optimizer {
         FluentLabel _powerPlanDescription;
         FluentLabel _powerPlanStatus;
         FluentLabel _powerPlanEmptyState;
-        TableLayoutPanel _powerPlanOptionsHost;
+        Panel _powerPlanOptionsHost;
         readonly List<PowerPlanOptionView> _powerPlanOptionViews = new List<PowerPlanOptionView>();
         PowerPlanInfo _powerPlanSelectedPlan;
-        bool _powerPlanSelectionChanging;
         FluentButton _powerPlanApplyButton;
         FluentButton _powerPlanRefreshButton;
         CardPanel _powerPlanUltimateCard;
-        TableLayoutPanel _powerPlanUltimateContent;
+        Panel _powerPlanUltimateContent;
         FluentLabel _powerPlanUltimateTitle;
-        FluentLabel _powerPlanUltimateDescription;
         FluentLabel _powerPlanUltimateStatus;
+        string _powerPlanUltimateDescription;
         FluentButton _powerPlanAddUltimateButton;
         UltimatePerformanceSupportInfo _powerPlanUltimateSupport;
         string _powerPlanUltimateCreationNotice;
@@ -42,6 +41,7 @@ namespace Optimizer {
         bool _powerPlanCreatingUltimate;
         bool _powerPlanDiscoverySucceeded;
         bool _powerPlanUltimateAvailable;
+        bool _powerPlanLayoutInProgress;
 
         static FluentLabel CreatePowerPlanLabel(string name, float size, Typography.Weight weight, LabelTone tone)
         {
@@ -151,45 +151,44 @@ namespace Optimizer {
             };
             powerPlansTab.Controls.Add(_powerPlanScrollHost);
 
-            // The page has a single geometry owner. Its width tracks the viewport, while its
-            // height is the sum of compact, explicit rows. Vertical scrolling is only enabled
-            // when the measured content is taller than the tab viewport.
-            _powerPlanPageLayout = new TableLayoutPanel
+            // A plain page panel owns the complete content bounds. Its height is measured
+            // from the actual child controls and assigned to ScrollHost.AutoScrollMinSize.
+            // Avoid TableLayoutPanel's fixed row allocation here: it can clip children when
+            // the list grows after asynchronous plan discovery.
+            _powerPlanScrollHost.AutoScroll = true;
+            _powerPlanPageLayout = new Panel
             {
                 Name = "powerPlanPageLayout",
                 Location = Point.Empty,
                 Size = new Size(Math.Max(1, _powerPlanScrollHost.ClientSize.Width), Draw.SI(300)),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                ColumnCount = 1,
-                RowCount = 5,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left,
                 AutoSize = false,
                 Margin = Padding.Empty,
                 Padding = new Padding(Draw.SI(16), Draw.SI(10), Draw.SI(16), Draw.SI(10)),
-                BackColor = Color.Transparent,
-                GrowStyle = TableLayoutPanelGrowStyle.FixedSize
+                BackColor = Color.Transparent
             };
-            _powerPlanPageLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            _powerPlanPageLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(50)));
-            _powerPlanPageLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(8)));
-            _powerPlanPageLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(160)));
-            _powerPlanPageLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(0)));
-            _powerPlanPageLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(0)));
             _powerPlanScrollHost.Controls.Add(_powerPlanPageLayout);
             _powerPlanScrollHost.ClientSizeChanged += PowerPlanScrollHost_ClientSizeChanged;
 
-            _powerPlanHeader = CreatePowerPlanTable("powerPlanHeader", 1, 2);
-            _powerPlanHeader.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(32)));
-            _powerPlanHeader.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(18)));
+            _powerPlanHeader = new Panel
+            {
+                Name = "powerPlanHeader",
+                Dock = DockStyle.None,
+                AutoSize = false,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty,
+                BackColor = Color.Transparent
+            };
             _powerPlanPageTitle = CreatePowerPlanLabel("powerPlanPageTitle", 20f, Typography.Weight.Display, LabelTone.Primary);
             _powerPlanPageDescription = CreatePowerPlanLabel("powerPlanPageDescription", 9.5f, Typography.Weight.Regular, LabelTone.Secondary);
-            _powerPlanHeader.Controls.Add(_powerPlanPageTitle, 0, 0);
-            _powerPlanHeader.Controls.Add(_powerPlanPageDescription, 0, 1);
-            _powerPlanPageLayout.Controls.Add(_powerPlanHeader, 0, 0);
+            _powerPlanHeader.Controls.Add(_powerPlanPageTitle);
+            _powerPlanHeader.Controls.Add(_powerPlanPageDescription);
+            _powerPlanPageLayout.Controls.Add(_powerPlanHeader);
 
             _powerPlanCard = new CardPanel
             {
                 Name = "powerPlanCard",
-                Dock = DockStyle.Fill,
+                Dock = DockStyle.None,
                 AutoSize = false,
                 Padding = new Padding(Draw.SI(12)),
                 Margin = Padding.Empty,
@@ -201,19 +200,34 @@ namespace Optimizer {
             _powerPlanContent.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(22)));
             _powerPlanContent.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(18)));
             _powerPlanContent.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(6)));
-            _powerPlanContent.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(34)));
+            _powerPlanContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 0F));
             _powerPlanContent.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(6)));
             _powerPlanContent.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(34)));
 
             _powerPlanTitle = CreatePowerPlanLabel("powerPlanTitle", 11.5f, Typography.Weight.Semibold, LabelTone.Primary);
             _powerPlanDescription = CreatePowerPlanLabel("powerPlanDescription", 9f, Typography.Weight.Regular, LabelTone.Secondary);
-            _powerPlanOptionsHost = CreatePowerPlanTable("powerPlanOptionsHost", 1, 1);
-            _powerPlanOptionsHost.AccessibleRole = AccessibleRole.Grouping;
-            _powerPlanOptionsHost.AutoScroll = false;
-            _powerPlanOptionsHost.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(34)));
+            // This panel is sized to the sum of the actual option-control bounds. It has no
+            // internal scrolling and no automatic layout engine: the outer page ScrollHost
+            // is the only scroll owner when the complete page exceeds the form viewport.
+            _powerPlanOptionsHost = new Panel
+            {
+                Name = "powerPlanOptionsHost",
+                AutoSize = false,
+                Dock = DockStyle.Fill,
+                AutoScroll = false,
+                Margin = Padding.Empty,
+                Padding = new Padding(Draw.SI(2)),
+                BackColor = Color.Transparent,
+                AccessibleRole = AccessibleRole.List,
+                AccessibleName = T("powerPlanTitle", "Select a power plan"),
+                TabStop = true
+            };
             _powerPlanEmptyState = CreatePowerPlanLabel("powerPlanEmptyState", 9f, Typography.Weight.Regular, LabelTone.Secondary);
+            _powerPlanEmptyState.Dock = DockStyle.None;
+            _powerPlanEmptyState.Margin = Padding.Empty;
+            _powerPlanEmptyState.Size = new Size(1, Draw.SI(36));
             _powerPlanEmptyState.Text = T("powerPlanLoading", "Loading available power plans…");
-            _powerPlanOptionsHost.Controls.Add(_powerPlanEmptyState, 0, 0);
+            _powerPlanOptionsHost.Controls.Add(_powerPlanEmptyState);
 
             _powerPlanStatus = CreatePowerPlanLabel("powerPlanStatus", 8.5f, Typography.Weight.Regular, LabelTone.Secondary);
             _powerPlanStatus.AccessibleRole = AccessibleRole.StatusBar;
@@ -257,32 +271,41 @@ namespace Optimizer {
             _powerPlanContent.Controls.Add(_powerPlanOptionsHost, 0, 3);
             _powerPlanContent.Controls.Add(_powerPlanActionsPanel, 0, 5);
             _powerPlanCard.Controls.Add(_powerPlanContent);
-            _powerPlanPageLayout.Controls.Add(_powerPlanCard, 0, 2);
+            _powerPlanPageLayout.Controls.Add(_powerPlanCard);
 
+            // Keep the Ultimate Performance action directly above the available-plan list.
+            // It is a full-width card rather than part of the page title/header, so its action
+            // cannot be crowded out by localized heading text or responsive header sizing.
             _powerPlanUltimateCard = new CardPanel
             {
                 Name = "powerPlanUltimateCard",
-                Dock = DockStyle.Fill,
+                Dock = DockStyle.None,
                 AutoSize = false,
-                Padding = new Padding(Draw.SI(12)),
+                Padding = new Padding(Draw.SI(10)),
                 Margin = Padding.Empty,
                 AccessibleRole = AccessibleRole.Grouping,
                 Visible = true
             };
-            _powerPlanUltimateContent = CreatePowerPlanTable("powerPlanUltimateContent", 2, 3);
-            _powerPlanUltimateContent.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            _powerPlanUltimateContent.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Draw.SI(216)));
-            _powerPlanUltimateContent.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(22)));
-            _powerPlanUltimateContent.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(18)));
-            _powerPlanUltimateContent.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(18)));
-            _powerPlanUltimateTitle = CreatePowerPlanLabel("powerPlanUltimateTitle", 11f, Typography.Weight.Semibold, LabelTone.Primary);
-            _powerPlanUltimateDescription = CreatePowerPlanLabel("powerPlanUltimateDescription", 9f, Typography.Weight.Regular, LabelTone.Secondary);
+            _powerPlanUltimateContent = new Panel
+            {
+                Name = "powerPlanUltimateContent",
+                Dock = DockStyle.Fill,
+                AutoSize = false,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty,
+                BackColor = Color.Transparent
+            };
+            _powerPlanUltimateTitle = CreatePowerPlanLabel("powerPlanUltimateTitle", 10.5f, Typography.Weight.Semibold, LabelTone.Primary);
+            _powerPlanUltimateTitle.Dock = DockStyle.None;
             _powerPlanUltimateStatus = CreatePowerPlanLabel("powerPlanUltimateStatus", 8.2f, Typography.Weight.Regular, LabelTone.Warning);
+            _powerPlanUltimateStatus.Dock = DockStyle.None;
+            _powerPlanUltimateStatus.AutoEllipsis = false;
+            _powerPlanUltimateStatus.TextAlign = ContentAlignment.TopLeft;
             _powerPlanUltimateStatus.AccessibleRole = AccessibleRole.StatusBar;
             _powerPlanUltimateStatus.AccessibleName = T("powerPlanUltimateAvailabilityAccessibleName", "Ultimate Performance availability");
             _powerPlanUltimateStatus.Cursor = Cursors.Help;
             _powerPlanUltimateStatus.TabStop = true;
-            _powerPlanUltimateStatus.Margin = new Padding(0, Draw.SI(1), Draw.SI(8), 0);
+            _powerPlanUltimateStatus.Margin = new Padding(0, Draw.SI(2), 0, 0);
             _powerPlanUltimateStatus.MouseEnter += (sender, args) =>
                 TipBubble.ScheduleHover(_powerPlanUltimateStatus, _powerPlanUltimateTitle.Text,
                     _powerPlanUltimateStatus.Tag as string ?? _powerPlanUltimateStatus.AccessibleDescription);
@@ -302,24 +325,24 @@ namespace Optimizer {
             _powerPlanAddUltimateButton = new FluentButton
             {
                 Name = "powerPlanAddUltimateButton",
-                Kind = ButtonKind.Subtle,
+                Kind = ButtonKind.Primary,
                 Glyph = SidebarNav.Glyph.Add,
                 GlyphAndText = true,
                 Font = Typography.Get(9f, Typography.Weight.Semibold),
                 AutoSize = false,
                 Size = new Size(Draw.SI(208), Draw.SI(34)),
-                MinimumSize = new Size(Draw.SI(208), Draw.SI(34)),
+                MinimumSize = new Size(Draw.SI(150), Draw.SI(34)),
                 Enabled = false,
-                Anchor = AnchorStyles.Right,
+                Visible = true,
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                AccessibleRole = AccessibleRole.PushButton,
                 Margin = Padding.Empty
             };
-            _powerPlanUltimateContent.Controls.Add(_powerPlanUltimateTitle, 0, 0);
-            _powerPlanUltimateContent.Controls.Add(_powerPlanUltimateDescription, 0, 1);
-            _powerPlanUltimateContent.Controls.Add(_powerPlanUltimateStatus, 0, 2);
-            _powerPlanUltimateContent.Controls.Add(_powerPlanAddUltimateButton, 1, 0);
-            _powerPlanUltimateContent.SetRowSpan(_powerPlanAddUltimateButton, 3);
+            _powerPlanUltimateContent.Controls.Add(_powerPlanUltimateTitle);
+            _powerPlanUltimateContent.Controls.Add(_powerPlanAddUltimateButton);
+            _powerPlanUltimateContent.Controls.Add(_powerPlanUltimateStatus);
             _powerPlanUltimateCard.Controls.Add(_powerPlanUltimateContent);
-            _powerPlanPageLayout.Controls.Add(_powerPlanUltimateCard, 0, 4);
+            _powerPlanPageLayout.Controls.Add(_powerPlanUltimateCard);
 
             _powerPlanApplyButton.Click += PowerPlanApplyButton_Click;
             _powerPlanRefreshButton.Click += async (sender, args) => await RefreshPowerPlansAsync(true);
@@ -334,51 +357,180 @@ namespace Optimizer {
 
         void PowerPlanScrollHost_ClientSizeChanged(object sender, EventArgs e)
         {
-            if (_powerPlanScrollHost == null || _powerPlanPageLayout == null) return;
-            int width = Math.Max(1, _powerPlanScrollHost.ClientSize.Width);
-            if (_powerPlanPageLayout.Width != width)
-                _powerPlanPageLayout.Width = width;
+            LayoutPowerPlanPage();
         }
 
         void LayoutPowerPlanPage()
         {
-            if (_powerPlanPageLayout == null || _powerPlanScrollHost == null ||
-                _powerPlanCard == null || _powerPlanContent == null || _powerPlanOptionsHost == null)
+            if (_powerPlanLayoutInProgress || _powerPlanPageLayout == null || _powerPlanScrollHost == null ||
+                _powerPlanCard == null || _powerPlanContent == null || _powerPlanOptionsHost == null ||
+                _powerPlanUltimateCard == null)
                 return;
 
-            int optionsHeight;
-            int count = _powerPlanOptionViews.Count;
-            if (count > 0)
+            _powerPlanLayoutInProgress = true;
+            try
             {
-                int rowHeight = Draw.SI(50);
-                int rowGap = Draw.SI(4);
-                optionsHeight = count * rowHeight + (count - 1) * rowGap;
+                // Showing the vertical scrollbar reduces ClientSize.Width. Perform a second
+                // pass after AutoScroll recalculates the viewport so the cards use the final width.
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    int viewportWidth = Math.Max(1, _powerPlanScrollHost.ClientSize.Width);
+                    int contentWidth = Math.Max(1, viewportWidth - _powerPlanPageLayout.Padding.Horizontal);
+                    int contentLeft = _powerPlanPageLayout.Padding.Left;
+                    int y = _powerPlanPageLayout.Padding.Top;
+                    int sectionGap = Draw.SI(8);
+
+                    _powerPlanPageLayout.Width = viewportWidth;
+
+                    int headerHeight = LayoutPowerPlanHeader(contentWidth);
+                    _powerPlanHeader.SetBounds(contentLeft, y, contentWidth, headerHeight);
+                    y += headerHeight + sectionGap;
+
+                    int ultimateHeight = LayoutPowerPlanUltimateCard(contentWidth);
+                    _powerPlanUltimateCard.SetBounds(contentLeft, y, contentWidth, ultimateHeight);
+                    _powerPlanUltimateCard.PerformLayout();
+                    y += ultimateHeight + sectionGap;
+
+                    // Set the card width before measuring row widths. The option list uses
+                    // the final client width of its parent card, then reports its exact height.
+                    int fixedContentHeight = Draw.SI(22 + 18 + 6 + 6 + 34);
+                    int initialCardHeight = _powerPlanCard.Padding.Vertical + fixedContentHeight + Draw.SI(40);
+                    _powerPlanCard.SetBounds(contentLeft, y, contentWidth, initialCardHeight);
+                    _powerPlanCard.PerformLayout();
+                    _powerPlanContent.PerformLayout();
+
+                    LayoutPowerPlanOptionRows();
+                    int optionsHeight = GetPowerPlanOptionsContentHeight();
+                    _powerPlanContent.RowStyles[3].SizeType = SizeType.Absolute;
+                    _powerPlanContent.RowStyles[3].Height = optionsHeight;
+
+                    int cardHeight = _powerPlanCard.Padding.Vertical + fixedContentHeight + optionsHeight;
+                    _powerPlanCard.Height = cardHeight;
+                    _powerPlanCard.PerformLayout();
+                    _powerPlanContent.PerformLayout();
+                    y += cardHeight + _powerPlanPageLayout.Padding.Bottom;
+
+                    _powerPlanPageLayout.Height = Math.Max(y, _powerPlanScrollHost.ClientSize.Height);
+                    _powerPlanScrollHost.AutoScrollMinSize = new Size(0, y);
+                    _powerPlanScrollHost.PerformLayout();
+
+                    if (_powerPlanScrollHost.ClientSize.Width == viewportWidth)
+                        break;
+                }
             }
-            else
+            finally
             {
-                optionsHeight = Draw.SI(34);
+                _powerPlanLayoutInProgress = false;
             }
+        }
 
-            _powerPlanContent.RowStyles[3].Height = optionsHeight;
-            int cardContentHeight = Draw.SI(22 + 18 + 6 + 6 + 34) + optionsHeight;
-            _powerPlanCard.Height = _powerPlanCard.Padding.Vertical + cardContentHeight;
+        int LayoutPowerPlanHeader(int width)
+        {
+            if (_powerPlanHeader == null || _powerPlanPageLayout == null)
+                return Draw.SI(54);
 
-            bool showUltimate = _powerPlanUltimateCard != null && _powerPlanUltimateCard.Visible;
-            _powerPlanPageLayout.RowStyles[2].Height = _powerPlanCard.Height;
-            _powerPlanPageLayout.RowStyles[3].Height = showUltimate ? Draw.SI(8) : 0F;
-            _powerPlanPageLayout.RowStyles[4].Height = showUltimate
-                ? _powerPlanUltimateCard.Padding.Vertical + Draw.SI(22 + 18 + 18)
-                : 0F;
+            width = Math.Max(1, width);
+            int titleHeight = Draw.SI(32);
+            int descriptionTop = Draw.SI(34);
+            int descriptionHeight = Draw.SI(20);
 
-            int pageContentHeight = Draw.SI(50 + 8) + _powerPlanCard.Height;
-            if (showUltimate)
-                pageContentHeight += Draw.SI(8) + _powerPlanUltimateCard.Padding.Vertical + Draw.SI(22 + 18 + 18);
+            _powerPlanPageTitle.SetBounds(0, 0, width, titleHeight);
+            _powerPlanPageDescription.SetBounds(0, descriptionTop, width, descriptionHeight);
+            _powerPlanHeader.Height = descriptionTop + descriptionHeight;
+            return Math.Max(Draw.SI(54), _powerPlanHeader.Height);
+        }
 
-            _powerPlanPageLayout.Height = _powerPlanPageLayout.Padding.Vertical + pageContentHeight;
-            _powerPlanPageLayout.Width = Math.Max(1, _powerPlanScrollHost.ClientSize.Width);
-            _powerPlanScrollHost.AutoScrollMinSize = new Size(0, _powerPlanPageLayout.Height);
-            _powerPlanPageLayout.PerformLayout();
-            _powerPlanScrollHost.PerformLayout();
+        int LayoutPowerPlanUltimateCard(int width)
+        {
+            if (_powerPlanUltimateCard == null || _powerPlanUltimateTitle == null ||
+                _powerPlanUltimateStatus == null || _powerPlanAddUltimateButton == null ||
+                _powerPlanPageLayout == null)
+                return Draw.SI(72);
+
+            width = Math.Max(1, width);
+            int innerWidth = Math.Max(1, width - _powerPlanUltimateCard.Padding.Horizontal);
+            int buttonHeight = Draw.SI(34);
+            int buttonWidth = Math.Min(Draw.SI(216), innerWidth);
+            int titleHeight = Draw.SI(24);
+            int gap = Draw.SI(6);
+            bool stackButton = innerWidth < Draw.SI(390);
+
+            int buttonTop = stackButton ? titleHeight + gap : 0;
+            int statusTop = (stackButton ? buttonTop + buttonHeight : buttonHeight) + gap;
+            int statusHeight = GetUltimatePerformanceStatusHeight(innerWidth);
+            int contentHeight = statusTop + statusHeight;
+            int cardHeight = _powerPlanUltimateCard.Padding.Vertical + contentHeight;
+
+            _powerPlanUltimateTitle.SetBounds(0, 0,
+                stackButton ? innerWidth : Math.Max(1, innerWidth - buttonWidth - gap), titleHeight);
+            _powerPlanAddUltimateButton.SetBounds(innerWidth - buttonWidth, buttonTop,
+                buttonWidth, buttonHeight);
+            _powerPlanUltimateStatus.SetBounds(0, statusTop, innerWidth, statusHeight);
+            _powerPlanUltimateCard.Height = cardHeight;
+
+            return Math.Max(Draw.SI(72), cardHeight);
+        }
+
+        int GetUltimatePerformanceStatusHeight(int availableWidth)
+        {
+            string text = _powerPlanUltimateStatus.Text ?? string.Empty;
+            if (string.IsNullOrEmpty(text)) return Draw.SI(22);
+
+            TextFormatFlags flags = TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl |
+                TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+            Size measured = TextRenderer.MeasureText(text, _powerPlanUltimateStatus.Font,
+                new Size(Math.Max(1, availableWidth), 0), flags);
+            return Math.Max(Draw.SI(22), measured.Height + Draw.SI(4));
+        }
+
+        static int GetPowerPlanOptionRowHeight()
+        {
+            return Draw.SI(62);
+        }
+
+        static int GetPowerPlanOptionRowGap()
+        {
+            return Draw.SI(6);
+        }
+
+        int GetPowerPlanOptionsContentHeight()
+        {
+            if (_powerPlanOptionsHost == null)
+                return Draw.SI(40);
+
+            int bottom = _powerPlanOptionsHost.Padding.Top;
+            foreach (Control child in _powerPlanOptionsHost.Controls)
+                bottom = Math.Max(bottom, child.Bottom + child.Margin.Bottom);
+
+            return Math.Max(Draw.SI(40), bottom + _powerPlanOptionsHost.Padding.Bottom);
+        }
+
+        void LayoutPowerPlanOptionRows()
+        {
+            if (_powerPlanOptionsHost == null) return;
+
+            int width = Math.Max(1, _powerPlanOptionsHost.ClientSize.Width -
+                _powerPlanOptionsHost.Padding.Horizontal);
+            int x = _powerPlanOptionsHost.Padding.Left;
+            int y = _powerPlanOptionsHost.Padding.Top;
+
+            foreach (Control child in _powerPlanOptionsHost.Controls)
+            {
+                y += child.Margin.Top;
+                int childWidth = Math.Max(1, width - child.Margin.Horizontal);
+                child.SetBounds(x + child.Margin.Left, y, childWidth, child.Height);
+                y += child.Height + child.Margin.Bottom;
+            }
+        }
+
+        void EnsurePowerPlanOptionVisible(PowerPlanChoiceControl row)
+        {
+            if (_powerPlanScrollHost == null || row == null || row.IsDisposed ||
+                _powerPlanOptionsHost == null || !ReferenceEquals(row.Parent, _powerPlanOptionsHost))
+                return;
+
+            // The whole page owns scrolling; bring the selected nested row into that viewport.
+            _powerPlanScrollHost.ScrollControlIntoView(row);
         }
 
         void RefreshPowerPlanStrings()
@@ -398,9 +550,6 @@ namespace Optimizer {
             foreach (PowerPlanOptionView view in _powerPlanOptionViews)
             {
                 view.Plan.DisplayName = PowerPlanHelper.GetDisplayName(view.Plan, T);
-                view.Title.Text = view.Plan.DisplayName;
-                view.Radio.AccessibleName = view.Plan.DisplayName;
-                view.Title.AccessibleName = view.Plan.DisplayName;
 
                 bool isActive = !string.IsNullOrWhiteSpace(_powerPlanActiveGuid) &&
                     string.Equals(view.Plan.SchemeGuid, _powerPlanActiveGuid, StringComparison.OrdinalIgnoreCase);
@@ -411,10 +560,12 @@ namespace Optimizer {
                     state = string.IsNullOrEmpty(state) ? recommended : state + " · " + recommended;
                 }
                 if (string.IsNullOrEmpty(state)) state = T("powerPlanOptionAvailable", "Available");
-                view.Detail.Text = state;
-                view.Detail.AccessibleName = state;
+                view.Row.TitleText = view.Plan.DisplayName;
+                view.Row.DetailText = state;
+                view.Row.Active = isActive;
+                view.Row.AccessibleName = view.Plan.DisplayName;
                 view.Row.AccessibleDescription = state;
-                view.Radio.AccessibleDescription = state;
+                view.Row.Invalidate();
             }
             _powerPlanApplyButton.Text = T("powerPlanApply", "Apply plan");
             _powerPlanApplyButton.AccessibleName = _powerPlanApplyButton.Text;
@@ -422,9 +573,9 @@ namespace Optimizer {
             _powerPlanRefreshButton.AccessibleName = _powerPlanRefreshButton.Text;
             _powerPlanUltimateTitle.Text = T("powerPlanUltimateTitle", "Ultimate Performance");
             _powerPlanUltimateCard.AccessibleName = _powerPlanUltimateTitle.Text;
-            _powerPlanUltimateDescription.Text = T("powerPlanUltimateDescription",
+            _powerPlanUltimateDescription = T("powerPlanUltimateDescription",
                 "Create this scheme only when explicitly requested. Higher power consumption, heat and fan noise may result.");
-            _powerPlanUltimateCard.AccessibleDescription = _powerPlanUltimateDescription.Text;
+            _powerPlanUltimateCard.AccessibleDescription = _powerPlanUltimateDescription;
             if (_powerPlanLoading)
                 _powerPlanStatus.Text = T("powerPlanLoading", "Loading available power plans…");
             else if (!_powerPlanDiscoverySucceeded)
@@ -528,18 +679,17 @@ namespace Optimizer {
         {
             if (_powerPlanOptionsHost == null) return;
 
-            _powerPlanSelectionChanging = true;
             _powerPlanOptionsHost.SuspendLayout();
             try
             {
                 foreach (Control control in _powerPlanOptionsHost.Controls.Cast<Control>().ToArray())
                 {
                     _powerPlanOptionsHost.Controls.Remove(control);
-                    control.Dispose();
+                    // The empty-state label is reused after later refreshes; never dispose it.
+                    if (!ReferenceEquals(control, _powerPlanEmptyState))
+                        control.Dispose();
                 }
 
-                _powerPlanOptionsHost.RowStyles.Clear();
-                _powerPlanOptionsHost.RowCount = 0;
                 _powerPlanOptionViews.Clear();
 
                 if (plans == null || plans.Count == 0)
@@ -547,54 +697,34 @@ namespace Optimizer {
                     _powerPlanEmptyState.Text = _powerPlanDiscoverySucceeded
                         ? T("powerPlanNoPlans", "Windows did not report any available power plans.")
                         : T("powerPlanUnavailable", "Windows power plans could not be loaded.");
-                    _powerPlanOptionsHost.RowCount = 1;
-                    _powerPlanOptionsHost.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(34)));
-                    _powerPlanOptionsHost.Controls.Add(_powerPlanEmptyState, 0, 0);
+                    _powerPlanEmptyState.Size = new Size(
+                        Math.Max(1, _powerPlanOptionsHost.ClientSize.Width - _powerPlanOptionsHost.Padding.Horizontal),
+                        Draw.SI(36));
+                    _powerPlanEmptyState.Margin = Padding.Empty;
+                    _powerPlanOptionsHost.Controls.Add(_powerPlanEmptyState);
                 }
                 else
                 {
-                    int tabIndex = 0;
-                    foreach (PowerPlanInfo plan in plans)
+                    for (int i = 0; i < plans.Count; i++)
                     {
+                        PowerPlanInfo plan = plans[i];
                         plan.DisplayName = PowerPlanHelper.GetDisplayName(plan, T);
                         PowerPlanOptionView view = new PowerPlanOptionView { Plan = plan };
                         view.Row = new PowerPlanChoiceControl
                         {
-                            Name = "powerPlanOptionRow" + tabIndex,
-                            Dock = DockStyle.Fill,
-                            Margin = Padding.Empty,
+                            Name = "powerPlanOptionRow" + i,
+                            Size = new Size(1, GetPowerPlanOptionRowHeight()),
+                            Margin = new Padding(0, 0, 0,
+                                i < plans.Count - 1 ? GetPowerPlanOptionRowGap() : 0),
+                            TabIndex = i,
                             AccessibleRole = AccessibleRole.RadioButton,
                             AccessibleName = plan.DisplayName,
                             AccessibleDescription = plan.Name
                         };
-                        view.Radio = view.Row.Radio;
-                        view.Title = view.Row.Title;
-                        view.Detail = view.Row.Detail;
-                        view.Title.Text = plan.DisplayName;
-                        view.Radio.Name = "powerPlanRadio" + tabIndex;
-                        view.Radio.TabIndex = tabIndex;
-                        view.Radio.AccessibleName = plan.DisplayName;
-                        view.Title.Name = "powerPlanName" + tabIndex;
-                        view.Detail.Name = "powerPlanState" + tabIndex;
-
-                        view.Radio.CheckedChanged += (sender, args) =>
-                        {
-                            if (view.Radio.Checked && !_powerPlanSelectionChanging)
-                                SelectPowerPlan(view.Plan);
-                        };
                         view.Row.SelectionRequested += (sender, args) => SelectPowerPlan(view.Plan);
-
-                        int row = _powerPlanOptionsHost.RowCount++;
-                        _powerPlanOptionsHost.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(50)));
-                        _powerPlanOptionsHost.Controls.Add(view.Row, 0, row);
+                        view.Row.NavigationRequested += PowerPlanOptionRow_NavigationRequested;
+                        _powerPlanOptionsHost.Controls.Add(view.Row);
                         _powerPlanOptionViews.Add(view);
-
-                        if (tabIndex < plans.Count - 1)
-                        {
-                            _powerPlanOptionsHost.RowCount++;
-                            _powerPlanOptionsHost.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(4)));
-                        }
-                        tabIndex++;
                     }
                 }
 
@@ -603,19 +733,57 @@ namespace Optimizer {
                 {
                     bool selected = selectedPlan != null && string.Equals(
                         view.Plan.SchemeGuid, selectedPlan.SchemeGuid, StringComparison.OrdinalIgnoreCase);
-                    view.Radio.Checked = selected;
                     view.Row.Selected = selected;
                 }
             }
             finally
             {
                 _powerPlanOptionsHost.ResumeLayout(true);
-                _powerPlanSelectionChanging = false;
             }
 
             RefreshPowerPlanStrings();
             ThemeManager.Apply(_powerPlanOptionsHost);
+            LayoutPowerPlanOptionRows();
             LayoutPowerPlanPage();
+            PowerPlanOptionView selectedView = _powerPlanOptionViews.FirstOrDefault(view =>
+                selectedPlan != null && string.Equals(view.Plan.SchemeGuid, selectedPlan.SchemeGuid,
+                    StringComparison.OrdinalIgnoreCase));
+            if (selectedView != null)
+                EnsurePowerPlanOptionVisible(selectedView.Row);
+        }
+
+        void PowerPlanOptionRow_NavigationRequested(object sender, KeyEventArgs e)
+        {
+            PowerPlanChoiceControl currentRow = sender as PowerPlanChoiceControl;
+            if (currentRow == null || _powerPlanOptionViews.Count == 0) return;
+
+            int currentIndex = _powerPlanOptionViews.FindIndex(view => ReferenceEquals(view.Row, currentRow));
+            if (currentIndex < 0) return;
+
+            int nextIndex = currentIndex;
+            switch (e.KeyCode)
+            {
+                case Keys.Up:
+                    nextIndex = Math.Max(0, currentIndex - 1);
+                    break;
+                case Keys.Down:
+                    nextIndex = Math.Min(_powerPlanOptionViews.Count - 1, currentIndex + 1);
+                    break;
+                case Keys.Home:
+                    nextIndex = 0;
+                    break;
+                case Keys.End:
+                    nextIndex = _powerPlanOptionViews.Count - 1;
+                    break;
+                default:
+                    return;
+            }
+
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+            SelectPowerPlan(_powerPlanOptionViews[nextIndex].Plan);
+            _powerPlanOptionViews[nextIndex].Row.Focus();
+            EnsurePowerPlanOptionVisible(_powerPlanOptionViews[nextIndex].Row);
         }
 
         void SelectPowerPlan(PowerPlanInfo selectedPlan)
@@ -623,24 +791,19 @@ namespace Optimizer {
             if (selectedPlan == null) return;
 
             _powerPlanSelectedPlan = selectedPlan;
-            _powerPlanSelectionChanging = true;
-            try
+            foreach (PowerPlanOptionView view in _powerPlanOptionViews)
             {
-                foreach (PowerPlanOptionView view in _powerPlanOptionViews)
-                {
-                    bool selected = string.Equals(view.Plan.SchemeGuid, selectedPlan.SchemeGuid,
-                        StringComparison.OrdinalIgnoreCase);
-                    view.Radio.Checked = selected;
-                    view.Row.Selected = selected;
-                }
-            }
-            finally
-            {
-                _powerPlanSelectionChanging = false;
+                bool selected = string.Equals(view.Plan.SchemeGuid, selectedPlan.SchemeGuid,
+                    StringComparison.OrdinalIgnoreCase);
+                view.Row.Selected = selected;
             }
 
-            ThemeManager.Apply(_powerPlanOptionsHost);
+            _powerPlanOptionsHost.Invalidate(true);
             UpdatePowerPlanControls();
+            PowerPlanOptionView selectedView = _powerPlanOptionViews.FirstOrDefault(view =>
+                string.Equals(view.Plan.SchemeGuid, selectedPlan.SchemeGuid, StringComparison.OrdinalIgnoreCase));
+            if (selectedView != null)
+                EnsurePowerPlanOptionVisible(selectedView.Row);
         }
 
         async void PowerPlanApplyButton_Click(object sender, EventArgs e)
@@ -957,6 +1120,7 @@ namespace Optimizer {
             // Keep this card visible after discovery even when the scheme already exists or
             // cannot be created, so the capability result is always explained in the tab.
             _powerPlanUltimateCard.Visible = true;
+            _powerPlanAddUltimateButton.Visible = true;
             bool canAttemptCreation = _powerPlanUltimateSupport == null || _powerPlanUltimateSupport.CanAttemptCreation;
             _powerPlanAddUltimateButton.Enabled = ready && !_powerPlanUltimateAvailable && canAttemptCreation;
 
@@ -1071,7 +1235,9 @@ namespace Optimizer {
                 }
             }
 
-            string statusDetailsPreview = fullStatus;
+            string statusDetailsPreview = string.IsNullOrWhiteSpace(_powerPlanUltimateDescription)
+                ? fullStatus
+                : _powerPlanUltimateDescription + Environment.NewLine + fullStatus;
             const int maximumPreviewLength = 640;
             if (statusDetailsPreview.Length > maximumPreviewLength)
                 statusDetailsPreview = statusDetailsPreview.Substring(0, maximumPreviewLength) +
@@ -1079,9 +1245,10 @@ namespace Optimizer {
 
             _powerPlanUltimateStatus.Text = status;
             _powerPlanUltimateStatus.Tone = tone;
+            _powerPlanUltimateStatus.AutoEllipsis = false;
             _powerPlanUltimateStatus.Tag = statusDetailsPreview;
-            _powerPlanUltimateStatus.AccessibleDescription = fullStatus;
-            _powerPlanUltimateCard.AccessibleDescription = _powerPlanUltimateDescription.Text + " " + fullStatus;
+            _powerPlanUltimateStatus.AccessibleDescription = _powerPlanUltimateDescription + " " + fullStatus;
+            _powerPlanUltimateCard.AccessibleDescription = _powerPlanUltimateDescription + " " + fullStatus;
             _powerPlanAddUltimateButton.Text = buttonText;
             _powerPlanAddUltimateButton.AccessibleName = buttonText;
             _powerPlanAddUltimateButton.AccessibleDescription = fullStatus;
@@ -1104,36 +1271,66 @@ namespace Optimizer {
         sealed class PowerPlanOptionView {
             internal PowerPlanInfo Plan;
             internal PowerPlanChoiceControl Row;
-            internal MoonRadio Radio;
-            internal FluentLabel Title;
-            internal FluentLabel Detail;
         }
     }
 }
 
 namespace Optimizer {
-    /// <summary>A compact, full-width Fluent-style selectable power-plan row.</summary>
-    internal sealed class PowerPlanChoiceControl : Panel, IThemeable, IThemeContainer {
-        readonly PowerPlanChoiceContentTable _content;
+    /// <summary>A self-contained, keyboard-accessible Fluent radio card for a Windows power scheme.</summary>
+    internal sealed class PowerPlanChoiceControl : Control, IThemeable, IThemeContainer {
         bool _selected;
+        bool _active;
         bool _hovered;
         Palette _palette;
+        string _titleText = string.Empty;
+        string _detailText = string.Empty;
 
-        internal MoonRadio Radio { get; private set; }
-        internal FluentLabel Title { get; private set; }
-        internal FluentLabel Detail { get; private set; }
         internal event EventHandler SelectionRequested;
+        internal event EventHandler<KeyEventArgs> NavigationRequested;
 
         public Color ChildSurface { get { return SurfaceColor; } }
+
+        internal string TitleText
+        {
+            get { return _titleText; }
+            set
+            {
+                if (string.Equals(_titleText, value, StringComparison.Ordinal)) return;
+                _titleText = value ?? string.Empty;
+                Invalidate();
+            }
+        }
+
+        internal string DetailText
+        {
+            get { return _detailText; }
+            set
+            {
+                if (string.Equals(_detailText, value, StringComparison.Ordinal)) return;
+                _detailText = value ?? string.Empty;
+                Invalidate();
+            }
+        }
 
         internal Color SurfaceColor
         {
             get
             {
                 Palette palette = _palette ?? ThemeManager.Current;
-                return _selected
-                    ? ColorMath.Blend(palette.Layer2, palette.Accent, palette.IsDark ? 0.20 : 0.12)
-                    : (_hovered ? palette.Layer1Hover : palette.Layer2);
+                if (_selected)
+                    return ColorMath.Blend(palette.Layer2, palette.Accent, palette.IsDark ? 0.20 : 0.12);
+                return _hovered ? palette.Layer1Hover : palette.Layer2;
+            }
+        }
+
+        internal bool Active
+        {
+            get { return _active; }
+            set
+            {
+                if (_active == value) return;
+                _active = value;
+                Invalidate();
             }
         }
 
@@ -1144,23 +1341,8 @@ namespace Optimizer {
             {
                 if (_selected == value) return;
                 _selected = value;
-                UpdateChildSurface();
                 Invalidate();
-            }
-        }
-
-        void UpdateChildSurface()
-        {
-            Color surface = SurfaceColor;
-            if (_content != null)
-            {
-                _content.BackColor = surface;
-                _content.Invalidate(true);
-            }
-            if (Radio != null)
-            {
-                Radio.BackColor = surface;
-                Radio.Invalidate();
+                AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
             }
         }
 
@@ -1168,129 +1350,110 @@ namespace Optimizer {
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
-                ControlStyles.SupportsTransparentBackColor, true);
+                ControlStyles.SupportsTransparentBackColor | ControlStyles.Selectable, true);
             DoubleBuffered = true;
-            Height = Draw.SI(50);
-            MinimumSize = new Size(0, Draw.SI(50));
             BackColor = Color.Transparent;
             Margin = Padding.Empty;
-            Padding = Padding.Empty;
-            TabStop = false;
-
-            _content = new PowerPlanChoiceContentTable(this)
-            {
-                Name = "powerPlanChoiceContent",
-                ColumnCount = 2,
-                RowCount = 2,
-                Dock = DockStyle.Fill,
-                Margin = Padding.Empty,
-                Padding = new Padding(Draw.SI(10), Draw.SI(4), Draw.SI(10), Draw.SI(4)),
-                BackColor = SurfaceColor,
-                GrowStyle = TableLayoutPanelGrowStyle.FixedSize
-            };
-            _content.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Draw.SI(30)));
-            _content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            _content.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(19)));
-            _content.RowStyles.Add(new RowStyle(SizeType.Absolute, Draw.SI(15)));
-
-            Radio = new MoonRadio
-            {
-                Text = string.Empty,
-                AutoSize = false,
-                Size = new Size(Draw.SI(18), Draw.SI(18)),
-                Anchor = AnchorStyles.None,
-                Margin = Padding.Empty,
-                Padding = Padding.Empty,
-                BackColor = SurfaceColor,
-                TabStop = true
-            };
-            Title = new FluentLabel(Typography.Get(9.5f, Typography.Weight.Semibold), LabelTone.Primary)
-            {
-                AutoSize = false,
-                Dock = DockStyle.Fill,
-                TextAlign = ContentAlignment.MiddleLeft,
-                AutoEllipsis = true,
-                UseMnemonic = false,
-                Margin = Padding.Empty,
-                Padding = Padding.Empty,
-                BackColor = Color.Transparent
-            };
-            Detail = new FluentLabel(Typography.Get(8.2f, Typography.Weight.Regular), LabelTone.Secondary)
-            {
-                AutoSize = false,
-                Dock = DockStyle.Fill,
-                TextAlign = ContentAlignment.MiddleLeft,
-                AutoEllipsis = true,
-                UseMnemonic = false,
-                Margin = Padding.Empty,
-                Padding = Padding.Empty,
-                BackColor = Color.Transparent
-            };
-
-            _content.Controls.Add(Radio, 0, 0);
-            _content.SetRowSpan(Radio, 2);
-            _content.Controls.Add(Title, 1, 0);
-            _content.Controls.Add(Detail, 1, 1);
-            Controls.Add(_content);
-
-            WireSelectionClick(this);
-            WireSelectionClick(_content);
-            WireSelectionClick(Title);
-            WireSelectionClick(Detail);
-            WireHover(this);
-            WireHover(_content);
-            WireHover(Title);
-            WireHover(Detail);
-            WireHover(Radio);
-        }
-
-        void WireSelectionClick(Control control)
-        {
-            control.Click += (sender, args) => SelectionRequested?.Invoke(this, EventArgs.Empty);
-        }
-
-        void WireHover(Control control)
-        {
-            control.MouseEnter += (sender, args) =>
-            {
-                if (_hovered) return;
-                _hovered = true;
-                UpdateChildSurface();
-                Invalidate();
-            };
-            control.MouseLeave += (sender, args) =>
-            {
-                if (ClientRectangle.Contains(PointToClient(Control.MousePosition))) return;
-                if (!_hovered) return;
-                _hovered = false;
-                UpdateChildSurface();
-                Invalidate();
-            };
+            TabStop = true;
         }
 
         public void ApplyTheme(Palette palette)
         {
             _palette = palette;
             BackColor = Color.Transparent;
-            UpdateChildSurface();
             Invalidate();
+        }
+
+        protected override bool IsInputKey(Keys keyData)
+        {
+            Keys key = keyData & Keys.KeyCode;
+            if (key == Keys.Up || key == Keys.Down || key == Keys.Home || key == Keys.End)
+                return true;
+            return base.IsInputKey(keyData);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter)
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                SelectionRequested?.Invoke(this, EventArgs.Empty);
+            }
+            else if (e.KeyCode == Keys.Up || e.KeyCode == Keys.Down ||
+                e.KeyCode == Keys.Home || e.KeyCode == Keys.End)
+            {
+                NavigationRequested?.Invoke(this, e);
+            }
+
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left && CanFocus)
+                Focus();
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnClick(EventArgs e)
+        {
+            base.OnClick(e);
+            SelectionRequested?.Invoke(this, EventArgs.Empty);
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            _hovered = true;
+            Invalidate();
+            base.OnMouseEnter(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            _hovered = false;
+            Invalidate();
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnGotFocus(EventArgs e)
+        {
+            Invalidate();
+            base.OnGotFocus(e);
+        }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            Invalidate();
+            base.OnLostFocus(e);
         }
 
         protected override void OnPaintBackground(PaintEventArgs e)
         {
-            base.OnPaintBackground(e);
+            if (Parent != null)
+            {
+                using (SolidBrush brush = new SolidBrush(Parent.BackColor))
+                    e.Graphics.FillRectangle(brush, ClientRectangle);
+            }
+            else
+            {
+                base.OnPaintBackground(e);
+            }
 
             Palette palette = _palette ?? ThemeManager.Current;
             if (palette == null || Width <= 0 || Height <= 0) return;
 
             Graphics graphics = e.Graphics;
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            Color border = _selected
-                ? ColorMath.Blend(palette.Stroke, palette.Accent, 0.58)
-                : palette.Stroke;
 
-            RectangleF bounds = new RectangleF(0.5f, 0.5f, Math.Max(0, Width - 1f), Math.Max(0, Height - 1f));
-            using (GraphicsPath path = Draw.RoundedRect(bounds, Draw.S(7)))
+            int inset = Draw.SI(1);
+            RectangleF bounds = new RectangleF(inset + 0.5f, inset + 0.5f,
+                Math.Max(0, Width - (inset * 2) - 1f), Math.Max(0, Height - (inset * 2) - 1f));
+            Color border = _selected
+                ? ColorMath.Blend(palette.Stroke, palette.Accent, 0.62)
+                : (_hovered ? ColorMath.Blend(palette.Stroke, palette.Accent, 0.24) : palette.Stroke);
+
+            using (GraphicsPath path = Draw.RoundedRect(bounds, Draw.S(8)))
             using (SolidBrush brush = new SolidBrush(SurfaceColor))
             using (Pen pen = new Pen(border, Draw.S(1)))
             {
@@ -1299,53 +1462,78 @@ namespace Optimizer {
             }
         }
 
-        protected override void OnMouseEnter(EventArgs e)
+        protected override void OnPaint(PaintEventArgs e)
         {
-            _hovered = true;
-            UpdateChildSurface();
-            Invalidate();
-            base.OnMouseEnter(e);
-        }
+            base.OnPaint(e);
 
-        protected override void OnMouseLeave(EventArgs e)
-        {
-            if (!ClientRectangle.Contains(PointToClient(Control.MousePosition)))
+            Palette palette = _palette ?? ThemeManager.Current;
+            if (palette == null || Width <= 0 || Height <= 0) return;
+
+            Graphics graphics = e.Graphics;
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+
+            int cardInset = Draw.SI(1);
+            Rectangle card = new Rectangle(cardInset, cardInset,
+                Math.Max(0, Width - cardInset * 2), Math.Max(0, Height - cardInset * 2));
+            int radioSize = Draw.SI(18);
+            int radioLeft = card.Left + Draw.SI(15);
+            int radioTop = card.Top + (card.Height - radioSize) / 2;
+            Rectangle radioBounds = new Rectangle(radioLeft, radioTop, radioSize, radioSize);
+            Color radioColor = _selected ? palette.Accent : palette.TextSecondary;
+
+            using (Pen radioPen = new Pen(radioColor, Draw.S(1.5f)))
+            using (SolidBrush radioFill = new SolidBrush(SurfaceColor))
             {
-                _hovered = false;
-                UpdateChildSurface();
-                Invalidate();
+                graphics.FillEllipse(radioFill, radioBounds);
+                graphics.DrawEllipse(radioPen, radioBounds);
+                if (_selected)
+                {
+                    int dotSize = Math.Max(Draw.SI(6), radioSize / 2);
+                    Rectangle dot = new Rectangle(
+                        radioBounds.Left + (radioSize - dotSize) / 2,
+                        radioBounds.Top + (radioSize - dotSize) / 2,
+                        dotSize, dotSize);
+                    using (SolidBrush dotBrush = new SolidBrush(palette.Accent))
+                        graphics.FillEllipse(dotBrush, dot);
+                }
             }
-            base.OnMouseLeave(e);
-        }
-    }
 
-    /// <summary>Opaque themed surface that preserves the option row's Fluent selection fill.</summary>
-    internal sealed class PowerPlanChoiceContentTable : TableLayoutPanel, IThemeable, IThemeContainer {
-        readonly PowerPlanChoiceControl _owner;
+            int textLeft = radioBounds.Right + Draw.SI(12);
+            int textRight = card.Right - Draw.SI(12);
+            int badgeWidth = 0;
+            int badgeGap = 0;
+            int titleTextRight = textRight - badgeWidth - badgeGap;
+            int textWidth = Math.Max(0, titleTextRight - textLeft);
+            int titleHeight = Draw.SI(21);
+            int detailHeight = Draw.SI(17);
+            int textGap = Draw.SI(2);
+            int textTop = card.Top + Math.Max(0, (card.Height - titleHeight - detailHeight - textGap) / 2);
+            Rectangle titleBounds = new Rectangle(textLeft, textTop, textWidth, titleHeight);
+            Rectangle detailBounds = new Rectangle(textLeft, textTop + titleHeight + textGap, textWidth, detailHeight);
 
-        internal PowerPlanChoiceContentTable(PowerPlanChoiceControl owner)
-        {
-            _owner = owner;
-            SetStyle(ControlStyles.SupportsTransparentBackColor, true);
-            BackColor = Color.Transparent;
-        }
+            TextRenderer.DrawText(graphics, _titleText, Typography.Get(9.5f, Typography.Weight.Semibold),
+                titleBounds, palette.TextPrimary,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+                TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
 
-        public Color ChildSurface { get { return BackColor; } }
+            TextRenderer.DrawText(graphics, _detailText, Typography.Get(8.2f, Typography.Weight.Regular),
+                detailBounds, _active ? Tones.Success(palette) : palette.TextSecondary,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+                TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
 
-        public void ApplyTheme(Palette palette)
-        {
-            // ChoicePainter clears its own client area using Parent.BackColor. Keeping this
-            // table transparent makes that clear operation render as black in WinForms.
-            // Give the radio a real opaque surface matching the option card instead.
-            BackColor = _owner.SurfaceColor;
-            ForeColor = palette.TextPrimary;
+
+            if (Focused)
+            {
+                Rectangle focus = Rectangle.Inflate(card, -Draw.SI(5), -Draw.SI(5));
+                ControlPaint.DrawFocusRectangle(graphics, focus, palette.AccentText, SurfaceColor);
+            }
         }
     }
 
     /// <summary>
-    /// A table whose custom-painted descendants need a real surface color. FluentButton and
-    /// MoonRadio clear their paint surface from Parent.BackColor; a transparent TableLayoutPanel
-    /// therefore produces black/artefacted glyph and focus backgrounds.
+    /// A table whose custom-painted descendants need a real surface color. FluentButton clears
+    /// its paint surface from Parent.BackColor; a transparent TableLayoutPanel therefore produces
+    /// black or artefacted glyph and focus backgrounds.
     /// </summary>
     internal sealed class PowerPlanSurfaceTable : TableLayoutPanel, IThemeable, IThemeContainer {
         public Color ChildSurface { get { return BackColor; } }

@@ -1353,7 +1353,7 @@ namespace Optimizer {
                         " — " + T("activityRestoration", "Restoration") + ": " +
                         (child.IsRestored ? T("activityAlreadyRestored", "Already restored") : child.CanRestore ? T("activityAvailable", "Available") : T("activityNotAvailable", "Not available")));
                     details.AppendLine("  " + T("activityAffectedResources", "Affected resources") + ": " +
-                        (child.ResourceChanges == null ? 0 : child.ResourceChanges.Count).ToString(CultureInfo.CurrentCulture));
+                        (child.ResourceChanges == null ? 0 : child.ResourceChanges.Count(resourceChange => resourceChange != null && !resourceChange.IsSkipped)).ToString(CultureInfo.CurrentCulture));
                 }
             }
 
@@ -1375,28 +1375,44 @@ namespace Optimizer {
 
             details.AppendLine();
             if (record.ResourceChanges == null) record.ResourceChanges = new List<ActivityResourceChange>();
-            details.AppendLine(T("activityAffectedResources", "Affected resources") + " (" + record.ResourceChanges.Count + ")");
+            int affectedResourceCount = record.ResourceChanges.Count(change => change != null && !change.IsSkipped);
+            int skippedResourceCount = record.ResourceChanges.Count(change => change != null && change.IsSkipped);
+            details.AppendLine(T("activityAffectedResources", "Affected resources") + " (" + affectedResourceCount + ")");
             details.AppendLine(new string('-', 24));
-            if (record.ResourceChanges == null || record.ResourceChanges.Count == 0)
+            if (affectedResourceCount == 0 && skippedResourceCount == 0)
             {
                 details.AppendLine(T("activityNoResourceChanges", "No registry or service mutations were captured for this operation."));
                 details.AppendLine(T("activityNoResourceChangesHint", "It may have completed without a resource change, or it may use an operation that is not currently instrumented."));
             }
-            else
+            if (skippedResourceCount > 0)
             {
-                for (int i = 0; i < record.ResourceChanges.Count; i++)
+                details.AppendLine();
+                details.AppendLine(string.Format(CultureInfo.CurrentCulture,
+                    T("taDetailsSkippedCount", "{0} optional component(s) skipped"), skippedResourceCount));
+                details.AppendLine(new string('-', 24));
+            }
+            for (int i = 0; i < record.ResourceChanges.Count; i++)
+            {
+                ActivityResourceChange change = record.ResourceChanges[i];
+                if (change == null) continue;
+                details.AppendLine();
+                if (change.IsSkipped)
                 {
-                    ActivityResourceChange change = record.ResourceChanges[i];
-                    details.AppendLine();
-                    details.AppendLine((i + 1).ToString(CultureInfo.InvariantCulture) + ". " + change.ResourceType + " — " + change.ResourceName +
-                        (string.IsNullOrEmpty(change.ValueName) ? string.Empty : "\\" + change.ValueName) +
-                        (change.ResourceType == ActivityResourceType.RegistryValue && !string.IsNullOrEmpty(change.RegistryView) && !string.Equals(change.RegistryView, RegistryView.Default.ToString(), StringComparison.OrdinalIgnoreCase)
-                            ? " [" + change.RegistryView + "]" : string.Empty));
-                    details.AppendLine("   " + T("activityBefore", "Before") + ": " + FormatSnapshot(change.PreviousState));
-                    details.AppendLine("   " + T("activityAfter", "After") + ":  " + FormatSnapshot(change.AppliedState));
-                    details.AppendLine("   " + T("activityRestore", "Restore") + ": " + (change.CanRestore ? T("activityAvailable", "Available") : T("activityNotAvailable", "Not available")));
-                    if (!string.IsNullOrWhiteSpace(change.Details)) details.AppendLine("   " + T("activityDetails", "Details") + ": " + change.Details);
+                    details.AppendLine((i + 1).ToString(CultureInfo.InvariantCulture) + ". " +
+                        T("taDetailsSkipped", "Skipped") + " — " + change.ResourceName);
+                    if (!string.IsNullOrWhiteSpace(change.Details))
+                        details.AppendLine("   " + T("activityDetails", "Details") + ": " + change.Details);
+                    continue;
                 }
+
+                details.AppendLine((i + 1).ToString(CultureInfo.InvariantCulture) + ". " + change.ResourceType + " — " + change.ResourceName +
+                    (string.IsNullOrEmpty(change.ValueName) ? string.Empty : "\\" + change.ValueName) +
+                    (change.ResourceType == ActivityResourceType.RegistryValue && !string.IsNullOrEmpty(change.RegistryView) && !string.Equals(change.RegistryView, RegistryView.Default.ToString(), StringComparison.OrdinalIgnoreCase)
+                        ? " [" + change.RegistryView + "]" : string.Empty));
+                details.AppendLine("   " + T("activityBefore", "Before") + ": " + FormatSnapshot(change.PreviousState));
+                details.AppendLine("   " + T("activityAfter", "After") + ":  " + FormatSnapshot(change.AppliedState));
+                details.AppendLine("   " + T("activityRestore", "Restore") + ": " + (change.CanRestore ? T("activityAvailable", "Available") : T("activityNotAvailable", "Not available")));
+                if (!string.IsNullOrWhiteSpace(change.Details)) details.AppendLine("   " + T("activityDetails", "Details") + ": " + change.Details);
             }
             return details.ToString();
         }
@@ -1426,14 +1442,15 @@ namespace Optimizer {
             if (_restoring || record == null || !record.CanRestore || record.IsRestored) return;
 
             StringBuilder preview = new StringBuilder();
-            foreach (ActivityResourceChange change in (record.ResourceChanges ?? new List<ActivityResourceChange>()).Take(8))
+            foreach (ActivityResourceChange change in (record.ResourceChanges ?? new List<ActivityResourceChange>()).Where(change => change != null && !change.IsSkipped).Take(8))
             {
                 preview.AppendLine("• " + change.ResourceName +
                     (string.IsNullOrEmpty(change.ValueName) ? string.Empty : "\\" + change.ValueName) +
                     ": " + FormatSnapshot(change.AppliedState) + " → " + FormatSnapshot(change.PreviousState));
             }
-            if (record.ResourceChanges != null && record.ResourceChanges.Count > 8)
-                preview.AppendLine("… " + (record.ResourceChanges.Count - 8).ToString(CultureInfo.CurrentCulture) + " more resource changes");
+            int restorableChangeCount = (record.ResourceChanges ?? new List<ActivityResourceChange>()).Count(change => change != null && !change.IsSkipped);
+            if (restorableChangeCount > 8)
+                preview.AppendLine("… " + (restorableChangeCount - 8).ToString(CultureInfo.CurrentCulture) + " more resource changes");
 
             string message = T("activityRestoreConfirm", "Optimizer will compare every affected resource with the recorded post-change state before restoring it. If another application or Windows has changed any of those resources, restoration will be blocked.") +
                 "\r\n\r\n" + T("activityRestorePreview", "Recorded changes to be restored:") + "\r\n" + preview +

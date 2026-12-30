@@ -18,6 +18,8 @@ namespace Optimizer {
 
         bool _activityTrackingEnabled;
         bool _toggleActionActive;
+        bool _activityPending;
+        bool _toggleEnabledBeforeActivityPending;
         bool _lastActivityChecked;
         bool _hover;
         bool _labelHovered;
@@ -113,7 +115,13 @@ namespace Optimizer {
             // Some settings must remain blocked until their supported platform is confirmed.
             // Keep the card and its description accessible so the compatibility reason can be read.
             if (requireSupported)
-                Toggle.Enabled = state == CompatibilityState.Supported;
+            {
+                bool enabled = state == CompatibilityState.Supported;
+                if (_activityPending)
+                    _toggleEnabledBeforeActivityPending = enabled;
+                else
+                    Toggle.Enabled = enabled;
+            }
             UpdateAccessibleMetadata();
             Invalidate();
         }
@@ -214,6 +222,23 @@ namespace Optimizer {
                 {
                     _toggleActionActive = false;
                 }
+            }
+        }
+
+        internal void SetActivityPending(bool pending)
+        {
+            if (_activityPending == pending) return;
+
+            if (pending)
+            {
+                _toggleEnabledBeforeActivityPending = Toggle.Enabled;
+                _activityPending = true;
+                Toggle.Enabled = false;
+            }
+            else
+            {
+                _activityPending = false;
+                Toggle.Enabled = _toggleEnabledBeforeActivityPending;
             }
         }
 

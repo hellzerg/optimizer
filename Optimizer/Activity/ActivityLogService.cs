@@ -30,6 +30,7 @@ namespace Optimizer {
             internal Exception CompletionException;
             internal bool? ResultingToggleState;
             internal bool AllResourceChangesRestorable = true;
+            internal readonly HashSet<string> SkippedResources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         }
 
         sealed class JournalReplayIndexes {
@@ -436,7 +437,8 @@ namespace Optimizer {
         }
 
         internal static void RecordAuditObservation(string resourceType, string resourceName, string valueName,
-            string registryView, ActivityValueSnapshot expectedState, ActivityValueSnapshot previousState = null)
+            string registryView, ActivityValueSnapshot expectedState, ActivityValueSnapshot previousState = null,
+            bool isOptional = false)
         {
             ActivitySession session = CurrentSession.Value;
             if (session == null || string.IsNullOrWhiteSpace(resourceType) || string.IsNullOrWhiteSpace(resourceName)) return;
@@ -450,7 +452,8 @@ namespace Optimizer {
                 RegistryView = string.IsNullOrWhiteSpace(registryView) ? RegistryView.Default.ToString() : registryView,
                 ExpectedState = Clone(expectedState),
                 PreviousState = Clone(previousState),
-                CapturedAtUtc = DateTime.UtcNow
+                CapturedAtUtc = DateTime.UtcNow,
+                IsOptional = isOptional
             };
 
             lock (RecordsSync)
@@ -468,6 +471,154 @@ namespace Optimizer {
                 ActivityId = session.Record.Id,
                 TimestampUtc = observation.CapturedAtUtc,
                 AuditObservation = Clone(observation)
+            });
+        }
+
+        internal static bool TryGetServiceNameFromRegistryPath(string registryPath, out string serviceName)
+        {
+            serviceName = null;
+            if (string.IsNullOrWhiteSpace(registryPath)) return false;
+
+            string path = registryPath.Trim().Replace('/', '\\');
+            string[] prefixes =
+            {
+                @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\",
+                @"HKLM\SYSTEM\CurrentControlSet\Services\"
+            };
+            foreach (string prefix in prefixes)
+            {
+                if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                string remainder = path.Substring(prefix.Length);
+                int separator = remainder.IndexOf('\\');
+                serviceName = separator < 0 ? remainder : remainder.Substring(0, separator);
+                return !string.IsNullOrWhiteSpace(serviceName);
+            }
+
+            return false;
+        }
+
+        internal static bool TryIsServiceInstalled(string serviceName, out bool installed, out string error)
+        {
+            installed = false;
+            error = null;
+            if (string.IsNullOrWhiteSpace(serviceName))
+            {
+                error = "The service name is empty.";
+                return false;
+            }
+
+            System.ServiceProcess.ServiceController[] services = null;
+            try
+            {
+                services = System.ServiceProcess.ServiceController.GetServices();
+                foreach (System.ServiceProcess.ServiceController service in services)
+                {
+                    if (string.Equals(service.ServiceName, serviceName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        installed = true;
+                        break;
+                    }
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+            finally
+            {
+                if (services != null)
+                {
+                    foreach (System.ServiceProcess.ServiceController service in services)
+                    {
+                        if (service != null) service.Dispose();
+                    }
+                }
+            }
+        }
+
+        internal static bool TryIsServiceOrDriverInstalled(string serviceName, out bool installed, out string error)
+        {
+            if (!TryIsServiceInstalled(serviceName, out installed, out error)) return false;
+            if (installed) return true;
+
+            System.ServiceProcess.ServiceController[] drivers = null;
+            try
+            {
+                // The Services registry hive also contains kernel and file-system drivers.
+                // GetServices() does not enumerate those entries, so check device drivers before
+                // classifying a registry resource as belonging to an absent component.
+                drivers = System.ServiceProcess.ServiceController.GetDevices();
+                foreach (System.ServiceProcess.ServiceController driver in drivers)
+                {
+                    if (string.Equals(driver.ServiceName, serviceName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        installed = true;
+                        break;
+                    }
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+            finally
+            {
+                if (drivers != null)
+                {
+                    foreach (System.ServiceProcess.ServiceController driver in drivers)
+                    {
+                        if (driver != null) driver.Dispose();
+                    }
+                }
+            }
+        }
+
+        internal static void RecordSkippedResource(string operation, string resourceType, string resourceName, string reason)
+        {
+            ActivitySession session = CurrentSession.Value;
+            if (session == null || string.IsNullOrWhiteSpace(resourceType) || string.IsNullOrWhiteSpace(resourceName)) return;
+
+            string skipKey = resourceType.Trim() + "\u001f" + resourceName.Trim();
+            lock (RecordsSync)
+                lock (session.Sync)
+                {
+                    // A tweak can touch the same optional service more than once (runtime state and
+                    // startup type). One skipped item per resource is clearer than duplicate rows.
+                    if (!session.SkippedResources.Add(skipKey)) return;
+                }
+
+            string kind = string.Equals(resourceType, ActivityResourceType.ServiceStatus, StringComparison.OrdinalIgnoreCase)
+                ? "ServiceStatus"
+                : string.Equals(resourceType, ActivityResourceType.ScheduledTask, StringComparison.OrdinalIgnoreCase)
+                    ? "ScheduledTask"
+                    : resourceType;
+            ActivityValueSnapshot absent = new ActivityValueSnapshot
+            {
+                KeyExists = true,
+                Exists = false,
+                Kind = kind,
+                Data = string.Empty
+            };
+
+            RecordAuditObservation(resourceType, resourceName, string.Empty, RegistryView.Default.ToString(),
+                absent, absent, true);
+
+            AddResourceChange(session, new ActivityResourceChange
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                ResourceType = resourceType,
+                ResourceName = resourceName,
+                RegistryView = RegistryView.Default.ToString(),
+                PreviousState = Clone(absent),
+                AppliedState = Clone(absent),
+                CanRestore = true,
+                IsSkipped = true,
+                Details = (string.IsNullOrWhiteSpace(operation) ? string.Empty : operation + ": ") +
+                    (string.IsNullOrWhiteSpace(reason) ? "Resource was not found; skipped. No change was required." : reason)
             });
         }
 
@@ -843,47 +994,31 @@ namespace Optimizer {
             }
         }
 
-        internal static void DetachCurrentSession(ActivityLogScope scope)
+        internal static Task WaitForBackgroundOperationsAsync(ActivityLogScope scope)
         {
-            if (scope == null || scope.Session == null) return;
-            if (ReferenceEquals(CurrentSession.Value, scope.Session))
-                CurrentSession.Value = scope.Session.Previous;
-        }
-
-        internal static void AttachCurrentSession(ActivityLogScope scope)
-        {
-            if (scope == null || scope.Session == null) return;
-            CurrentSession.Value = scope.Session;
-        }
-
-        internal static async Task WaitForPendingOperationsAsync(ActivityLogScope scope)
-        {
-            if (scope == null || scope.Session == null) return;
+            if (scope == null || scope.Session == null)
+                return Task.FromResult(true);
 
             ActivitySession session = scope.Session;
-            while (true)
-            {
-                Task pending;
-                lock (RecordsSync)
-                    lock (session.Sync)
-                    {
-                        if (session.PendingOperations == 0) return;
+            lock (RecordsSync)
+                lock (session.Sync)
+                {
+                    if (session.PendingOperations == 0)
+                        return Task.FromResult(true);
 
-                        if (session.PendingOperationsDrained == null)
-                            session.PendingOperationsDrained = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    // RunBackgroundOperation creates this signal before incrementing the pending count.
+                    // The fallback keeps the wait safe if a legacy session reaches this path.
+                    if (session.PendingOperationsDrained == null)
+                        session.PendingOperationsDrained = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-                        pending = session.PendingOperationsDrained.Task;
-                    }
-
-                // Loop after the drain signal: nested background work can be registered as a
-                // completing operation schedules another operation on the same activity.
-                await pending.ConfigureAwait(false);
-            }
+                    return session.PendingOperationsDrained.Task;
+                }
         }
 
         internal static bool HasFailure(ActivityLogScope scope)
         {
-            if (scope == null || scope.Session == null || scope.Session.Record == null) return false;
+            if (scope == null || scope.Session == null || scope.Session.Record == null)
+                return false;
 
             ActivitySession session = scope.Session;
             lock (RecordsSync)
@@ -902,18 +1037,28 @@ namespace Optimizer {
         {
             if (session == null) return;
             bool shouldFinalize;
-            TaskCompletionSource<bool> drained = null;
+            TaskCompletionSource<bool> operationsDrained = null;
             lock (RecordsSync)
                 lock (session.Sync)
                 {
                     if (session.PendingOperations > 0) session.PendingOperations--;
-                    shouldFinalize = session.ScopeCompleted && session.PendingOperations == 0 && !session.CompletionPersisted;
                     if (session.PendingOperations == 0)
-                        drained = session.PendingOperationsDrained;
+                    {
+                        operationsDrained = session.PendingOperationsDrained;
+                        session.PendingOperationsDrained = null;
+                    }
+                    shouldFinalize = session.ScopeCompleted && session.PendingOperations == 0 && !session.CompletionPersisted;
                 }
 
-            if (drained != null) drained.TrySetResult(true);
-            if (shouldFinalize) FinalizeSession(session);
+            try
+            {
+                if (shouldFinalize) FinalizeSession(session);
+            }
+            finally
+            {
+                // Always release waiters, even if journal finalization itself fails.
+                if (operationsDrained != null) operationsDrained.TrySetResult(true);
+            }
         }
 
         internal static void Complete(ActivityLogScope scope, Exception exception, bool? resultingToggleState)
@@ -1501,7 +1646,7 @@ namespace Optimizer {
 
             foreach (ActivityResourceChange change in record.ResourceChanges)
             {
-                if (change == null) continue;
+                if (change == null || change.IsSkipped) continue;
                 if (!change.CanRestore || string.Equals(change.ResourceType, ActivityResourceType.Unsupported,
                     StringComparison.OrdinalIgnoreCase))
                     return true;
@@ -1594,6 +1739,7 @@ namespace Optimizer {
                 PreviousState = Clone(value.PreviousState),
                 AppliedState = Clone(value.AppliedState),
                 CanRestore = value.CanRestore,
+                IsSkipped = value.IsSkipped,
                 Details = value.Details
             };
         }
@@ -1620,9 +1766,14 @@ namespace Optimizer {
             ActivityLogService.Complete(this, exception, resultingToggleState);
         }
 
-        internal Task WaitForPendingOperationsAsync()
+        internal Task WaitForBackgroundOperationsAsync()
         {
-            return ActivityLogService.WaitForPendingOperationsAsync(this);
+            return ActivityLogService.WaitForBackgroundOperationsAsync(this);
+        }
+
+        internal bool HasFailure
+        {
+            get { return ActivityLogService.HasFailure(this); }
         }
 
         internal string ActivityId

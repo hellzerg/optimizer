@@ -11,6 +11,7 @@ namespace Optimizer {
         readonly FluentLabel _titleLabel;
         readonly FluentLabel _introLabel;
         readonly CardPanel _bodyPanel;
+        readonly ScrollHost _bodyScrollHost;
         readonly FluentLabel _bodyLabel;
         readonly FluentButton _faqButton;
         readonly FluentButton _donateButton;
@@ -61,6 +62,16 @@ namespace Optimizer {
                 Padding = new Padding(Draw.SI(22))
             };
 
+            _bodyScrollHost = new ScrollHost
+            {
+                Name = "disclaimerBodyScrollHost",
+                Dock = DockStyle.Fill,
+                Margin = Padding.Empty,
+                TabStop = true,
+                AccessibleName = TextOf("disclaimerTitle", "Disclaimer information"),
+                AccessibleRole = AccessibleRole.Pane
+            };
+
             _bodyLabel = new FluentLabel(Typography.Get(10f, Typography.Weight.Regular), LabelTone.Primary)
             {
                 Name = "disclaimerBodyLabel",
@@ -70,7 +81,8 @@ namespace Optimizer {
                 UseMnemonic = false,
                 AccessibleRole = AccessibleRole.Text
             };
-            _bodyPanel.Controls.Add(_bodyLabel);
+            _bodyScrollHost.Controls.Add(_bodyLabel);
+            _bodyPanel.Controls.Add(_bodyScrollHost);
 
             _faqButton = CreateButton("disclaimerFaq", "Read the FAQ", ButtonKind.Subtle);
             _faqButton.Name = "disclaimerFaqButton";
@@ -148,23 +160,34 @@ namespace Optimizer {
 
                 int innerWidth = Math.Max(Draw.SI(300), ClientSize.Width - pad * 2);
                 int titleY = Draw.SI(22);
-                int titleHeight = Draw.SI(38);
+                int titleHeight = MeasureWrappedTextHeight(_titleLabel, innerWidth, Draw.SI(38));
                 int introY = titleY + titleHeight + Draw.SI(4);
-                int introHeight = Draw.SI(26);
+                int introHeight = MeasureWrappedTextHeight(_introLabel, innerWidth, Draw.SI(26));
                 int bodyY = introY + introHeight + Draw.SI(16);
                 int buttonHeight = Draw.SI(38);
+                int minimumBodyHeight = Draw.SI(180);
+                int minimumClientHeight = bodyY + minimumBodyHeight + Draw.SI(28) + buttonHeight + pad;
+                if (ClientSize.Height < minimumClientHeight)
+                {
+                    Screen screen = Screen.FromPoint(Cursor.Position);
+                    int maximumClientHeight = screen == null
+                        ? minimumClientHeight
+                        : Math.Max(ClientSize.Height, screen.WorkingArea.Height - Draw.SI(64));
+                    int adjustedHeight = Math.Min(minimumClientHeight, maximumClientHeight);
+                    if (adjustedHeight > ClientSize.Height)
+                        ClientSize = new Size(ClientSize.Width, adjustedHeight);
+                }
+
                 int buttonY = ClientSize.Height - pad - buttonHeight;
                 int bodyBottom = buttonY - Draw.SI(28);
-                int bodyHeight = Math.Max(Draw.SI(180), bodyBottom - bodyY);
+                int bodyHeight = Math.Max(1, bodyBottom - bodyY);
 
                 _titleLabel.SetBounds(pad, titleY, innerWidth, titleHeight);
                 _introLabel.SetBounds(pad, introY, innerWidth, introHeight);
                 _bodyPanel.SetBounds(pad, bodyY, innerWidth, bodyHeight);
-                _bodyLabel.SetBounds(
-                    _bodyPanel.Padding.Left,
-                    _bodyPanel.Padding.Top,
-                    Math.Max(1, _bodyPanel.ClientSize.Width - _bodyPanel.Padding.Horizontal),
-                    Math.Max(1, _bodyPanel.ClientSize.Height - _bodyPanel.Padding.Vertical));
+                _bodyPanel.PerformLayout();
+                _bodyScrollHost.PerformLayout();
+                LayoutBodyText();
 
                 bool rtl = RightToLeft == System.Windows.Forms.RightToLeft.Yes;
                 if (!rtl)
@@ -186,6 +209,54 @@ namespace Optimizer {
             {
                 _layoutInProgress = false;
             }
+        }
+
+        static int MeasureWrappedTextHeight(Control control, int width, int minimumHeight)
+        {
+            Size measured = TextRenderer.MeasureText(
+                control.Text ?? string.Empty,
+                control.Font,
+                new Size(Math.Max(1, width), 32767),
+                TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl |
+                TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+
+            return Math.Max(minimumHeight, measured.Height + Draw.SI(4));
+        }
+
+        void LayoutBodyText()
+        {
+            int padding = Draw.SI(3);
+            int viewportWidth = _bodyScrollHost.ClientSize.Width;
+            int viewportHeight = _bodyScrollHost.ClientSize.Height;
+            if (viewportWidth <= 0 || viewportHeight <= 0) return;
+
+            int contentWidth = Math.Max(1, viewportWidth - padding * 2);
+            Size measured = MeasureBodyText(contentWidth);
+            int contentHeight = Math.Max(Draw.SI(1), measured.Height + Draw.SI(6));
+
+            // Reserve the vertical scrollbar width before wrapping. Otherwise the scrollbar
+            // can reduce the viewport after measurement and introduce horizontal clipping.
+            if (contentHeight + padding * 2 > viewportHeight)
+            {
+                contentWidth = Math.Max(1, contentWidth - SystemInformation.VerticalScrollBarWidth);
+                measured = MeasureBodyText(contentWidth);
+                contentHeight = Math.Max(Draw.SI(1), measured.Height + Draw.SI(6));
+            }
+
+            _bodyLabel.SetBounds(padding, padding, contentWidth, contentHeight);
+            _bodyScrollHost.AutoScrollMinSize = new Size(
+                contentWidth + padding * 2,
+                Math.Max(viewportHeight, contentHeight + padding * 2));
+        }
+
+        Size MeasureBodyText(int width)
+        {
+            return TextRenderer.MeasureText(
+                _bodyLabel.Text ?? string.Empty,
+                _bodyLabel.Font,
+                new Size(Math.Max(1, width), 32767),
+                TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl |
+                TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
         }
 
         static int PreferredButtonWidth(FluentButton button, int minimumWidth)

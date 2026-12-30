@@ -75,10 +75,10 @@ namespace Optimizer {
 
             Utilities.TrySetServiceStartupType("RemoteRegistry", 4);
 
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\DiagTrack", "Start", "4", RegistryValueKind.DWord);
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\diagsvc", "Start", "4", RegistryValueKind.DWord);
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\diagnosticshub.standardcollector.service", "Start", "4", RegistryValueKind.DWord);
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\dmwappushservice", "Start", "4", RegistryValueKind.DWord);
+            Utilities.TrySetServiceStartupType("DiagTrack", 4);
+            Utilities.TrySetServiceStartupType("diagsvc", 4);
+            Utilities.TrySetServiceStartupType("diagnosticshub.standardcollector.service", 4);
+            Utilities.TrySetServiceStartupType("dmwappushservice", 4);
 
             ActivityRegistry.SetValue(@"HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "HideFileExt", "0", RegistryValueKind.DWord);
             ActivityRegistry.SetValue(@"HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "Hidden", "1", RegistryValueKind.DWord);
@@ -192,10 +192,10 @@ namespace Optimizer {
             Utilities.StopService("dmwappushservice");
             Utilities.StopService("DcpSvc");
 
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\DiagTrack", "Start", "4", RegistryValueKind.DWord);
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\diagnosticshub.standardcollector.service", "Start", "4", RegistryValueKind.DWord);
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\dmwappushservice", "Start", "4", RegistryValueKind.DWord);
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\DcpSvc", "Start", "4", RegistryValueKind.DWord);
+            Utilities.TrySetServiceStartupType("DiagTrack", 4);
+            Utilities.TrySetServiceStartupType("diagnosticshub.standardcollector.service", 4);
+            Utilities.TrySetServiceStartupType("dmwappushservice", 4);
+            Utilities.TrySetServiceStartupType("DcpSvc", 4);
 
             ActivityRegistry.SetValue(
                 @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\PolicyManager\default\WiFi\AllowAutoConnectToWiFiSenseHotspots",
@@ -269,7 +269,7 @@ namespace Optimizer {
         internal static void DisableMediaPlayerSharing()
         {
             Utilities.StopService("WMPNetworkSvc");
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\WMPNetworkSvc", "Start", "4", RegistryValueKind.DWord);
+            Utilities.TrySetServiceStartupType("WMPNetworkSvc", 4);
         }
 
         internal static void EnableMediaPlayerSharing()
@@ -315,8 +315,8 @@ namespace Optimizer {
             Utilities.StopService("HomeGroupProvider");
 
             ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\HomeGroup", "DisableHomeGroup", "1", RegistryValueKind.DWord);
-            ActivityRegistry.SetValue("HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\HomeGroupListener", "Start", "4", RegistryValueKind.DWord);
-            ActivityRegistry.SetValue("HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\HomeGroupProvider", "Start", "4", RegistryValueKind.DWord);
+            Utilities.TrySetServiceStartupType("HomeGroupListener", 4);
+            Utilities.TrySetServiceStartupType("HomeGroupProvider", 4);
         }
 
         internal static void EnableHomeGroup()
@@ -329,12 +329,12 @@ namespace Optimizer {
         internal static void DisablePrintService()
         {
             Utilities.StopService("Spooler");
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Spooler", "Start", "3", RegistryValueKind.DWord);
+            Utilities.TrySetServiceStartupType("Spooler", 3);
         }
 
         internal static void EnablePrintService()
         {
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Spooler", "Start", "2", RegistryValueKind.DWord);
+            Utilities.TrySetServiceStartupType("Spooler", 2);
             Utilities.StartService("Spooler");
         }
 
@@ -343,7 +343,7 @@ namespace Optimizer {
             Utilities.StopService("SysMain");
             //Utilities.StopService("Schedule");
 
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\SysMain", "Start", "4", RegistryValueKind.DWord);
+            Utilities.TrySetServiceStartupType("SysMain", 4);
             //ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\services\Schedule", "Start", "4", RegistryValueKind.DWord);
             ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters", "EnableSuperfetch", "0", RegistryValueKind.DWord);
             ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters", "EnablePrefetcher", "0", RegistryValueKind.DWord);
@@ -367,7 +367,7 @@ namespace Optimizer {
         internal static void DisableCompatibilityAssistant()
         {
             Utilities.StopService("PcaSvc");
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\PcaSvc", "Start", "4", RegistryValueKind.DWord);
+            Utilities.TrySetServiceStartupType("PcaSvc", 4);
         }
 
         internal static bool DisableSystemRestore()
@@ -439,12 +439,12 @@ namespace Optimizer {
         internal static void DisableSearch()
         {
             Utilities.StopService("WSearch");
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\WSearch", "Start", "4", RegistryValueKind.DWord);
+            Utilities.TrySetServiceStartupType("WSearch", 4);
         }
 
         internal static void EnableSearch()
         {
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\WSearch", "Start", "2", RegistryValueKind.DWord);
+            Utilities.TrySetServiceStartupType("WSearch", 2);
             Utilities.StartService("WSearch");
         }
 
@@ -867,8 +867,8 @@ namespace Optimizer {
 
             Utilities.StopService("WerSvc");
             Utilities.StopService("wercplsupport");
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\WerSvc", "Start", "4", RegistryValueKind.DWord);
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\wercplsupport", "Start", "4", RegistryValueKind.DWord);
+            Utilities.TrySetServiceStartupType("WerSvc", 4);
+            Utilities.TrySetServiceStartupType("wercplsupport", 4);
         }
 
         internal static void EnableErrorReporting()
@@ -941,10 +941,40 @@ namespace Optimizer {
             const string operation = "Uninstall OneDrive";
             try
             {
-                // Prefer the legacy setup path used by 64-bit Windows, falling back to System32.
+                bool installed;
+                string inspectionError;
+                if (!Utilities.TryGetOneDriveInstallationState(out installed, out inspectionError))
+                {
+                    string message = TweakAuditText.Get("taDetailsOneDriveDirectoryFailure",
+                        "OneDrive installation paths could not be inspected reliably.");
+                    if (!string.IsNullOrWhiteSpace(inspectionError)) message += " " + inspectionError;
+                    Logger.LogError("Optimize.UninstallOneDrive", message, null);
+                    if (ActivityLogService.IsRecording)
+                        ActivityLogService.MarkFailure(operation, message);
+                    return;
+                }
+
+                if (!installed)
+                {
+                    // The requested state is already satisfied. Do not require the legacy setup
+                    // executable when there is no OneDrive sync client to uninstall.
+                    if (ActivityLogService.IsRecording)
+                    {
+                        ActivityLogService.RecordSkippedResource(operation,
+                            ActivityResourceType.OneDriveInstallation,
+                            TweakAuditText.Get("taDetailsOneDriveClient", "OneDrive client"),
+                            TweakAuditText.Get("taDetailsOneDriveSkipReason",
+                                "OneDrive is not present; uninstallation was skipped because the requested state is already satisfied."));
+                    }
+                    return;
+                }
+
                 // Do not terminate OneDrive.exe: the uninstaller should shut the client down itself
                 // so that an active sync operation is not interrupted by Optimizer.
                 string windowsFolder = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                if (string.IsNullOrWhiteSpace(windowsFolder))
+                    throw new InvalidOperationException("The Windows installation directory could not be resolved.");
+
                 string[] setupCandidates =
                 {
                     Path.Combine(windowsFolder, "SysWOW64", "OneDriveSetup.exe"),
@@ -953,16 +983,12 @@ namespace Optimizer {
                 string setupPath = Array.Find(setupCandidates, File.Exists);
                 if (setupPath == null)
                 {
-                    const string message = "OneDriveSetup.exe was not found in the Windows system directories.";
+                    const string message = "OneDrive is installed, but OneDriveSetup.exe was not found in the Windows system directories. The client was not changed.";
                     Logger.LogError("Optimize.UninstallOneDrive", message, null);
                     if (ActivityLogService.IsRecording)
                         ActivityLogService.MarkFailure(operation, message);
                     return;
                 }
-
-                if (ActivityLogService.IsRecording)
-                    ActivityLogService.MarkNonRestorable("External application uninstall", setupPath,
-                        "The OneDrive sync client is uninstalled. Optimizer does not delete or move the user's OneDrive folders or file contents. Local-only and pending-sync files are left on this device.");
 
                 using (Process uninstaller = new Process())
                 {
@@ -975,6 +1001,10 @@ namespace Optimizer {
                     if (!uninstaller.Start())
                         throw new InvalidOperationException("OneDriveSetup.exe could not be started.");
 
+                    if (ActivityLogService.IsRecording)
+                        ActivityLogService.MarkNonRestorable("External application uninstall", setupPath,
+                            "The OneDrive sync client is uninstalled. Optimizer does not delete or move the user's OneDrive folders or file contents. Local-only and pending-sync files are left on this device.");
+
                     const int uninstallTimeoutMilliseconds = 120000;
                     if (!uninstaller.WaitForExit(uninstallTimeoutMilliseconds))
                     {
@@ -985,13 +1015,29 @@ namespace Optimizer {
                         return;
                     }
 
-                    if (uninstaller.ExitCode != 0)
+                    bool stillInstalled;
+                    string verificationError;
+                    if (!Utilities.TryGetOneDriveInstallationState(out stillInstalled, out verificationError))
                     {
-                        string message = "OneDriveSetup.exe exited with code " + uninstaller.ExitCode + ".";
+                        string message = "The OneDrive uninstaller exited, but the resulting installation state could not be verified.";
+                        if (!string.IsNullOrWhiteSpace(verificationError)) message += " " + verificationError;
                         Logger.LogError("Optimize.UninstallOneDrive", message, null);
                         if (ActivityLogService.IsRecording)
                             ActivityLogService.MarkFailure(operation, message);
+                        return;
                     }
+
+                    if (stillInstalled)
+                    {
+                        string message = "OneDriveSetup.exe exited with code " + uninstaller.ExitCode + ", but the OneDrive sync client is still present.";
+                        Logger.LogError("Optimize.UninstallOneDrive", message, null);
+                        if (ActivityLogService.IsRecording)
+                            ActivityLogService.MarkFailure(operation, message);
+                        return;
+                    }
+
+                    if (uninstaller.ExitCode != 0)
+                        Logger.LogWarning("Optimize.UninstallOneDrive", "OneDriveSetup.exe returned exit code " + uninstaller.ExitCode + ", but the client is no longer present and the requested state was verified.");
                 }
             }
             catch (Exception ex)
@@ -1382,11 +1428,11 @@ namespace Optimizer {
             Utilities.StopService("XboxGipSvc");
             Utilities.StopService("xbgm");
 
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\XboxNetApiSvc", "Start", "4", RegistryValueKind.DWord);
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\XblAuthManager", "Start", "4", RegistryValueKind.DWord);
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\XblGameSave", "Start", "4", RegistryValueKind.DWord);
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\XboxGipSvc", "Start", "4", RegistryValueKind.DWord);
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\xbgm", "Start", "4", RegistryValueKind.DWord);
+            Utilities.TrySetServiceStartupType("XboxNetApiSvc", 4);
+            Utilities.TrySetServiceStartupType("XblAuthManager", 4);
+            Utilities.TrySetServiceStartupType("XblGameSave", 4);
+            Utilities.TrySetServiceStartupType("XboxGipSvc", 4);
+            Utilities.TrySetServiceStartupType("xbgm", 4);
 
             BuiltInRegistryTweaks.DisableXboxTasks();
         }
@@ -1499,8 +1545,8 @@ namespace Optimizer {
             Utilities.StopService("SensrSvc");
             Utilities.StopService("SensorService");
 
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\SensrSvc", "Start", "4", RegistryValueKind.DWord);
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\SensorService", "Start", "4", RegistryValueKind.DWord);
+            Utilities.TrySetServiceStartupType("SensrSvc", 4);
+            Utilities.TrySetServiceStartupType("SensorService", 4);
         }
 
         internal static bool DisableTelemetryTasks()
@@ -1731,11 +1777,8 @@ namespace Optimizer {
                 "SensorPermissionState",
                 0,
                 RegistryValueKind.DWord);
-            ActivityRegistry.SetValue(
-                @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\lfsvc\Service\Configuration",
-                "Status",
-                0,
-                RegistryValueKind.DWord);
+            Utilities.TrySetServiceRegistryValue("Disable location services", "lfsvc",
+                @"Service\Configuration", "Status", 0, RegistryValueKind.DWord);
         }
 
         internal static void ResetLocationServices()
@@ -1748,7 +1791,8 @@ namespace Optimizer {
             Utilities.TryDeleteRegistryValue(true, @"SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors", "DisableLocationScripting");
             Utilities.TryDeleteRegistryValue(true, @"SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors", "DisableWindowsLocationProvider");
             Utilities.TryDeleteRegistryValue(true, @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Sensor\Overrides\{BFA794E4-F964-4FDB-90F6-51056BFE4B44}", "SensorPermissionState");
-            Utilities.TryDeleteRegistryValue(true, @"SYSTEM\CurrentControlSet\Services\lfsvc\Service\Configuration", "Status");
+            Utilities.TryDeleteServiceRegistryValue("Reset location services", "lfsvc",
+                @"Service\Configuration", "Status");
         }
 
         internal static void EnhancePrivacy()
@@ -2142,13 +2186,13 @@ namespace Optimizer {
 
         internal static void EnableFaxService()
         {
-            ActivityRegistry.SetValue("HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Fax", "Start", "3", RegistryValueKind.DWord);
+            Utilities.TrySetServiceStartupType("Fax", 3);
         }
 
         internal static void DisableFaxService()
         {
             Utilities.StopService("Fax");
-            ActivityRegistry.SetValue("HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Fax", "Start", "4", RegistryValueKind.DWord);
+            Utilities.TrySetServiceStartupType("Fax", 4);
         }
 
         internal static void EnableInsiderService()
@@ -2159,7 +2203,7 @@ namespace Optimizer {
         internal static void DisableInsiderService()
         {
             Utilities.StopService("wisvc");
-            ActivityRegistry.SetValue("HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\wisvc", "Start", "4", RegistryValueKind.DWord);
+            Utilities.TrySetServiceStartupType("wisvc", 4);
         }
 
         //internal static void DisableForcedFeatureUpdates()
@@ -2645,7 +2689,7 @@ namespace Optimizer {
         // NVIDIA TELEMETRY
         internal static void DisableNvidiaTelemetry()
         {
-            ActivityRegistry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\NvTelemetryContainer", "Start", 4);
+            Utilities.TrySetServiceStartupType("NvTelemetryContainer", 4);
 
             Utilities.SetScheduledTasksEnabled("Disable NVIDIA telemetry tasks", new[]
             {

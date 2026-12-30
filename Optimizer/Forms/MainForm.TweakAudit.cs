@@ -926,11 +926,16 @@ namespace Optimizer {
 
         string GetTweakAuditComponentSummary(TweakAuditResult result)
         {
-            if (result == null || result.TotalComponents == 0)
-                return result == null ? string.Empty : T("taDetailsNothingVerified", "No components could be verified. Open View details to see the inspection errors.");
+            if (result == null) return string.Empty;
 
             int skipped = result.Components == null ? 0 : result.Components.Count(component => component != null && component.IsSkipped);
             int unverified = result.Components == null ? 0 : result.Components.Count(component => component != null && !component.IsSkipped && !component.Matches.HasValue);
+            if (result.TotalComponents == 0)
+            {
+                if (skipped > 0)
+                    return string.Format(T("taDetailsSkippedCount", "{0} optional component(s) skipped"), skipped);
+                return T("taDetailsNothingVerified", "No components could be verified. Open View details to see the inspection errors.");
+            }
             List<string> parts = new List<string>();
             parts.Add(string.Format(T("tweakAuditComponents", "{0} of {1} components match the expected state."), result.MatchingComponents, result.TotalComponents));
             if (result.MismatchingComponents > 0)
@@ -1767,9 +1772,19 @@ namespace Optimizer {
 
         string BuildComponentReason(TweakAuditComponentResult component)
         {
-            if (component.IsSkipped) return T("taDetailsOptionalSkipped", "Optional component is not present on this Windows installation; skipped.");
+            if (component.IsSkipped)
+                return string.IsNullOrWhiteSpace(component.Detail)
+                    ? T("taDetailsOptionalSkipped", "Optional component is not present on this Windows installation; skipped.")
+                    : component.Detail;
             if (!string.IsNullOrWhiteSpace(component.FailureReason))
                 return T("taDetailsReason", "Reason") + ": " + component.FailureReason;
+            if (string.Equals(component.ResourceType, ActivityResourceType.OneDriveInstallation, StringComparison.OrdinalIgnoreCase))
+            {
+                if (component.Matches == true)
+                    return T("taDetailsOneDriveAuditSatisfied", "OneDrive is not present; the uninstall option is already satisfied.");
+                if (component.Matches == false)
+                    return T("taDetailsOneDriveAuditUnsatisfied", "OneDrive is still installed; the uninstall option is not satisfied.");
+            }
             if (component.Matches == true) return T("taDetailsMatches", "The observed state matches the expected state.");
             if (component.Matches == false) return T("taDetailsDriftExplanation", "The current state differs from the intended state. This is a verified configuration mismatch.");
             return T("taDetailsUnverified", "The component could not be verified reliably.");
@@ -1808,9 +1823,16 @@ namespace Optimizer {
                 return (string.Equals(data.Substring("Enabled=".Length), "True", StringComparison.OrdinalIgnoreCase) ? T("taDetailsEnabled", "Enabled") : T("taDetailsDisabled", "Disabled"));
             if (string.Equals(resourceType, ActivityResourceType.ServiceStatus, StringComparison.OrdinalIgnoreCase))
                 return string.IsNullOrWhiteSpace(data) ? T("taDetailsNotAvailable", "Not available") : data;
+            if (string.Equals(resourceType, ActivityResourceType.OneDriveInstallation, StringComparison.OrdinalIgnoreCase))
+            {
+                if (string.Equals(data, "NotInstalled", StringComparison.OrdinalIgnoreCase))
+                    return T("taDetailsOneDriveNotPresent", "OneDrive is not present");
+                if (string.Equals(data, "Installed", StringComparison.OrdinalIgnoreCase))
+                    return T("taDetailsOneDrivePresent", "OneDrive is installed");
+                return string.IsNullOrWhiteSpace(data) ? T("taDetailsNotAvailable", "Not available") : data;
+            }
             if (string.Equals(resourceType, "SmbServerProtocol", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(resourceType, "SmbClientDependency", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(resourceType, "OneDriveInstallation", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(resourceType, "NtfsLastAccess", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(resourceType, "BcdSetting", StringComparison.OrdinalIgnoreCase))
                 return string.IsNullOrWhiteSpace(data) ? value.Kind : value.Kind + " = " + data;

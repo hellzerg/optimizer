@@ -212,22 +212,33 @@ namespace Optimizer {
                             : TweakAuditText.Get("taDetailsInspectorReturnedNoState", "The inspector did not return a readable state.");
                     inspectionFailed = true;
                 }
-                else if (observation.IsOptional && IsOptionalComponentMissing(observation, actual))
-                {
-                    component.IsSkipped = true;
-                    component.Matches = null;
-                    component.Detail = TweakAuditText.Get("taDetailsOptionalSkipped", "Optional component is not present on this Windows installation; skipped.");
-                    component.FailureReason = null;
-                }
                 else
                 {
-                    bool matches = AuditStateEquals(observation, expected, actual);
-                    component.Matches = matches;
-                    component.Detail = matches
-                        ? TweakAuditText.Get("taComponentMatches", "Matches expected state")
-                        : TweakAuditText.Get("taComponentDiffers", "Differs from expected state");
-                    if (matches) result.MatchingComponents++;
-                    else result.MismatchingComponents++;
+                    string skipInspectionError;
+                    if (IsOptionalComponentMissing(observation, actual, out skipInspectionError))
+                    {
+                        component.IsSkipped = true;
+                        component.Matches = null;
+                        component.Detail = GetSkippedComponentDetail(observation, actual);
+                        component.FailureReason = null;
+                    }
+                    else if (!string.IsNullOrWhiteSpace(skipInspectionError))
+                    {
+                        component.Matches = null;
+                        component.Detail = TweakAuditText.Get("taComponentReadFailed", "Could not inspect reliably");
+                        component.FailureReason = skipInspectionError;
+                        inspectionFailed = true;
+                    }
+                    else
+                    {
+                        bool matches = AuditStateEquals(observation, expected, actual);
+                        component.Matches = matches;
+                        component.Detail = matches
+                            ? TweakAuditText.Get("taComponentMatches", "Matches expected state")
+                            : TweakAuditText.Get("taComponentDiffers", "Differs from expected state");
+                        if (matches) result.MatchingComponents++;
+                        else result.MismatchingComponents++;
+                    }
                 }
                 components.Add(component);
             }
@@ -317,16 +328,57 @@ namespace Optimizer {
             return result;
         }
 
-        static bool IsOptionalComponentMissing(ActivityAuditObservation observation, ActivityValueSnapshot actual)
+        static bool IsOptionalComponentMissing(ActivityAuditObservation observation, ActivityValueSnapshot actual,
+            out string inspectionError)
         {
-            if (observation == null || actual == null || !observation.IsOptional) return false;
-            if (string.Equals(observation.ResourceType, ActivityResourceType.ScheduledTask, StringComparison.OrdinalIgnoreCase))
+            inspectionError = null;
+            if (observation == null || actual == null) return false;
+
+            // Services and scheduled tasks are optional OS/application components. Their absence is
+            // a known, non-drift state regardless of the observation's historical optional flag.
+            if (string.Equals(observation.ResourceType, ActivityResourceType.ScheduledTask, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(observation.ResourceType, ActivityResourceType.ServiceStatus, StringComparison.OrdinalIgnoreCase))
                 return !actual.Exists;
-            if (string.Equals(observation.ResourceType, ActivityResourceType.ServiceStatus, StringComparison.OrdinalIgnoreCase))
-                return !actual.Exists;
+
+            // Registry resources under the Services hive are meaningful only while the matching
+            // service or driver is installed. Ignore orphaned keys as well as missing keys, but do
+            // not mask access/query failures or treat an installed component as absent.
+            if (string.Equals(observation.ResourceType, ActivityResourceType.RegistryValue, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(observation.ResourceType, ActivityResourceType.RegistryKey, StringComparison.OrdinalIgnoreCase))
+            {
+                string serviceName;
+                if (ActivityLogService.TryGetServiceNameFromRegistryPath(observation.ResourceName, out serviceName))
+                {
+                    bool installed;
+                    string error;
+                    if (!ActivityLogService.TryIsServiceOrDriverInstalled(serviceName, out installed, out error))
+                    {
+                        inspectionError = "The service or driver installation state could not be verified for " + serviceName + ". " + error;
+                        return false;
+                    }
+                    return !installed;
+                }
+            }
+
+            if (!observation.IsOptional) return false;
             if (string.Equals(observation.ResourceType, ActivityResourceType.RegistryValue, StringComparison.OrdinalIgnoreCase))
                 return !actual.KeyExists;
             return false;
+        }
+
+        static string GetSkippedComponentDetail(ActivityAuditObservation observation, ActivityValueSnapshot actual)
+        {
+            string skipped = TweakAuditText.Get("taDetailsSkipped", "Skipped").ToLowerInvariant();
+            if (string.Equals(observation.ResourceType, ActivityResourceType.ServiceStatus, StringComparison.OrdinalIgnoreCase))
+                return TweakAuditText.Get("taDetailsServiceAbsent", "Service not found") + "; " + skipped + ".";
+            if (string.Equals(observation.ResourceType, ActivityResourceType.ScheduledTask, StringComparison.OrdinalIgnoreCase))
+                return TweakAuditText.Get("taDetailsTaskAbsent", "Task not found") + "; " + skipped + ".";
+
+            string serviceName;
+            if (ActivityLogService.TryGetServiceNameFromRegistryPath(observation.ResourceName, out serviceName))
+                return TweakAuditText.Get("taDetailsServiceAbsent", "Service not found") + "; " + skipped + ".";
+
+            return TweakAuditText.Get("taDetailsOptionalSkipped", "Optional component is not present on this Windows installation; skipped.");
         }
 
         static ActivityValueSnapshot CloneValueSnapshot(ActivityValueSnapshot value)
@@ -863,6 +915,7 @@ namespace Optimizer {
                 failureReason = TweakAuditText.Get("taDetailsInvalidServiceName", "The service name is empty.");
                 return null;
             }
+
             try
             {
                 using (ServiceController controller = new ServiceController(serviceName))
@@ -874,28 +927,13 @@ namespace Optimizer {
             }
             catch (InvalidOperationException ex)
             {
-                // A failed Status lookup is not proof that the service is absent. Confirm absence
-                // independently through the Service Control Manager; if that query fails or the
-                // service is present, preserve Unknown instead of inventing a missing state.
-                bool installed;
-                string probeError;
-                if (!TryIsServiceInstalled(serviceName, out installed, out probeError))
-                {
-                    failureReason = TweakAuditText.Get("taDetailsServiceFailure", "The service state could not be queried.") + " " + ex.Message + " " + probeError;
-                    return null;
-                }
-
-                if (!installed)
-                    return new ActivityValueSnapshot { KeyExists = true, Exists = false, Kind = "ServiceStatus", Data = string.Empty };
-
-                failureReason = TweakAuditText.Get("taDetailsServiceFailure", "The service state could not be queried.") + " " + ex.Message;
-                Logger.LogError("TweakAuditEngine.CaptureServiceState", failureReason, ex.StackTrace);
-                return null;
+                return CaptureFailedServiceState(serviceName, ex, out failureReason);
             }
             catch (Win32Exception ex)
             {
-                failureReason = TweakAuditText.Get("taDetailsServiceFailure", "The service state could not be queried.") + " " + ex.Message;
-                return null;
+                // Depending on the ServiceController call that fails, an absent service can surface
+                // as either InvalidOperationException or Win32Exception (for example SCM error 1060).
+                return CaptureFailedServiceState(serviceName, ex, out failureReason);
             }
             catch (UnauthorizedAccessException ex)
             {
@@ -909,34 +947,27 @@ namespace Optimizer {
             }
         }
 
-        static bool TryIsServiceInstalled(string serviceName, out bool installed, out string failureReason)
+        static ActivityValueSnapshot CaptureFailedServiceState(string serviceName, Exception exception, out string failureReason)
         {
-            installed = false;
-            failureReason = null;
-            ServiceController[] services = null;
-            try
+            bool installed;
+            string probeError;
+            if (!ActivityLogService.TryIsServiceInstalled(serviceName, out installed, out probeError))
             {
-                services = ServiceController.GetServices();
-                installed = services.Any(service => string.Equals(service.ServiceName, serviceName, StringComparison.OrdinalIgnoreCase));
-                return true;
+                failureReason = TweakAuditText.Get("taDetailsServiceFailure", "The service state could not be queried.") + " " +
+                    exception.Message + " " + probeError;
+                Logger.LogError("TweakAuditEngine.CaptureServiceState", failureReason, exception.StackTrace);
+                return null;
             }
-            catch (Exception ex)
+
+            if (!installed)
             {
-                failureReason = ex.Message;
-                Logger.LogError("TweakAuditEngine.TryIsServiceInstalled", ex.Message, ex.StackTrace);
-                return false;
+                failureReason = null;
+                return new ActivityValueSnapshot { KeyExists = true, Exists = false, Kind = "ServiceStatus", Data = string.Empty };
             }
-            finally
-            {
-                if (services != null)
-                {
-                    foreach (ServiceController service in services)
-                    {
-                        if (service == null) continue;
-                        try { service.Dispose(); } catch { }
-                    }
-                }
-            }
+
+            failureReason = TweakAuditText.Get("taDetailsServiceFailure", "The service state could not be queried.") + " " + exception.Message;
+            Logger.LogError("TweakAuditEngine.CaptureServiceState", failureReason, exception.StackTrace);
+            return null;
         }
 
         static ActivityValueSnapshot CaptureBcdSetting(string settingName, out string failureReason)
@@ -983,89 +1014,23 @@ namespace Optimizer {
 
         static ActivityValueSnapshot CaptureOneDriveInstallation(out string failureReason)
         {
-            failureReason = null;
-            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            string programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
-            if (string.IsNullOrWhiteSpace(local) || string.IsNullOrWhiteSpace(programFiles) ||
-                (Environment.Is64BitOperatingSystem && string.IsNullOrWhiteSpace(programFilesX86)))
+            bool installed;
+            string error;
+            if (!Utilities.TryGetOneDriveInstallationState(out installed, out error))
             {
-                failureReason = TweakAuditText.Get("taDetailsOneDriveDirectoryFailure", "OneDrive installation locations could not be resolved reliably.");
+                failureReason = TweakAuditText.Get("taDetailsOneDriveDirectoryFailure", "OneDrive installation paths could not be inspected reliably.");
+                if (!string.IsNullOrWhiteSpace(error)) failureReason += " " + error;
                 return null;
             }
 
-            List<string> candidates = new List<string>();
-            string basePath = Path.Combine(local, "Microsoft", "OneDrive");
-            bool baseExists;
-            if (!TryGetPathExists(basePath, out baseExists, out failureReason))
-            {
-                failureReason = TweakAuditText.Get("taDetailsOneDriveDirectoryFailure", "OneDrive installation paths could not be inspected.") + " " + failureReason;
-                return null;
-            }
-
-            if (baseExists)
-            {
-                candidates.Add(Path.Combine(basePath, "OneDrive.exe"));
-                try
-                {
-                    foreach (string versionDirectory in Directory.GetDirectories(basePath, "*", SearchOption.TopDirectoryOnly))
-                        candidates.Add(Path.Combine(versionDirectory, "OneDrive.exe"));
-                }
-                catch (Exception ex)
-                {
-                    failureReason = TweakAuditText.Get("taDetailsOneDriveDirectoryFailure", "OneDrive version directories could not be enumerated.") + " " + ex.Message;
-                    return null;
-                }
-            }
-
-            candidates.Add(Path.Combine(programFiles, "Microsoft OneDrive", "OneDrive.exe"));
-            if (!string.IsNullOrWhiteSpace(programFilesX86))
-                candidates.Add(Path.Combine(programFilesX86, "Microsoft OneDrive", "OneDrive.exe"));
-
-            foreach (string candidate in candidates)
-            {
-                bool exists;
-                if (!TryGetPathExists(candidate, out exists, out failureReason))
-                {
-                    failureReason = TweakAuditText.Get("taDetailsOneDriveDirectoryFailure", "OneDrive installation paths could not be inspected.") + " " + failureReason;
-                    return null;
-                }
-
-                if (exists)
-                    return new ActivityValueSnapshot { KeyExists = true, Exists = true, Kind = "OneDriveInstallation", Data = "Installed" };
-            }
-
-            return new ActivityValueSnapshot { KeyExists = true, Exists = true, Kind = "OneDriveInstallation", Data = "NotInstalled" };
-        }
-
-        static bool TryGetPathExists(string path, out bool exists, out string failureReason)
-        {
-            exists = false;
             failureReason = null;
-            try
+            return new ActivityValueSnapshot
             {
-                File.GetAttributes(path);
-                exists = true;
-                return true;
-            }
-            catch (FileNotFoundException)
-            {
-                return true;
-            }
-            catch (DirectoryNotFoundException)
-            {
-                return true;
-            }
-            catch (UnauthorizedAccessException ex)
-            {
-                failureReason = TweakAuditText.Get("taDetailsAccessDenied", "Access was denied while reading this system setting.") + " " + ex.Message;
-                return false;
-            }
-            catch (Exception ex)
-            {
-                failureReason = ex.Message;
-                return false;
-            }
+                KeyExists = true,
+                Exists = true,
+                Kind = ActivityResourceType.OneDriveInstallation,
+                Data = installed ? "Installed" : "NotInstalled"
+            };
         }
 
         static ActivityValueSnapshot CaptureSvcHostProcessSplitting(out string failureReason)

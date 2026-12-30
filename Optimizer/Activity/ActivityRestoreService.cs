@@ -26,18 +26,15 @@ namespace Optimizer {
                 return Failure("This activity has already been restored.");
             if (!original.CanRestore || original.ResourceChanges == null || original.ResourceChanges.Count == 0)
                 return Failure("This activity does not contain a complete, supported restoration snapshot.");
-            if (original.ResourceChanges.Any(change => change == null || !change.CanRestore ||
-                change.PreviousState == null || change.AppliedState == null ||
-                (change.ResourceType != ActivityResourceType.RegistryValue &&
-                 change.ResourceType != ActivityResourceType.ServiceStatus &&
-                 change.ResourceType != ActivityResourceType.ScheduledTask &&
-                 change.ResourceType != ActivityResourceType.BootConfigurationValue &&
-                 change.ResourceType != ActivityResourceType.PowerScheme)))
+            if (original.ResourceChanges.Any(candidateChange => !candidateChange.IsSkipped && (!candidateChange.CanRestore ||
+                (candidateChange.ResourceType != ActivityResourceType.RegistryValue &&
+                 candidateChange.ResourceType != ActivityResourceType.ServiceStatus &&
+                 candidateChange.ResourceType != ActivityResourceType.ScheduledTask &&
+                 candidateChange.ResourceType != ActivityResourceType.PowerScheme))))
                 return Failure("At least one affected resource cannot be restored safely. No changes were made.");
 
-            Dictionary<string, List<ActivityValueSnapshot>> knownResourceStates = BuildKnownResourceStates(original);
             string conflict;
-            if (!CheckForConflicts(original, knownResourceStates, out conflict))
+            if (!CheckForConflicts(original, out conflict))
                 return new ActivityRestoreResult { Succeeded = false, IsConflict = true, Message = conflict };
 
             ActivityLogScope restoreScope = ActivityLogService.BeginRestore(original);
@@ -49,74 +46,111 @@ namespace Optimizer {
             {
                 if (original.RestartRequired) ActivityLogService.MarkRestartRequired();
 
-                // Restore each resource directly to its first captured state. Replaying all
-                // intermediate writes is unnecessary and makes recovery harder after a partial
-                // restore. The order between resource types still preserves configuration before
-                // runtime service state.
-                List<ActivityResourceChange> restoreResources = original.ResourceChanges
-                    .Select((change, index) => new { Change = change, Index = index })
-                    .GroupBy(item => GetResourceKey(item.Change), StringComparer.OrdinalIgnoreCase)
-                    .Select(group => new
-                    {
-                        Change = group.OrderBy(item => item.Index).First().Change,
-                        LastIndex = group.Max(item => item.Index)
-                    })
+                // Restore registry configuration before runtime service state. Many tweaks first
+                // disable a service through its Start value and then stop it; reversing that order
+                // would attempt to start a still-disabled service. Preserve reverse order within
+                // each resource type so repeated writes to the same value unwind correctly.
+                List<ActivityResourceChange> restoreChanges = original.ResourceChanges
+                    .Select((candidateChange, index) => new { Change = candidateChange, Index = index })
                     .OrderBy(item => GetRestoreOrder(item.Change.ResourceType))
-                    .ThenByDescending(item => item.LastIndex)
+                    .ThenByDescending(item => item.Index)
                     .Select(item => item.Change)
                     .ToList();
 
-                foreach (ActivityResourceChange change in restoreResources)
+                foreach (ActivityResourceChange restoreChange in restoreChanges)
                 {
-                    ActivityValueSnapshot current = CaptureResourceState(change);
-                    if (current == null)
-                        throw new InvalidOperationException("The current resource state could not be inspected: " +
-                            change.ResourceName + (string.IsNullOrEmpty(change.ValueName) ? string.Empty : "\\" + change.ValueName) + ".");
+                    if (restoreChange.IsSkipped) continue;
 
-                    // This resource may already have reached its original state in a previous
-                    // partial restore. Verify it and leave it untouched.
-                    if (ActivityLogService.ValueEquals(current, change.PreviousState)) continue;
-
-                    if (change.ResourceType == ActivityResourceType.ServiceStatus && !IsStableServiceState(current.Data))
-                        throw new InvalidOperationException("The service is still transitioning. Retry restoration after it reaches a stable state: " + change.ResourceName);
-
-                    if (!IsKnownResourceState(change, current, knownResourceStates))
-                        throw new InvalidOperationException("Restoration was stopped because this resource changed after the initial preflight: " +
-                            change.ResourceName + (string.IsNullOrEmpty(change.ValueName) ? string.Empty : "\\" + change.ValueName) + ".");
-
-                    if (change.ResourceType == ActivityResourceType.RegistryValue)
+                    if (restoreChange.ResourceType == ActivityResourceType.ServiceStatus)
                     {
-                        if (!ActivityRegistry.RestoreValue(change.ResourceName, change.ValueName, change.PreviousState,
-                            change.RegistryView, current))
-                            throw new InvalidOperationException("Could not restore registry value " + change.ResourceName + "\\" + change.ValueName +
+                        bool serviceInstalled;
+                        string serviceInspectionError;
+                        if (!ActivityLogService.TryIsServiceInstalled(restoreChange.ResourceName, out serviceInstalled, out serviceInspectionError))
+                            throw new InvalidOperationException("Could not verify whether service " + restoreChange.ResourceName + " is installed: " + serviceInspectionError);
+                        if (!serviceInstalled)
+                        {
+                            ActivityLogService.RecordSkippedResource("Manual restoration", ActivityResourceType.ServiceStatus,
+                                restoreChange.ResourceName, "Service was not found; restoration was skipped. No change was required.");
+                            continue;
+                        }
+                    }
+                    else if (restoreChange.ResourceType == ActivityResourceType.ScheduledTask)
+                    {
+                        bool taskExists;
+                        bool taskEnabled;
+                        string taskInspectionError;
+                        if (!Utilities.TryGetScheduledTaskEnabled(restoreChange.ResourceName, out taskExists, out taskEnabled, out taskInspectionError))
+                            throw new InvalidOperationException("Could not verify whether scheduled task " + restoreChange.ResourceName + " exists: " + taskInspectionError);
+                        if (!taskExists)
+                        {
+                            ActivityLogService.RecordSkippedResource("Manual restoration", ActivityResourceType.ScheduledTask,
+                                restoreChange.ResourceName, "Scheduled task was not found; restoration was skipped. No change was required.");
+                            continue;
+                        }
+                    }
+
+                    if (restoreChange.ResourceType == ActivityResourceType.RegistryValue && TrySkipMissingServiceRegistryResource(restoreChange))
+                        continue;
+
+                    if (!IsAtAppliedState(restoreChange))
+                    {
+                        // A service or task can be uninstalled after preflight. Confirm absence
+                        // independently; do not mistake an inspection error for an absent resource.
+                        if (restoreChange.ResourceType == ActivityResourceType.ServiceStatus)
+                        {
+                            bool installed;
+                            string inspectionError;
+                            if (!ActivityLogService.TryIsServiceInstalled(restoreChange.ResourceName, out installed, out inspectionError))
+                                throw new InvalidOperationException("Could not verify whether service " + restoreChange.ResourceName + " is installed: " + inspectionError);
+                            if (!installed)
+                            {
+                                ActivityLogService.RecordSkippedResource("Manual restoration", ActivityResourceType.ServiceStatus,
+                                    restoreChange.ResourceName, "Service was not found before restoration; skipped. No change was required.");
+                                continue;
+                            }
+                        }
+                        else if (restoreChange.ResourceType == ActivityResourceType.ScheduledTask)
+                        {
+                            bool exists;
+                            bool enabled;
+                            string inspectionError;
+                            if (!Utilities.TryGetScheduledTaskEnabled(restoreChange.ResourceName, out exists, out enabled, out inspectionError))
+                                throw new InvalidOperationException("Could not inspect scheduled task " + restoreChange.ResourceName + ": " + inspectionError);
+                            if (!exists)
+                            {
+                                ActivityLogService.RecordSkippedResource("Manual restoration", ActivityResourceType.ScheduledTask,
+                                    restoreChange.ResourceName, "Scheduled task was not found before restoration; skipped. No change was required.");
+                                continue;
+                            }
+                        }
+
+                        throw new InvalidOperationException("Restoration was stopped because this resource changed after the initial preflight: " +
+                            restoreChange.ResourceName + (string.IsNullOrEmpty(restoreChange.ValueName) ? string.Empty : "\\" + restoreChange.ValueName) + ".");
+                    }
+
+                    if (restoreChange.ResourceType == ActivityResourceType.RegistryValue)
+                    {
+                        if (!ActivityRegistry.RestoreValue(restoreChange.ResourceName, restoreChange.ValueName, restoreChange.PreviousState,
+                            restoreChange.RegistryView, restoreChange.AppliedState))
+                            throw new InvalidOperationException("Could not restore registry value " + restoreChange.ResourceName + "\\" + restoreChange.ValueName +
                                 ". It may have changed during restoration or Windows denied the write.");
                     }
-                    else if (change.ResourceType == ActivityResourceType.ServiceStatus)
+                    else if (restoreChange.ResourceType == ActivityResourceType.ServiceStatus)
                     {
-                        RestoreService(change.ResourceName, change.PreviousState.Data, current.Data);
+                        RestoreService(restoreChange.ResourceName,
+                            restoreChange.PreviousState == null ? null : restoreChange.PreviousState.Data,
+                            restoreChange.AppliedState == null ? null : restoreChange.AppliedState.Data);
                     }
-                    else if (change.ResourceType == ActivityResourceType.ScheduledTask)
+                    else if (restoreChange.ResourceType == ActivityResourceType.ScheduledTask)
                     {
-                        RestoreScheduledTask(change.ResourceName, change.PreviousState, current);
+                        RestoreScheduledTask(restoreChange);
                     }
-                    else if (change.ResourceType == ActivityResourceType.BootConfigurationValue)
+                    else if (restoreChange.ResourceType == ActivityResourceType.PowerScheme)
                     {
-                        RestoreBootConfigurationValue(change.ValueName, change.PreviousState, current);
+                        RestorePowerScheme(
+                            restoreChange.PreviousState == null ? null : restoreChange.PreviousState.Data,
+                            restoreChange.AppliedState == null ? null : restoreChange.AppliedState.Data);
                     }
-                    else if (change.ResourceType == ActivityResourceType.PowerScheme)
-                    {
-                        RestorePowerScheme(change.PreviousState.Data, current.Data);
-                    }
-                }
-
-                // Verify all original states again after the full restore. A resource changed by
-                // another process during a later step must not be reported as successfully restored.
-                foreach (ActivityResourceChange change in restoreResources)
-                {
-                    ActivityValueSnapshot current = CaptureResourceState(change);
-                    if (current == null || !ActivityLogService.ValueEquals(current, change.PreviousState))
-                        throw new InvalidOperationException("The restored state could not be verified for " +
-                            change.ResourceName + (string.IsNullOrEmpty(change.ValueName) ? string.Empty : "\\" + change.ValueName) + ".");
                 }
             }
             catch (Exception ex)
@@ -139,111 +173,115 @@ namespace Optimizer {
                 };
             }
 
+            ActivityRecord restoreRecord = ActivityLogService.GetRecord(restoreScope.ActivityId);
+            bool skippedResources = restoreRecord != null && restoreRecord.ResourceChanges != null &&
+                restoreRecord.ResourceChanges.Any(restoredChange => restoredChange != null && restoredChange.IsSkipped);
+
             ActivityLogService.MarkRestored(original.Id, restoreScope.ActivityId);
             return new ActivityRestoreResult
             {
                 Succeeded = true,
-                Message = "The previous configuration was restored and verified.",
+                Message = skippedResources
+                    ? "The available resources were restored and verified; missing services or tasks were skipped."
+                    : "The previous configuration was restored and verified.",
                 RestoreActivityId = restoreScope.ActivityId
             };
         }
 
-        static Dictionary<string, List<ActivityValueSnapshot>> BuildKnownResourceStates(ActivityRecord original)
-        {
-            Dictionary<string, List<ActivityValueSnapshot>> states =
-                new Dictionary<string, List<ActivityValueSnapshot>>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (ActivityResourceChange change in original.ResourceChanges)
-            {
-                if (change == null) continue;
-                string key = GetResourceKey(change);
-                AddKnownResourceState(states, key, change.PreviousState);
-                AddKnownResourceState(states, key, change.AppliedState);
-            }
-
-            // A failed manual restore can leave a stable intermediate state (for example, a
-            // service resumed successfully before pausing timed out). Only accept states recorded
-            // by a failed restore attempt linked to this exact original activity; arbitrary external
-            // states remain conflicts.
-            foreach (ActivityRecord restoreAttempt in ActivityLogService.GetRecords())
-            {
-                if (restoreAttempt == null || !restoreAttempt.CompletedAtUtc.HasValue ||
-                    !string.Equals(restoreAttempt.RestoreOfActivityId, original.Id, StringComparison.OrdinalIgnoreCase) ||
-                    string.IsNullOrWhiteSpace(restoreAttempt.FailureSummary))
-                    continue;
-
-                foreach (ActivityResourceChange change in restoreAttempt.ResourceChanges ?? new List<ActivityResourceChange>())
-                {
-                    if (change == null) continue;
-                    string key = GetResourceKey(change);
-                    AddKnownResourceState(states, key, change.PreviousState);
-                    AddKnownResourceState(states, key, change.AppliedState);
-                }
-            }
-
-            return states;
-        }
-
-        static void AddKnownResourceState(Dictionary<string, List<ActivityValueSnapshot>> states,
-            string resourceKey, ActivityValueSnapshot snapshot)
-        {
-            if (snapshot == null) return;
-
-            List<ActivityValueSnapshot> snapshots;
-            if (!states.TryGetValue(resourceKey, out snapshots))
-            {
-                snapshots = new List<ActivityValueSnapshot>();
-                states.Add(resourceKey, snapshots);
-            }
-
-            if (!snapshots.Any(existing => ActivityLogService.ValueEquals(existing, snapshot)))
-                snapshots.Add(snapshot);
-        }
-
-        static bool CheckForConflicts(ActivityRecord record,
-            Dictionary<string, List<ActivityValueSnapshot>> knownResourceStates, out string message)
+        static bool CheckForConflicts(ActivityRecord record, out string message)
         {
             message = null;
             Dictionary<string, ActivityResourceChange> latest = new Dictionary<string, ActivityResourceChange>(StringComparer.OrdinalIgnoreCase);
-            Dictionary<string, List<ActivityResourceChange>> changesByResource =
-                new Dictionary<string, List<ActivityResourceChange>>(StringComparer.OrdinalIgnoreCase);
-
             foreach (ActivityResourceChange change in record.ResourceChanges)
             {
+                if (change == null || change.IsSkipped) continue;
                 string key = GetResourceKey(change);
                 latest[key] = change;
-
-                List<ActivityResourceChange> resourceChanges;
-                if (!changesByResource.TryGetValue(key, out resourceChanges))
-                {
-                    resourceChanges = new List<ActivityResourceChange>();
-                    changesByResource.Add(key, resourceChanges);
-                }
-                resourceChanges.Add(change);
             }
 
-            foreach (KeyValuePair<string, ActivityResourceChange> entry in latest)
+            foreach (ActivityResourceChange change in latest.Values)
             {
-                ActivityResourceChange change = entry.Value;
-                ActivityValueSnapshot current = CaptureResourceState(change);
-                if (current == null)
+                ActivityValueSnapshot current;
+                if (change.ResourceType == ActivityResourceType.RegistryValue)
                 {
-                    message = "Restoration was blocked because this resource could not be inspected: " +
-                        change.ResourceName + (string.IsNullOrEmpty(change.ValueName) ? string.Empty : "\\" + change.ValueName) +
-                        ". No resources were modified.";
-                    return false;
+                    current = ActivityRegistry.CaptureValue(change.ResourceName, change.ValueName, change.RegistryView);
+                    string serviceName;
+                    if (current != null &&
+                        ActivityLogService.TryGetServiceNameFromRegistryPath(change.ResourceName, out serviceName))
+                    {
+                        bool installed;
+                        string inspectionError;
+                        if (!ActivityLogService.TryIsServiceOrDriverInstalled(serviceName, out installed, out inspectionError))
+                        {
+                            message = "Restoration was blocked because service or driver " + serviceName +
+                                " could not be checked in the Service Control Manager: " + inspectionError;
+                            return false;
+                        }
+                        if (!installed) continue;
+                    }
+                }
+                else if (change.ResourceType == ActivityResourceType.ServiceStatus)
+                {
+                    bool installed;
+                    string inspectionError;
+                    if (!ActivityLogService.TryIsServiceInstalled(change.ResourceName, out installed, out inspectionError))
+                    {
+                        message = "Restoration was blocked because the service installation state could not be verified: " +
+                            change.ResourceName + ". " + inspectionError;
+                        return false;
+                    }
+                    if (!installed) continue;
+
+                    string serviceState = ReadServiceState(change.ResourceName);
+                    current = serviceState == null ? null : new ActivityValueSnapshot
+                    {
+                        KeyExists = true,
+                        Exists = true,
+                        Kind = "ServiceStatus",
+                        Data = serviceState
+                    };
+                }
+                else if (change.ResourceType == ActivityResourceType.ScheduledTask)
+                {
+                    bool exists;
+                    bool enabled;
+                    string inspectionError;
+                    if (!Utilities.TryGetScheduledTaskEnabled(change.ResourceName, out exists, out enabled, out inspectionError))
+                    {
+                        message = "Restoration was blocked because the scheduled task state could not be verified: " +
+                            change.ResourceName + ". " + inspectionError;
+                        return false;
+                    }
+                    if (!exists) continue;
+                    current = CreateScheduledTaskSnapshot(enabled);
+                }
+                else if (change.ResourceType == ActivityResourceType.PowerScheme)
+                {
+                    string activeGuid;
+                    string activeFailure;
+                    current = PowerPlanHelper.TryGetActiveSchemeGuid(out activeGuid, out activeFailure)
+                        ? new ActivityValueSnapshot
+                        {
+                            KeyExists = true,
+                            Exists = true,
+                            Kind = "PowerScheme",
+                            Data = activeGuid
+                        }
+                        : null;
+
+                    string previousGuid = change.PreviousState == null ? null : change.PreviousState.Data;
+                    if (!PowerPlanHelper.SchemeExists(previousGuid))
+                    {
+                        message = "Restoration was blocked because the original power plan is no longer available. No resources were modified.";
+                        return false;
+                    }
+                }
+                else
+                {
+                    current = null;
                 }
 
-                List<ActivityResourceChange> resourceChanges = changesByResource[entry.Key];
-                if (change.ResourceType == ActivityResourceType.PowerScheme &&
-                    (resourceChanges[0].PreviousState == null ||
-                     !PowerPlanHelper.SchemeExists(resourceChanges[0].PreviousState.Data)))
-                {
-                    message = "Restoration was blocked because the original power plan is no longer available. No resources were modified.";
-                    return false;
-                }
-
-                if (!IsKnownResourceState(change, current, knownResourceStates))
+                if (current == null || !ActivityLogService.ValueEquals(current, change.AppliedState))
                 {
                     message = "Restoration was blocked because this resource has changed since Optimizer applied it: " +
                         change.ResourceName + (string.IsNullOrEmpty(change.ValueName) ? string.Empty : "\\" + change.ValueName) +
@@ -255,205 +293,156 @@ namespace Optimizer {
             return true;
         }
 
-        static bool IsKnownResourceState(ActivityResourceChange change, ActivityValueSnapshot current,
-            Dictionary<string, List<ActivityValueSnapshot>> knownResourceStates)
+
+        static bool IsAtAppliedState(ActivityResourceChange change)
         {
-            if (change == null || current == null) return false;
-
-            List<ActivityValueSnapshot> states;
-            return knownResourceStates.TryGetValue(GetResourceKey(change), out states) &&
-                states.Any(state => ActivityLogService.ValueEquals(current, state));
-        }
-
-        static ActivityValueSnapshot CaptureResourceState(ActivityResourceChange change)
-        {
-            if (change == null) return null;
-
+            ActivityValueSnapshot current;
             if (change.ResourceType == ActivityResourceType.RegistryValue)
-                return ActivityRegistry.CaptureValue(change.ResourceName, change.ValueName, change.RegistryView);
-
-            if (change.ResourceType == ActivityResourceType.ServiceStatus)
+            {
+                current = ActivityRegistry.CaptureValue(change.ResourceName, change.ValueName, change.RegistryView);
+            }
+            else if (change.ResourceType == ActivityResourceType.ServiceStatus)
             {
                 string serviceState = ReadServiceState(change.ResourceName);
-                return serviceState == null ? null : new ActivityValueSnapshot
+                current = serviceState == null ? null : new ActivityValueSnapshot
                 {
                     KeyExists = true,
                     Exists = true,
-                    Kind = ActivityResourceType.ServiceStatus,
+                    Kind = "ServiceStatus",
                     Data = serviceState
                 };
             }
-
-            if (change.ResourceType == ActivityResourceType.ScheduledTask)
-                return CaptureScheduledTaskState(change.ResourceName);
-
-            if (change.ResourceType == ActivityResourceType.BootConfigurationValue)
-                return Utilities.CaptureBcdConfigurationValue(change.ValueName);
-
-            if (change.ResourceType == ActivityResourceType.PowerScheme)
+            else if (change.ResourceType == ActivityResourceType.ScheduledTask)
+            {
+                bool exists;
+                bool enabled;
+                string error;
+                current = Utilities.TryGetScheduledTaskEnabled(change.ResourceName, out exists, out enabled, out error) && exists
+                    ? CreateScheduledTaskSnapshot(enabled)
+                    : null;
+            }
+            else if (change.ResourceType == ActivityResourceType.PowerScheme)
             {
                 string activeGuid;
                 string activeFailure;
-                return PowerPlanHelper.TryGetActiveSchemeGuid(out activeGuid, out activeFailure)
+                current = PowerPlanHelper.TryGetActiveSchemeGuid(out activeGuid, out activeFailure)
                     ? new ActivityValueSnapshot
                     {
                         KeyExists = true,
                         Exists = true,
-                        Kind = ActivityResourceType.PowerScheme,
+                        Kind = "PowerScheme",
                         Data = activeGuid
                     }
                     : null;
             }
-
-            return null;
-        }
-
-        static bool IsStableServiceState(string state)
-        {
-            return string.Equals(state, ServiceControllerStatus.Running.ToString(), StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(state, ServiceControllerStatus.Stopped.ToString(), StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(state, ServiceControllerStatus.Paused.ToString(), StringComparison.OrdinalIgnoreCase);
-        }
-
-        static int GetRestoreOrder(string resourceType)
-        {
-            if (resourceType == ActivityResourceType.RegistryValue) return 0;
-            if (resourceType == ActivityResourceType.BootConfigurationValue) return 1;
-            if (resourceType == ActivityResourceType.ScheduledTask) return 2;
-            if (resourceType == ActivityResourceType.ServiceStatus) return 3;
-            return 4;
-        }
-
-        static ActivityValueSnapshot CaptureScheduledTaskState(string taskPath)
-        {
-            bool exists;
-            bool enabled;
-            string error;
-            bool inspected = Utilities.TryGetScheduledTaskEnabled(taskPath, out exists, out enabled, out error);
-            if (!inspected || !exists)
+            else
             {
-                if (!inspected && !string.IsNullOrWhiteSpace(error))
-                    Logger.LogWarning("ActivityRestoreService.CaptureScheduledTaskState", taskPath + ": " + error);
-                return null;
+                return false;
             }
 
-            return new ActivityValueSnapshot
+            return current != null && ActivityLogService.ValueEquals(current, change.AppliedState);
+        }
+
+        static bool TrySkipMissingServiceRegistryResource(ActivityResourceChange change)
+        {
+            if (change == null || change.ResourceType != ActivityResourceType.RegistryValue) return false;
+
+            string serviceName;
+            if (!ActivityLogService.TryGetServiceNameFromRegistryPath(change.ResourceName, out serviceName)) return false;
+
+            bool installed;
+            string error;
+            if (!ActivityLogService.TryIsServiceOrDriverInstalled(serviceName, out installed, out error))
+                throw new InvalidOperationException("Could not verify whether service or driver " + serviceName +
+                    " is installed before restoring its registry settings: " + error);
+            if (!installed)
             {
-                KeyExists = true,
-                Exists = true,
-                Kind = ActivityResourceType.ScheduledTask,
-                Data = "Enabled=" + enabled.ToString()
-            };
+                ActivityLogService.RecordSkippedResource("Manual restoration", ActivityResourceType.ServiceStatus,
+                    serviceName, "Service was not found; its registry settings were skipped. No change was required.");
+                return true;
+            }
+
+            // An installed service or driver with a missing registry key is not equivalent to an
+            // absent component. Leave that case to the normal conflict check, not key recreation.
+            return false;
+        }
+
+        static void RestoreScheduledTask(ActivityResourceChange change)
+        {
+            bool targetEnabled;
+            if (!TryParseScheduledTaskEnabled(change.PreviousState, out targetEnabled))
+                throw new InvalidOperationException("The original enabled state could not be decoded for scheduled task " + change.ResourceName + ".");
+
+            bool currentExists;
+            bool currentEnabled;
+            string error;
+            if (!Utilities.TryGetScheduledTaskEnabled(change.ResourceName, out currentExists, out currentEnabled, out error))
+                throw new InvalidOperationException("Could not inspect scheduled task " + change.ResourceName + " before restoration: " + error);
+            if (!currentExists)
+            {
+                ActivityLogService.RecordSkippedResource("Manual restoration", ActivityResourceType.ScheduledTask,
+                    change.ResourceName, "Scheduled task was not found; restoration was skipped. No change was required.");
+                return;
+            }
+
+            bool expectedEnabled;
+            if (!TryParseScheduledTaskEnabled(change.AppliedState, out expectedEnabled))
+                throw new InvalidOperationException("The recorded applied state is invalid for scheduled task " + change.ResourceName + ".");
+            if (currentEnabled != expectedEnabled)
+                throw new InvalidOperationException("The scheduled task's enabled state changed before restoration: " + change.ResourceName + ".");
+
+            // Read back even if Task Scheduler reports a setter exception; COM calls may fail after
+            // the state has already changed. The observed final state, not the setter return alone,
+            // determines whether restoration succeeded.
+            string setError;
+            Utilities.TrySetScheduledTaskEnabled(change.ResourceName, targetEnabled, out setError);
+
+            bool restoredExists;
+            bool restoredEnabled;
+            string verifyError;
+            if (!Utilities.TryGetScheduledTaskEnabled(change.ResourceName, out restoredExists, out restoredEnabled, out verifyError))
+                throw new InvalidOperationException("Could not verify scheduled task restoration for " + change.ResourceName + ": " + verifyError);
+            if (!restoredExists)
+            {
+                ActivityLogService.RecordSkippedResource("Manual restoration", ActivityResourceType.ScheduledTask,
+                    change.ResourceName, "Scheduled task was removed during restoration; no task definition was recreated.");
+                return;
+            }
+            if (restoredEnabled != targetEnabled)
+                throw new InvalidOperationException("The scheduled task did not reach its original enabled state: " +
+                    change.ResourceName + (string.IsNullOrWhiteSpace(setError) ? string.Empty : ". " + setError));
+
+            ActivityLogService.RecordScheduledTaskChange(change.ResourceName, currentEnabled, restoredEnabled);
         }
 
         static bool TryParseScheduledTaskEnabled(ActivityValueSnapshot snapshot, out bool enabled)
         {
             enabled = false;
             if (snapshot == null || !snapshot.Exists ||
-                !string.Equals(snapshot.Kind, ActivityResourceType.ScheduledTask, StringComparison.OrdinalIgnoreCase))
-                return false;
+                !string.Equals(snapshot.Kind, "ScheduledTask", StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrWhiteSpace(snapshot.Data)) return false;
 
             const string prefix = "Enabled=";
-            return !string.IsNullOrEmpty(snapshot.Data) &&
-                snapshot.Data.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+            return snapshot.Data.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
                 bool.TryParse(snapshot.Data.Substring(prefix.Length), out enabled);
         }
 
-        static void RestoreScheduledTask(string taskPath, ActivityValueSnapshot requestedState, ActivityValueSnapshot expectedCurrentState)
+        static ActivityValueSnapshot CreateScheduledTaskSnapshot(bool enabled)
         {
-            bool requestedEnabled;
-            if (!TryParseScheduledTaskEnabled(requestedState, out requestedEnabled))
-                throw new InvalidOperationException("The original scheduled task state is invalid: " + taskPath);
-
-            ActivityValueSnapshot current = CaptureScheduledTaskState(taskPath);
-            if (current == null || !ActivityLogService.ValueEquals(current, expectedCurrentState))
-                throw new InvalidOperationException("The scheduled task changed or could not be inspected before restoration: " + taskPath);
-
-            bool currentEnabled;
-            if (!TryParseScheduledTaskEnabled(current, out currentEnabled))
-                throw new InvalidOperationException("The current scheduled task state is invalid: " + taskPath);
-
-            string error = null;
-            bool setSucceeded = false;
-            Exception setException = null;
-            ActivityValueSnapshot observed = null;
-            try
+            return new ActivityValueSnapshot
             {
-                setSucceeded = Utilities.TrySetScheduledTaskEnabled(taskPath, requestedEnabled, out error);
-            }
-            catch (Exception ex)
-            {
-                setException = ex;
-            }
-            finally
-            {
-                observed = CaptureScheduledTaskState(taskPath);
-                if (observed != null)
-                {
-                    bool observedEnabled;
-                    if (TryParseScheduledTaskEnabled(observed, out observedEnabled))
-                        ActivityLogService.RecordScheduledTaskChange(taskPath, currentEnabled, observedEnabled);
-                }
-                else
-                {
-                    ActivityLogService.MarkNonRestorable("Scheduled task restoration", taskPath,
-                        "The resulting task enabled state could not be observed after the restore attempt.");
-                }
-            }
-
-            if (observed == null || !ActivityLogService.ValueEquals(observed, requestedState))
-            {
-                string details = setException != null ? setException.Message :
-                    (string.IsNullOrWhiteSpace(error)
-                        ? (setSucceeded ? "Windows did not retain the requested original task state." :
-                            "Task Scheduler reported failure and the original task state was not observed.")
-                        : error);
-                throw new InvalidOperationException("Could not restore scheduled task " + taskPath + ". " + details, setException);
-            }
+                KeyExists = true,
+                Exists = true,
+                Kind = "ScheduledTask",
+                Data = "Enabled=" + enabled.ToString()
+            };
         }
 
-        static void RestoreBootConfigurationValue(string valueName, ActivityValueSnapshot requestedState, ActivityValueSnapshot expectedCurrentState)
+        static int GetRestoreOrder(string resourceType)
         {
-            if (string.IsNullOrWhiteSpace(valueName) || requestedState == null ||
-                !string.Equals(requestedState.Kind, ActivityResourceType.BootConfigurationValue, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("The original BCD value snapshot is invalid: " + (valueName ?? string.Empty));
-
-            ActivityValueSnapshot current = Utilities.CaptureBcdConfigurationValue(valueName);
-            if (current == null || !ActivityLogService.ValueEquals(current, expectedCurrentState))
-                throw new InvalidOperationException("The BCD value changed or could not be inspected before restoration: " + valueName);
-
-            bool setSucceeded = false;
-            ActivityValueSnapshot observed = null;
-            Exception setException = null;
-            try
-            {
-                setSucceeded = Utilities.TrySetBcdConfigurationValue(valueName, requestedState);
-            }
-            catch (Exception ex)
-            {
-                setException = ex;
-            }
-            finally
-            {
-                observed = Utilities.CaptureBcdConfigurationValue(valueName);
-                ActivityLogService.RecordBootConfigurationValueChange(valueName, current, observed);
-                if (observed == null || !ActivityLogService.ValueEquals(observed, current))
-                    ActivityLogService.MarkRestartRequired();
-            }
-
-            if (observed == null || !ActivityLogService.ValueEquals(observed, requestedState))
-            {
-                if (observed == null)
-                    ActivityLogService.MarkNonRestorable("BCD value restoration", valueName,
-                        "The resulting boot configuration value could not be observed after the restore attempt.");
-
-                string details = setException != null ? setException.Message :
-                    (setSucceeded ? "The requested BCD state no longer matched the post-attempt readback." :
-                        "The requested original BCD value was not observed after the update.");
-                throw new InvalidOperationException("Could not restore BCD value " + valueName + ". " + details);
-            }
-
-            ActivityLogService.MarkRestartRequired();
+            if (resourceType == ActivityResourceType.RegistryValue) return 0;
+            if (resourceType == ActivityResourceType.ServiceStatus) return 1;
+            return 2;
         }
 
         static void RestorePowerScheme(string requestedGuid, string expectedCurrentGuid)
@@ -472,63 +461,37 @@ namespace Optimizer {
             if (!PowerPlanHelper.SchemeExists(requested.ToString("D")))
                 throw new InvalidOperationException("The original power plan is no longer available: " + requested.ToString("D"));
 
-            bool commandSucceeded = false;
-            Exception commandException = null;
-            try
-            {
-                commandSucceeded = PowerPlanHelper.TrySetActiveScheme(requested.ToString("D"), out failure);
-            }
-            catch (Exception ex)
-            {
-                commandException = ex;
-                failure = ex.Message;
-            }
+            bool commandSucceeded = PowerPlanHelper.TrySetActiveScheme(requested.ToString("D"), out failure);
 
-            // Confirm the actual state even if powercfg exits unsuccessfully or throws: activation
-            // may have completed before the process reported a failure.
-            string appliedGuid = null;
-            string verificationFailure = null;
-            Exception verificationException = null;
-            bool activeSchemeVerified = false;
-            try
-            {
-                activeSchemeVerified = PowerPlanHelper.TryGetActiveSchemeGuid(out appliedGuid, out verificationFailure);
-            }
-            catch (Exception ex)
-            {
-                verificationException = ex;
-                verificationFailure = ex.Message;
-            }
-
-            if (!activeSchemeVerified)
+            // Confirm the actual state even if powercfg exits unsuccessfully: the activation may
+            // have completed before an error or timeout was reported by the process.
+            string appliedGuid;
+            string verificationFailure;
+            if (!PowerPlanHelper.TryGetActiveSchemeGuid(out appliedGuid, out verificationFailure))
             {
                 ActivityLogService.MarkNonRestorable(
                     "Power plan restoration", requested.ToString("D"),
-                    "The resulting active scheme could not be verified after the restore attempt.");
-                string details = "Could not verify restoration of the previous power plan. " +
-                    (string.IsNullOrWhiteSpace(failure) ? string.Empty : failure + Environment.NewLine) +
-                    (verificationFailure ?? string.Empty);
-                throw new InvalidOperationException(details.Trim(), verificationException ?? commandException);
+                    "The restore command completed without a verifiable active scheme.");
+                throw new InvalidOperationException("Could not verify restoration of the previous power plan. " +
+                    (string.IsNullOrWhiteSpace(failure) ? verificationFailure : failure + Environment.NewLine + verificationFailure));
             }
-
-            // Journal the observed state after every attempted mutation, including a command
-            // that leaves Windows on an unexpected plan. A process exit code is not the final
-            // source of truth for the active power scheme.
-            ActivityLogService.RecordPowerPlanChange(
-                expected.ToString("D"), appliedGuid, "Previously active power plan", "Observed active power plan");
 
             if (!string.Equals(appliedGuid, requested.ToString("D"), StringComparison.OrdinalIgnoreCase))
             {
                 if (!commandSucceeded && string.Equals(appliedGuid, expected.ToString("D"), StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("Could not restore the previous power plan. " + (failure ?? string.Empty), commandException);
+                    throw new InvalidOperationException("Could not restore the previous power plan. " + (failure ?? string.Empty));
 
                 ActivityLogService.MarkNonRestorable(
                     "Power plan restoration", appliedGuid,
                     "The resulting active scheme did not match the requested restored plan.");
                 throw new InvalidOperationException("Windows did not restore the previous power plan. " +
-                    (string.IsNullOrWhiteSpace(failure) ? verificationFailure : failure), commandException);
+                    (string.IsNullOrWhiteSpace(failure) ? verificationFailure : failure));
             }
 
+            // A non-zero exit can still be an effective state change. Preserve the actual result
+            // in Activity History rather than reporting a false restoration failure.
+            ActivityLogService.RecordPowerPlanChange(
+                expected.ToString("D"), requested.ToString("D"), "Previously active power plan", "Restored power plan");
         }
 
         static string GetResourceKey(ActivityResourceChange change)
@@ -556,96 +519,63 @@ namespace Optimizer {
                 (target != ServiceControllerStatus.Running && target != ServiceControllerStatus.Stopped && target != ServiceControllerStatus.Paused))
                 throw new InvalidOperationException("The original service state is not a stable restorable state: " + serviceName);
 
-            string previous = null;
-            string observed = null;
-            bool mutationAttempted = false;
-            Exception operationException = null;
-            try
+            string previous;
+            using (ServiceController controller = new ServiceController(serviceName))
             {
-                using (ServiceController controller = new ServiceController(serviceName))
+                controller.Refresh();
+                previous = controller.Status.ToString();
+                if (!string.Equals(previous, expectedCurrentState, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("The service changed after preflight. Restoration was stopped: " + serviceName);
+
+                if (target == ServiceControllerStatus.Stopped)
                 {
-                    controller.Refresh();
-                    previous = controller.Status.ToString();
-                    if (!string.Equals(previous, expectedCurrentState, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("The service changed after preflight. Restoration was stopped: " + serviceName);
-
-                    if (target == ServiceControllerStatus.Stopped)
+                    if (controller.Status != ServiceControllerStatus.Stopped)
                     {
-                        if (controller.Status != ServiceControllerStatus.Stopped)
-                        {
-                            if (!controller.CanStop)
-                                throw new InvalidOperationException("The service cannot be stopped: " + serviceName);
-                            mutationAttempted = true;
-                            controller.Stop();
-                            controller.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(20));
-                        }
+                        if (!controller.CanStop)
+                            throw new InvalidOperationException("The service cannot be stopped: " + serviceName);
+                        controller.Stop();
+                        controller.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(20));
                     }
-                    else if (target == ServiceControllerStatus.Running)
-                    {
-                        if (controller.Status == ServiceControllerStatus.Stopped)
-                        {
-                            mutationAttempted = true;
-                            controller.Start();
-                            controller.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(20));
-                        }
-                        else if (controller.Status == ServiceControllerStatus.Paused)
-                        {
-                            if (!controller.CanPauseAndContinue)
-                                throw new InvalidOperationException("The service cannot be resumed: " + serviceName);
-                            mutationAttempted = true;
-                            controller.Continue();
-                            controller.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(20));
-                        }
-                    }
-                    else
-                    {
-                        if (controller.Status == ServiceControllerStatus.Stopped)
-                        {
-                            mutationAttempted = true;
-                            controller.Start();
-                            controller.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(20));
-                            controller.Refresh();
-                        }
-                        if (controller.Status == ServiceControllerStatus.Running)
-                        {
-                            if (!controller.CanPauseAndContinue)
-                                throw new InvalidOperationException("The service cannot be paused: " + serviceName);
-                            mutationAttempted = true;
-                            controller.Pause();
-                            controller.WaitForStatus(ServiceControllerStatus.Paused, TimeSpan.FromSeconds(20));
-                        }
-                    }
-
-                    controller.Refresh();
-                    observed = controller.Status.ToString();
-                    if (!string.Equals(observed, target.ToString(), StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("The service did not reach its original state: " + serviceName);
                 }
-            }
-            catch (Exception ex)
-            {
-                operationException = ex;
-            }
-            finally
-            {
-                // Service-control operations can change Windows state and then time out or throw.
-                // Always inspect the final state and journal attempted transitions.
-                string finalState = ReadServiceState(serviceName);
-                if (finalState != null) observed = finalState;
-                if (mutationAttempted && previous != null)
-                    ActivityLogService.RecordServiceChange(serviceName, previous, observed);
+                else if (target == ServiceControllerStatus.Running)
+                {
+                    if (controller.Status == ServiceControllerStatus.Stopped)
+                    {
+                        controller.Start();
+                        controller.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(20));
+                    }
+                    else if (controller.Status == ServiceControllerStatus.Paused)
+                    {
+                        if (!controller.CanPauseAndContinue)
+                            throw new InvalidOperationException("The service cannot be resumed: " + serviceName);
+                        controller.Continue();
+                        controller.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(20));
+                    }
+                }
+                else
+                {
+                    if (controller.Status == ServiceControllerStatus.Stopped)
+                    {
+                        controller.Start();
+                        controller.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(20));
+                        controller.Refresh();
+                    }
+                    if (controller.Status == ServiceControllerStatus.Running)
+                    {
+                        if (!controller.CanPauseAndContinue)
+                            throw new InvalidOperationException("The service cannot be paused: " + serviceName);
+                        controller.Pause();
+                        controller.WaitForStatus(ServiceControllerStatus.Paused, TimeSpan.FromSeconds(20));
+                    }
+                }
+
+                controller.Refresh();
+                if (controller.Status != target)
+                    throw new InvalidOperationException("The service did not reach its original state: " + serviceName);
             }
 
-            if (string.Equals(observed, target.ToString(), StringComparison.OrdinalIgnoreCase))
-                return;
-
-            if (operationException != null)
-                throw new InvalidOperationException("Could not restore service " + serviceName + " to " + target +
-                    (string.IsNullOrWhiteSpace(observed) ? ". The resulting service state could not be inspected." : ". Observed state: " + observed + "."),
-                    operationException);
-
-            throw new InvalidOperationException("The service did not reach its original state: " + serviceName +
-                (string.IsNullOrWhiteSpace(observed) ? ". The resulting service state could not be inspected." : ". Observed state: " + observed + "."));
+            string applied = ReadServiceState(serviceName);
+            ActivityLogService.RecordServiceChange(serviceName, previous, applied);
         }
 
         static ActivityRestoreResult Failure(string message)

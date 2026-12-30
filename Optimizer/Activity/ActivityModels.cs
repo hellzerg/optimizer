@@ -20,6 +20,7 @@ namespace Optimizer {
         internal const string HibernationState = "HibernationState";
         internal const string BootConfigurationValue = "BootConfigurationValue";
         internal const string PowerScheme = "PowerScheme";
+        internal const string OneDriveInstallation = "OneDriveInstallation";
         internal const string Unsupported = "Unsupported";
     }
 
@@ -66,6 +67,8 @@ namespace Optimizer {
         public ActivityValueSnapshot PreviousState { get; set; }
         public ActivityValueSnapshot AppliedState { get; set; }
         public bool CanRestore { get; set; }
+        /// <summary>True when this resource was intentionally skipped because it was not installed or present.</summary>
+        public bool IsSkipped { get; set; }
         public string Details { get; set; }
     }
 
