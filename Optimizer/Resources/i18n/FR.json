@@ -779,6 +779,7 @@
   "taDetailsNothingVerified": "No components could be verified. Open View details to see the inspection errors.",
   "taDetailsNoDefinition": "Optimizer does not yet have a reviewed expected-state definition for this tweak. The current state cannot safely be classified.",
   "taDetailsNoProbes": "No inspectable system components are defined for this tweak.",
+  "taCoverageCopilot": "L’audit vérifie les valeurs du Registre pour Recall, l’ancienne intégration de Windows Copilot et Edge. Il ne permet pas de confirmer si l’application autonome Microsoft Copilot est installée, supprimée ou bloquée.",
   "taDetailsPartialCoverage": "The inspected components match, but some effects could not be fully verified. Open View details for coverage notes.",
   "taDetailsOptionalSkipped": "Optional component is not present on this Windows installation; skipped.",
   "taDetailsNotAvailable": "Not available",

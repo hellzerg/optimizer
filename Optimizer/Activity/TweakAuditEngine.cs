@@ -1224,6 +1224,10 @@ namespace Optimizer {
 
         internal static string GetCoverageNote(string controlName)
         {
+            if (string.Equals(controlName, "copilotSw", StringComparison.OrdinalIgnoreCase))
+                return TweakAuditText.Get("taCoverageCopilot",
+                    "The audit checks registry values for Recall, the legacy Windows Copilot integration, and Edge. It cannot verify whether the standalone Microsoft Copilot app is installed, removed, or blocked.");
+
             if (string.Equals(controlName, "svcHostSplittingToggle", StringComparison.OrdinalIgnoreCase))
                 return TweakAuditText.Get("taDetailsPartialCoverage", "The configured split threshold can be inspected, but the live service-host process layout cannot be verified until Windows restarts.") + " " +
                     TweakAuditText.Get("restartAndApply", "Restart to apply changes.");
@@ -1728,6 +1732,7 @@ namespace Optimizer {
             AddRegistryValue(definitions, "copilotSw", "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Edge", "ComposeInlineEnabled", "DWord", "0", false);
             AddRegistryValue(definitions, "copilotSw", "HKEY_CURRENT_USER\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot", "TurnOffWindowsCopilot", "DWord", "1", false);
             AddRegistryValue(definitions, "copilotSw", "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot", "TurnOffWindowsCopilot", "DWord", "1", false);
+            SetCoverage(definitions, "copilotSw", null);
             AddRegistryValue(definitions, "hideWeatherSw", "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Feeds", "ShellFeedsTaskbarViewMode", "DWord", "2", false);
             AddRegistryValue(definitions, "hideSearchSw", "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Search", "SearchboxTaskbarMode", "DWord", "0", false);
             AddRegistryValue(definitions, "modernStandbySw", "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Power", "PlatformAoAcOverride", "DWord", "0", false);
